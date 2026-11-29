@@ -41,35 +41,34 @@ async def execute(args: Dict[str, Any], context: Dict[str, Any]) -> str:
         result_parts = [f"【群荣誉信息】群号: {group_id}"]
 
         honor_map = {
-            "talkative": "龙王",
+            "talkative": "历史龙王",
             "performer": "群聊之星",
             "legend": "群聊之火",
             "strong_newbie": "冒泡之焰",
             "emotion": "快乐之源",
         }
 
-        # 处理龙王 (电流/历史)
-        talkative = data.get("talkative")
-        if talkative:
+        # 处理当前龙王（兼容 OneBot 11 标准 current_talkative 与非标 talkative）
+        talkative = data.get("current_talkative") or data.get("talkative")
+        if isinstance(talkative, dict) and talkative.get("user_id") is not None:
             user_id = talkative.get("user_id")
             nickname = talkative.get("nickname", "")
             days = talkative.get("day_count", 0)
             result_parts.append(f"👑 龙王: {nickname} ({user_id}) - 已蝉联 {days} 天")
 
-        # 处理其他荣誉列表
+        # 处理各荣誉列表（含 talkative_list 历史龙王）
         for key, name in honor_map.items():
-            if key == "talkative":
-                continue
             honor_list = data.get(key + "_list", [])
             if honor_list:
                 result_parts.append(f"\n✨ {name}:")
                 for item in honor_list:
+                    if not isinstance(item, dict):
+                        continue
                     uid = item.get("user_id")
                     nick = item.get("nickname", "")
                     desc = item.get("description", "")
-                    result_parts.append(
-                        f"  - {nick} ({uid}) {f'[{desc}]' if desc else ''}"
-                    )
+                    suffix = f" [{desc}]" if desc else ""
+                    result_parts.append(f"  - {nick} ({uid}){suffix}")
 
         if len(result_parts) == 1:
             return f"群 {group_id} 目前没有任何荣誉信息"

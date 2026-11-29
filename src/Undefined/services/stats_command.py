@@ -634,7 +634,7 @@ class StatsCommandMixin:
             nodes.append(
                 {
                     "type": "node",
-                    "data": {"name": "Bot", "uin": bot_qq, "content": content},
+                    "data": {"nickname": "Bot", "user_id": bot_qq, "content": content},
                 }
             )
 

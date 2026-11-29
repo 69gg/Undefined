@@ -88,14 +88,19 @@ def _normalize_message_content(message: Any) -> List[Dict[str, Any]]:
 
 
 def _normalize_forward_nodes(raw_nodes: Any) -> List[Dict[str, Any]]:
-    """将不同格式的 forward 返回值规范为节点列表。"""
+    """将不同格式的 forward 返回值规范为节点列表（兼容 messages/message）。"""
     if isinstance(raw_nodes, list):
         return [node for node in raw_nodes if isinstance(node, dict)]
 
     if isinstance(raw_nodes, dict):
-        messages = raw_nodes.get("messages")
-        if isinstance(messages, list):
-            return [node for node in messages if isinstance(node, dict)]
+        for key in ("messages", "message"):
+            candidate = raw_nodes.get(key)
+            if isinstance(candidate, list) and candidate:
+                return [node for node in candidate if isinstance(node, dict)]
+        for key in ("messages", "message"):
+            candidate = raw_nodes.get(key)
+            if isinstance(candidate, list):
+                return [node for node in candidate if isinstance(node, dict)]
 
     return []
 
@@ -203,20 +208,47 @@ async def _expand_forward_segment(
 
             expand_state.node_count += 1
 
+            raw_data = node.get("data")
+            node_data = raw_data if isinstance(raw_data, dict) else {}
             sender = node.get("sender")
+            if not isinstance(sender, dict):
+                sender = node_data.get("sender")
             sender_data = sender if isinstance(sender, dict) else {}
             sender_name = (
                 sender_data.get("nickname")
+                or sender_data.get("name")
                 or sender_data.get("card")
+                or node_data.get("nickname")
+                or node_data.get("name")
+                or node_data.get("card")
                 or node.get("nickname")
+                or node.get("name")
                 or node.get("card")
                 or "未知用户"
             )
-            sender_id = sender_data.get("user_id") or node.get("user_id") or ""
-            time_text = _format_forward_node_time(node.get("time"))
+            sender_id = (
+                sender_data.get("user_id")
+                or sender_data.get("uin")
+                or node_data.get("user_id")
+                or node_data.get("uin")
+                or node.get("user_id")
+                or node.get("uin")
+                or ""
+            )
+            node_time = (
+                node_data.get("time")
+                if node_data.get("time") is not None
+                else node.get("time")
+            )
+            time_text = _format_forward_node_time(node_time)
 
             raw_content = (
-                node.get("content") or node.get("message") or node.get("raw_message")
+                node_data.get("content")
+                or node_data.get("message")
+                or node_data.get("raw_message")
+                or node.get("content")
+                or node.get("message")
+                or node.get("raw_message")
             )
             node_content = _normalize_message_content(raw_content)
             node_text = await _extract_text_with_forward_expansion(

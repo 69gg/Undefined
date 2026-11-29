@@ -68,7 +68,7 @@ def _build_list_forward_nodes(
         nodes.append(
             {
                 "type": "node",
-                "data": {"name": "Bot", "uin": bot_uin, "content": content},
+                "data": {"nickname": "Bot", "user_id": bot_uin, "content": content},
             }
         )
 

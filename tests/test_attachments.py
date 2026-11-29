@@ -1195,3 +1195,101 @@ async def test_attachment_registry_scope_mismatch_does_not_fallback_to_global(
 
     assert registry.resolve(record.uid, "group:10002") is None
     assert resolver_calls == []
+
+
+@pytest.mark.asyncio
+async def test_register_message_attachments_image_info_falls_back_to_local_file_on_http_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from Undefined.attachments import remote
+
+    async def _public_dns(_host: str, _port: int) -> tuple[str, ...]:
+        return ("93.184.216.34",)
+
+    monkeypatch.setattr(remote, "resolve_host_addresses", _public_dns)
+    local_img = tmp_path / "cached.png"
+    local_img.write_bytes(_PNG_BYTES)
+
+    def _failing_http(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, text="missing rkey")
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(_failing_http)
+    ) as client:
+        registry = AttachmentRegistry(
+            registry_path=tmp_path / "attachment_registry.json",
+            cache_dir=tmp_path / "attachments",
+            http_client=client,
+        )
+
+        async def _resolve_image_info(_file: str) -> dict[str, Any]:
+            return {
+                "url": "https://public.test/download?appid=1406",
+                "file": str(local_img),
+                "file_name": "cached.png",
+            }
+
+        result = await register_message_attachments(
+            registry=registry,
+            segments=[{"type": "image", "data": {"file": "id-no-rkey.png"}}],
+            scope_key="group:10001",
+            resolve_image_info=_resolve_image_info,
+        )
+
+    assert len(result.attachments) == 1
+    uid = result.attachments[0]["uid"]
+    record = registry.resolve(uid, "group:10001")
+    assert record is not None
+    assert record.source_kind == "local_image"
+    assert record.local_path is not None and Path(record.local_path).is_file()
+
+
+@pytest.mark.asyncio
+async def test_register_message_attachments_resolves_qq_file_segment(
+    tmp_path: Path,
+) -> None:
+    local_doc = tmp_path / "report.txt"
+    local_doc.write_bytes(b"hello onebot file")
+    registry = AttachmentRegistry(
+        registry_path=tmp_path / "attachment_registry.json",
+        cache_dir=tmp_path / "attachments",
+        remote_download_max_bytes=1024 * 1024,
+    )
+    calls: list[tuple[str, str]] = []
+
+    async def _resolve_file_info(file: str, file_id: str) -> dict[str, Any]:
+        calls.append((file, file_id))
+        return {"file": str(local_doc), "url": "", "file_name": "report.txt"}
+
+    result = await register_message_attachments(
+        registry=registry,
+        segments=[
+            {
+                "type": "file",
+                "data": {
+                    "file": "report.txt",
+                    "file_id": "uuid-file-1",
+                    "file_size": "20",
+                },
+            },
+            {
+                "type": "file",
+                "data": {
+                    "file": "huge.zip",
+                    "file_id": "uuid-huge",
+                    "file_size": str(50 * 1024 * 1024),
+                },
+            },
+        ],
+        scope_key="group:10001",
+        resolve_file_info=_resolve_file_info,
+    )
+
+    assert calls == [("report.txt", "uuid-file-1")]
+    assert len(result.attachments) == 1
+    uid = result.attachments[0]["uid"]
+    record = registry.resolve(uid, "group:10001")
+    assert record is not None
+    assert record.kind == "file"
+    assert record.display_name == "report.txt"

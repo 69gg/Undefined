@@ -35,8 +35,8 @@ def _node(
     return {
         "type": "node",
         "data": {
-            "name": name,
-            "uin": _DEFAULT_BOT_UIN,
+            "nickname": name,
+            "user_id": _DEFAULT_BOT_UIN,
             "content": content,
         },
     }

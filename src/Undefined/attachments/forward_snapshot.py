@@ -72,14 +72,16 @@ def _clean_json_value(value: Any) -> Any:
 
 
 def normalize_forward_nodes_for_snapshot(nodes: Any) -> list[dict[str, Any]]:
-    """把 OneBot 返回的合并转发节点清洗为可持久化列表。"""
+    """把 OneBot 返回的合并转发节点清洗为可持久化列表（兼容 messages/message）。"""
+    raw_nodes: list[Any] = []
     if isinstance(nodes, Mapping):
-        messages = nodes.get("messages")
-        raw_nodes = messages if isinstance(messages, list) else []
+        for key in ("messages", "message"):
+            candidate = nodes.get(key)
+            if isinstance(candidate, list) and candidate:
+                raw_nodes = candidate
+                break
     elif isinstance(nodes, list):
         raw_nodes = nodes
-    else:
-        raw_nodes = []
 
     cleaned_nodes: list[dict[str, Any]] = []
     for node in raw_nodes:
@@ -164,8 +166,15 @@ def _iter_nested_forward_ids(nodes: list[dict[str, Any]]) -> list[str]:
     forward_ids: list[str] = []
     seen: set[str] = set()
     for node in nodes:
+        raw_data = node.get("data")
+        node_data = raw_data if isinstance(raw_data, Mapping) else {}
         raw_message = (
-            node.get("content") or node.get("message") or node.get("raw_message")
+            node_data.get("content")
+            or node_data.get("message")
+            or node_data.get("raw_message")
+            or node.get("content")
+            or node.get("message")
+            or node.get("raw_message")
         )
         for segment in _normalize_message_segments(raw_message):
             if str(segment.get("type", "") or "").strip().lower() != "forward":

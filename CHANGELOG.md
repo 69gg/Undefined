@@ -1,3 +1,15 @@
+## v3.21.0 OneBot 11 标准对齐与双协议端兼容增强
+
+本版本对齐 OneBot 11 官方标准与多协议端扩展契约，确保 Undefined 在对接各类标准及扩展 OneBot 11 协议端（含 NapCat 等常见实现）时均能稳定工作：补齐群荣誉龙王标准字段、表情回应参数与幂等安全校验、合并转发收发标准化、图片/文件多级回退解析以及断连/超时投递未确认的跨端区分策略。
+
+- 群荣誉标准字段：`get_group_honor_info` 优先读取 OneBot 11 标准字段 `current_talkative` 并兼容回退 `talkative`，同时恢复列出 `talkative_list`（历史龙王榜）。
+- 表情回应双端兼容：`fetch_emoji_like` 按表情 ID 规则自动推导系统/Unicode 类型，并在单次请求同时传递 camelCase（`emojiId`/`emojiType`）与 snake_case（`emoji_id`/`emoji_type`）参数；`react_message_emoji` 支持读取 `get_msg.emoji_likes_list` 预检并安全识别 `emojiLikesList` 点赞用户列表，仅在空列表时确认无人点赞，不在未知 Bot `tinyId` 时把他人点赞误判为机器人自身点赞。
+- 合并转发收发标准化：`get_forward_msg` 请求同时携带 `id` 与 `message_id`，响应兼容 `data.messages` 与标准 `data.message`；客户端工具、快照与历史展开逻辑统一支持标准 `type="node"` 段解包及 `user_id`/`nickname` 与 `uin`/`name` 字段读取；所有出站合并转发 `node` 节点统一输出标准 `user_id` 与 `nickname`。
+- 图片与文件多级回退：新增 `OneBotClient.get_image_info` 与 `get_file_info` 结构化信息查询；`register_message_attachments`、`download_file` 与 `/bugfix` 分析链路支持在远程 `url` 下载失败时自动回退本地存在的文件或 `base64`（严格保留 SSRF 与容量上限校验），并为入站普通 QQ `file` 段补充基于 `get_file` 的自动登记能力。
+- 投递未确认与错误码分流：扩展 `_is_delivery_timeout` 识别中英文投递不确定语义词与显式 `delivery_uncertain: true` 标记，同时不将 NapCat 通用业务报错 `retcode=200` 误判为结果未知，保留原有降级与临时会话回退链路。
+
+---
+
 ## v3.20.0 chiliarch 原生协作渠道
 
 本版本新增 chiliarch 原生渠道，将总管作为独立普通用户接入 Undefined，拥有自己的聊天历史、记忆和侧写，并支持任务、同伴协作与共享文件。完成一次配对即可使用，无需修改主配置或单独维护客户端，同时修复前端构建与测试依赖的已知安全问题。

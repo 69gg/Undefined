@@ -175,7 +175,7 @@ async def test_send_jm_book_sends_forward_then_standalone_zip(
     args = sender.send_group_forward_message.await_args
     nodes = args.args[1]
     # 文件不进转发：转发节点里的文件在 QQ 客户端下载会失败
-    assert [node["data"]["name"] for node in nodes] == ["本子信息", "解密密码"]
+    assert [node["data"]["nickname"] for node in nodes] == ["本子信息", "解密密码"]
     assert all(isinstance(node["data"]["content"], str) for node in nodes)
     info_text = nodes[0]["data"]["content"]
     assert "JM1114751" in info_text
@@ -466,7 +466,7 @@ async def test_send_jm_book_skips_file_when_no_chapter_pdf_was_built(
 
     assert "JM1114751 已发送信息" in status
     nodes = sender.send_group_forward_message.await_args.args[1]
-    assert [node["data"]["name"] for node in nodes] == ["本子信息", "状态"]
+    assert [node["data"]["nickname"] for node in nodes] == ["本子信息", "状态"]
     assert "3 章未打包" in nodes[0]["data"]["content"]
     sender.send_group_file.assert_not_awaited()
 

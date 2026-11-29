@@ -313,16 +313,17 @@ def _nest_forward_node(
     chunks = _pack_forward_segments(segments, node_text_budget=node_text_budget)
     if not chunks:
         return None
-    name = str(data.get("name") or "")
+    nickname = str(data.get("nickname") or data.get("name") or "")
+    user_id = data.get("user_id") if "user_id" in data else data.get("uin")
     total = len(chunks)
     nested_nodes: list[dict[str, Any]] = []
     for index, chunk in enumerate(chunks, start=1):
         nested_data: dict[str, Any] = {
-            "name": f"{name} {index}/{total}" if total > 1 else name,
+            "nickname": f"{nickname} {index}/{total}" if total > 1 else nickname,
             "content": chunk,
         }
-        if "uin" in data:
-            nested_data["uin"] = data["uin"]
+        if user_id is not None:
+            nested_data["user_id"] = user_id
         nested_nodes.append({"type": "node", "data": nested_data})
     return {**node, "data": {**data, "content": nested_nodes}}
 
@@ -1958,7 +1959,13 @@ class AddressBoundSender:
             content = data.get("content")
             if not isinstance(content, (str, list)):
                 continue
-            title = str(data.get("name") or data.get("uin") or "转发消息").strip()
+            title = str(
+                data.get("nickname")
+                or data.get("name")
+                or data.get("user_id")
+                or data.get("uin")
+                or "转发消息"
+            ).strip()
             prefix = "\n---\n" if emitted_nodes else ""
             header = f"{prefix}**{title or '转发消息'}**\n"
             if isinstance(content, str):

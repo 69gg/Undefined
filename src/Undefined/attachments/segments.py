@@ -21,6 +21,7 @@ from Undefined.attachments.forward_snapshot import (
     snapshot_forward_tree,
 )
 from Undefined.attachments.models import RegisteredMessageAttachments
+from Undefined.attachments.remote import UnsafeAttachmentURL
 from Undefined.utils.paths import WEBUI_FILE_CACHE_DIR, file_uri_path_text
 from Undefined.utils.xml import escape_xml_attr
 
@@ -358,14 +359,90 @@ def normalize_message_segments(message: Any) -> list[Mapping[str, Any]]:
     return []
 
 
-def _normalize_forward_nodes(raw_nodes: Any) -> list[Mapping[str, Any]]:
+def normalize_forward_nodes(raw_nodes: Any) -> list[dict[str, Any]]:
+    """将多种 OneBot 合并转发返回体统一规范为节点字典列表。
+
+    兼容裸节点列表、NapCat/go-cqhttp 的 ``messages`` 以及 OneBot 11 标准的 ``message``。
+    """
     if isinstance(raw_nodes, list):
-        return [node for node in raw_nodes if isinstance(node, Mapping)]
+        return [dict(node) for node in raw_nodes if isinstance(node, Mapping)]
     if isinstance(raw_nodes, Mapping):
-        messages = raw_nodes.get("messages")
-        if isinstance(messages, list):
-            return [node for node in messages if isinstance(node, Mapping)]
+        for key in ("messages", "message"):
+            candidate = raw_nodes.get(key)
+            if isinstance(candidate, list) and candidate:
+                return [dict(node) for node in candidate if isinstance(node, Mapping)]
+        for key in ("messages", "message"):
+            candidate = raw_nodes.get(key)
+            if isinstance(candidate, list):
+                return [dict(node) for node in candidate if isinstance(node, Mapping)]
     return []
+
+
+def _normalize_forward_nodes(raw_nodes: Any) -> list[Mapping[str, Any]]:
+    return list(normalize_forward_nodes(raw_nodes))
+
+
+def extract_forward_node_fields(node: Mapping[str, Any]) -> dict[str, Any]:
+    """抽取合并转发节点发送者与正文，同时兼容扁平节点与标准 ``type=node`` 段。"""
+    raw_data = node.get("data")
+    node_data = raw_data if isinstance(raw_data, Mapping) else {}
+    raw_sender = node.get("sender")
+    if not isinstance(raw_sender, Mapping):
+        raw_sender = node_data.get("sender")
+    sender_data = raw_sender if isinstance(raw_sender, Mapping) else {}
+
+    sender_name = (
+        sender_data.get("nickname")
+        or sender_data.get("name")
+        or sender_data.get("card")
+        or node_data.get("nickname")
+        or node_data.get("name")
+        or node_data.get("card")
+        or node.get("nickname")
+        or node.get("name")
+        or node.get("card")
+    )
+    sender_id = (
+        sender_data.get("user_id")
+        or sender_data.get("uin")
+        or node_data.get("user_id")
+        or node_data.get("uin")
+        or node.get("user_id")
+        or node.get("uin")
+    )
+    node_time = (
+        node_data.get("time") if node_data.get("time") is not None else node.get("time")
+    )
+    raw_content = (
+        node_data.get("content")
+        or node_data.get("message")
+        or node_data.get("raw_message")
+        or node.get("content")
+        or node.get("message")
+        or node.get("raw_message")
+    )
+    return {
+        "sender_name": sender_name,
+        "sender_id": sender_id,
+        "time": node_time,
+        "raw_content": raw_content,
+    }
+
+
+def _existing_local_file(source: str) -> str | None:
+    if not is_localish_path(source):
+        return None
+    local_path = file_uri_path_text(source) if source.startswith("file://") else source
+    try:
+        path = Path(local_path)
+        return str(path) if path.is_file() else None
+    except OSError:
+        return None
+
+
+def _registry_max_bytes(registry: AttachmentRegistry) -> int:
+    raw = getattr(registry, "_remote_download_max_bytes", 0)
+    return raw if isinstance(raw, int) and raw > 0 else 0
 
 
 async def register_message_attachments(
@@ -374,6 +451,10 @@ async def register_message_attachments(
     segments: Sequence[Mapping[str, Any]],
     scope_key: str | None,
     resolve_image_url: Callable[[str], Awaitable[str | None]] | None = None,
+    resolve_image_info: Callable[[str], Awaitable[Mapping[str, Any] | None]]
+    | None = None,
+    resolve_file_info: Callable[[str, str], Awaitable[Mapping[str, Any] | None]]
+    | None = None,
     get_forward_messages: Callable[[str], Awaitable[list[dict[str, Any]]]]
     | None = None,
     register_forward_refs: bool = False,
@@ -387,7 +468,9 @@ async def register_message_attachments(
         registry: 附件注册表；为 ``None`` 时仅归一化文本。
         segments: OneBot 消息段序列。
         scope_key: 会话作用域键。
-        resolve_image_url: 可选，将 ``file`` 字段解析为可下载 URL。
+        resolve_image_url: 可选，将 ``file`` 字段解析为可下载 URL 或路径。
+        resolve_image_info: 可选，返回完整 ``get_image`` 字典（支持多级回退）。
+        resolve_file_info: 可选，调用 ``get_file`` 获取普通文件详情并自动登记。
         get_forward_messages: 可选，拉取合并转发子消息。
         register_forward_refs: 是否将顶层合并转发注册为 ``forward_`` 引用。
         expand_forward_attachments: 是否递归扫描合并转发内的附件。
@@ -484,8 +567,34 @@ async def register_message_attachments(
                             raw_source,
                             f"image_{index + 1}.png",
                         )
-                        resolved_source = raw_source
-                        if raw_source and resolve_image_url is not None:
+                        seg_data = segment_data_from_onebot_data(
+                            data,
+                            exclude_keys={"file", "url"},
+                        )
+                        info_url = ""
+                        info_file = ""
+                        info_base64 = ""
+
+                        if raw_source and resolve_image_info is not None:
+                            try:
+                                info_obj = await resolve_image_info(raw_source)
+                            except Exception as exc:
+                                logger.debug(
+                                    "[AttachmentRegistry] image info resolver failed: file=%s err=%s",
+                                    raw_source,
+                                    exc,
+                                )
+                                info_obj = None
+                            if isinstance(info_obj, Mapping):
+                                info_url = str(info_obj.get("url") or "").strip()
+                                info_file = str(info_obj.get("file") or "").strip()
+                                info_base64 = str(info_obj.get("base64") or "").strip()
+                                if info_obj.get("file_name"):
+                                    display_name = (
+                                        str(info_obj.get("file_name")).strip()
+                                        or display_name
+                                    )
+                        elif raw_source and resolve_image_url is not None:
                             try:
                                 # NapCat file id 需经 get_image 解析为可下载 URL
                                 resolved = await resolve_image_url(raw_source)
@@ -497,61 +606,108 @@ async def register_message_attachments(
                                 )
                                 resolved = None
                             if resolved:
-                                resolved_source = str(resolved)
+                                resolved_text = str(resolved).strip()
+                                if is_http_url(resolved_text):
+                                    info_url = resolved_text
+                                elif is_localish_path(resolved_text):
+                                    info_file = resolved_text
 
-                        if (
-                            not is_http_url(resolved_source)
-                            and not is_localish_path(resolved_source)
-                            and is_http_url(segment_url)
-                        ):
-                            # get_image 超时（NapCat 下载富媒体失败）时只有裸文件名，
-                            # 既不是 URL 也不是本地路径；此时回落到消息段自带的 url，
-                            # 否则图片会被静默丢弃。
+                        if not info_url and not info_file and is_http_url(segment_url):
                             logger.debug(
                                 "[AttachmentRegistry] image resolver 返回不可用来源，"
                                 "回落消息段 url: file=%s url=%s",
                                 raw_source,
                                 segment_url,
                             )
-                            resolved_source = segment_url
 
-                        if is_http_url(resolved_source):
-                            record = await registry.register_remote_url(
-                                scope_key,
-                                resolved_source,
-                                kind="image",
-                                display_name=display_name,
-                                source_kind="remote_image",
-                                source_ref=raw_source or resolved_source,
-                                segment_data=segment_data_from_onebot_data(
-                                    data,
-                                    exclude_keys={"file", "url"},
-                                ),
-                            )
-                            ref = record.prompt_ref()
-                        elif is_localish_path(resolved_source):
-                            local_path = (
-                                file_uri_path_text(resolved_source)
-                                if resolved_source.startswith("file://")
-                                else resolved_source
-                            )
-                            record = await registry.register_local_file(
-                                scope_key,
-                                local_path,
-                                kind="image",
-                                display_name=display_name,
-                                source_kind="local_image",
-                                source_ref=raw_source or resolved_source,
-                                segment_data=segment_data_from_onebot_data(
-                                    data,
-                                    exclude_keys={"file", "url"},
-                                ),
-                            )
-                            ref = record.prompt_ref()
+                        url_candidates: list[str] = []
+                        for candidate in (info_url, segment_url, raw_source):
+                            if (
+                                is_http_url(candidate)
+                                and candidate not in url_candidates
+                            ):
+                                url_candidates.append(candidate)
+
+                        local_candidates: list[str] = []
+                        for candidate in (info_file, raw_source):
+                            existing = _existing_local_file(candidate)
+                            if existing and existing not in local_candidates:
+                                local_candidates.append(existing)
+
+                        unsafe_blocked = False
+                        for candidate_url in url_candidates:
+                            try:
+                                record = await registry.register_remote_url(
+                                    scope_key,
+                                    candidate_url,
+                                    kind="image",
+                                    display_name=display_name,
+                                    source_kind="remote_image",
+                                    source_ref=raw_source or candidate_url,
+                                    segment_data=seg_data,
+                                )
+                                ref = record.prompt_ref()
+                                break
+                            except UnsafeAttachmentURL as exc:
+                                logger.warning(
+                                    "[AttachmentRegistry] unsafe image url rejected: file=%s err=%s",
+                                    raw_source,
+                                    exc,
+                                )
+                                unsafe_blocked = True
+                                break
+                            except (httpx.HTTPError, TimeoutError, ValueError) as exc:
+                                logger.debug(
+                                    "[AttachmentRegistry] image remote candidate failed, trying fallback: file=%s err=%s",
+                                    raw_source,
+                                    exc,
+                                )
+
+                        if ref is None and not unsafe_blocked:
+                            for local_path in local_candidates:
+                                try:
+                                    record = await registry.register_local_file(
+                                        scope_key,
+                                        local_path,
+                                        kind="image",
+                                        display_name=display_name,
+                                        source_kind="local_image",
+                                        source_ref=raw_source or local_path,
+                                        segment_data=seg_data,
+                                    )
+                                    ref = record.prompt_ref()
+                                    break
+                                except FileNotFoundError:
+                                    continue
+
+                        if ref is None and not unsafe_blocked and info_base64:
+                            payload_b64 = (
+                                info_base64[len("base64://") :]
+                                if info_base64.startswith("base64://")
+                                else info_base64
+                            ).strip()
+                            if payload_b64:
+                                decoded = base64.b64decode(payload_b64)
+                                record = await registry.register_bytes(
+                                    scope_key,
+                                    decoded,
+                                    kind="image",
+                                    display_name=display_name,
+                                    source_kind="base64_image",
+                                    source_ref=raw_source or f"{prefix}segment:{index}",
+                                    segment_data=seg_data,
+                                )
+                                ref = record.prompt_ref()
 
                 elif type_ == "file":
                     file_id = str(data.get("id", "") or "").strip()
+                    seg_file_id = str(data.get("file_id", "") or "").strip()
+                    seg_file = str(data.get("file") or "").strip()
                     raw_source = str(data.get("file") or data.get("url") or "").strip()
+                    seg_data = segment_data_from_onebot_data(
+                        data,
+                        exclude_keys={"file", "url"},
+                    )
                     local_file_path: Path | None = None
                     if file_id:
                         local_file_path = _resolve_webui_file_id(file_id)
@@ -574,10 +730,7 @@ async def register_message_attachments(
                             display_name=display_name,
                             source_kind="webui_file" if file_id else "local_file",
                             source_ref=file_id or raw_source or str(local_file_path),
-                            segment_data=segment_data_from_onebot_data(
-                                data,
-                                exclude_keys={"file", "url"},
-                            ),
+                            segment_data=seg_data,
                         )
                         ref = record.prompt_ref()
                     elif is_http_url(raw_source):
@@ -588,12 +741,89 @@ async def register_message_attachments(
                             display_name=display_name,
                             source_kind="remote_file",
                             source_ref=file_id or raw_source,
-                            segment_data=segment_data_from_onebot_data(
-                                data,
-                                exclude_keys={"file", "url"},
-                            ),
+                            segment_data=seg_data,
                         )
                         ref = record.prompt_ref()
+                    elif resolve_file_info is not None and (seg_file or seg_file_id):
+                        max_bytes = _registry_max_bytes(registry)
+                        declared_size = _coerce_positive_int(data.get("file_size"))
+                        if (
+                            max_bytes > 0
+                            and declared_size is not None
+                            and declared_size > max_bytes
+                        ):
+                            logger.debug(
+                                "[AttachmentRegistry] skip auto get_file above max_bytes: file=%s size=%s limit=%s",
+                                seg_file or seg_file_id,
+                                declared_size,
+                                max_bytes,
+                            )
+                        else:
+                            file_info: Mapping[str, Any] | None = None
+                            try:
+                                file_info = await resolve_file_info(
+                                    seg_file, seg_file_id
+                                )
+                            except Exception as exc:
+                                logger.debug(
+                                    "[AttachmentRegistry] file resolver failed: file=%s file_id=%s err=%s",
+                                    seg_file,
+                                    seg_file_id,
+                                    exc,
+                                )
+                            if isinstance(file_info, Mapping):
+                                info_url = str(file_info.get("url") or "").strip()
+                                info_file = str(file_info.get("file") or "").strip()
+                                info_name = str(
+                                    file_info.get("file_name") or ""
+                                ).strip()
+                                if info_name:
+                                    display_name = info_name
+
+                                file_unsafe = False
+                                if is_http_url(info_url):
+                                    try:
+                                        record = await registry.register_remote_url(
+                                            scope_key,
+                                            info_url,
+                                            kind="file",
+                                            display_name=display_name,
+                                            source_kind="remote_file",
+                                            source_ref=seg_file_id
+                                            or seg_file
+                                            or info_url,
+                                            segment_data=seg_data,
+                                        )
+                                        ref = record.prompt_ref()
+                                    except UnsafeAttachmentURL:
+                                        file_unsafe = True
+                                    except (
+                                        httpx.HTTPError,
+                                        TimeoutError,
+                                        ValueError,
+                                    ) as exc:
+                                        logger.debug(
+                                            "[AttachmentRegistry] file remote download failed, trying local path: err=%s",
+                                            exc,
+                                        )
+
+                                if ref is None and not file_unsafe and info_file:
+                                    existing_file = _existing_local_file(info_file)
+                                    if existing_file is not None:
+                                        actual_size = Path(existing_file).stat().st_size
+                                        if max_bytes == 0 or actual_size <= max_bytes:
+                                            record = await registry.register_local_file(
+                                                scope_key,
+                                                existing_file,
+                                                kind="file",
+                                                display_name=display_name,
+                                                source_kind="local_file",
+                                                source_ref=seg_file_id
+                                                or seg_file
+                                                or existing_file,
+                                                segment_data=seg_data,
+                                            )
+                                            ref = record.prompt_ref()
 
                 elif type_ == "forward":
                     # 合并转发递归展开，深度上限防止无限嵌套
@@ -665,11 +895,9 @@ async def register_message_attachments(
                         if not forward_nodes:
                             continue
                         for node_index, node in enumerate(forward_nodes):
-                            raw_message = (
-                                node.get("content")
-                                or node.get("message")
-                                or node.get("raw_message")
-                            )
+                            raw_message = extract_forward_node_fields(node)[
+                                "raw_content"
+                            ]
                             nested_segments = normalize_message_segments(raw_message)
                             if not nested_segments:
                                 continue

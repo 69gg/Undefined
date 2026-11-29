@@ -77,6 +77,7 @@ async def _normalize_webchat_output(
     scope_key: str | None,
     resolve_image_url: Callable[[str], Awaitable[str | None]] | None,
     get_forward_messages: Callable[[str], Awaitable[list[dict[str, Any]]]] | None,
+    resolve_image_info: Callable[[str], Awaitable[dict[str, Any] | None]] | None = None,
 ) -> tuple[str, list[dict[str, str]]]:
     """归一化 webchat 命令输出中的内联媒体，统一为 ``<attachment uid/>``。
 
@@ -103,6 +104,7 @@ async def _normalize_webchat_output(
         segments=segments,
         scope_key=scope_key,
         resolve_image_url=resolve_image_url,
+        resolve_image_info=resolve_image_info,
         get_forward_messages=get_forward_messages,
     )
     text = registered.normalized_text or content
@@ -804,6 +806,7 @@ class ChatJobManager:
                 registry=self._ctx.ai.attachment_registry,
                 scope_key=webui_scope_key,
                 resolve_image_url=self._ctx.onebot.get_image,
+                resolve_image_info=getattr(self._ctx.onebot, "get_image_info", None),
                 get_forward_messages=self._ctx.onebot.get_forward_msg,
             )
             if not output_text.strip() and not output_attachments:
@@ -2464,6 +2467,7 @@ async def run_webui_chat(
         segments=input_segments,
         scope_key=webui_scope_key,
         resolve_image_url=ctx.onebot.get_image,
+        resolve_image_info=getattr(ctx.onebot, "get_image_info", None),
         get_forward_messages=ctx.onebot.get_forward_msg,
     )
     normalized_text = registered_input.normalized_text or text

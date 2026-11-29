@@ -205,3 +205,52 @@ async def test_get_forward_msg_reports_unavailable_forward_metadata(
     assert "源 ID: nested-forward" in result
     assert "原始字段:" in result
     assert "resid=resid-forward" in result
+
+
+@pytest.mark.asyncio
+async def test_get_forward_msg_parses_standard_onebot_message_nodes() -> None:
+    from Undefined.onebot.client import OneBotClient
+
+    client = OneBotClient("ws://example.invalid")
+    captured: list[tuple[str, dict[str, Any] | None]] = []
+
+    async def _fake_call(
+        action: str, params: dict[str, Any] | None = None, **_kwargs: Any
+    ) -> dict[str, Any]:
+        captured.append((action, params))
+        return {
+            "status": "ok",
+            "retcode": 0,
+            "data": {
+                "message": [
+                    {
+                        "type": "node",
+                        "data": {
+                            "user_id": "20002",
+                            "nickname": "StandardBot",
+                            "content": [
+                                {"type": "text", "data": {"text": "标准节点正文"}}
+                            ],
+                        },
+                    }
+                ]
+            },
+        }
+
+    client._call_api = _fake_call  # type: ignore[method-assign]
+    nodes = await client.get_forward_msg("fwd-std-1")
+    assert captured == [
+        ("get_forward_msg", {"id": "fwd-std-1", "message_id": "fwd-std-1"})
+    ]
+    assert len(nodes) == 1
+
+    async def _callback(_forward_id: str) -> list[dict[str, Any]]:
+        return nodes
+
+    result = await execute(
+        {"message_id": "fwd-std-1"},
+        {"get_forward_msg_callback": _callback},
+    )
+    assert 'sender="StandardBot"' in result
+    assert 'sender_id="20002"' in result
+    assert "标准节点正文" in result

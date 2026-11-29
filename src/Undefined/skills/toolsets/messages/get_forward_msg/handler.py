@@ -11,7 +11,9 @@ from Undefined.attachments.forward_snapshot import (
     snapshot_forward_tree,
 )
 from Undefined.attachments.segments import (
+    extract_forward_node_fields,
     forward_ref_to_tag,
+    normalize_forward_nodes,
     normalize_message_segments,
 )
 from Undefined.utils.xml import (
@@ -48,13 +50,7 @@ def _format_time(raw_time: Any) -> str:
 
 
 def _normalize_nodes(raw_nodes: Any) -> list[dict[str, Any]]:
-    if isinstance(raw_nodes, list):
-        return [dict(node) for node in raw_nodes if isinstance(node, Mapping)]
-    if isinstance(raw_nodes, Mapping):
-        messages = raw_nodes.get("messages")
-        if isinstance(messages, list):
-            return [dict(node) for node in messages if isinstance(node, Mapping)]
-    return []
+    return normalize_forward_nodes(raw_nodes)
 
 
 def _resolve_scope_key(context: Mapping[str, Any]) -> str | None:
@@ -146,6 +142,19 @@ async def _register_node_segments(
     resolve_image_url = (
         getattr(onebot, "get_image", None) if onebot is not None else None
     )
+    resolve_image_info = (
+        getattr(onebot, "get_image_info", None) if onebot is not None else None
+    )
+    get_file_info = (
+        getattr(onebot, "get_file_info", None) if onebot is not None else None
+    )
+
+    async def _resolve_file_info(file: str, file_id: str) -> dict[str, Any] | None:
+        if not callable(get_file_info):
+            return None
+        result_info = await get_file_info(file, file_id=file_id)
+        return dict(result_info) if isinstance(result_info, Mapping) else None
+
     if registry is None or not scope_key:
         text_parts: list[str] = []
         for segment in segments:
@@ -179,6 +188,8 @@ async def _register_node_segments(
         segments=segments,
         scope_key=scope_key,
         resolve_image_url=resolve_image_url,
+        resolve_image_info=resolve_image_info if callable(resolve_image_info) else None,
+        resolve_file_info=_resolve_file_info if callable(get_file_info) else None,
         get_forward_messages=context.get("get_forward_msg_callback"),
         register_forward_refs=True,
         expand_forward_attachments=False,
@@ -283,20 +294,11 @@ async def execute(args: dict[str, Any], context: dict[str, Any]) -> str:
 
     formatted_messages: list[str] = []
     for node in window:
-        sender = node.get("sender")
-        sender_data = sender if isinstance(sender, Mapping) else {}
-        sender_name = (
-            sender_data.get("nickname")
-            or sender_data.get("card")
-            or node.get("nickname")
-            or node.get("card")
-            or "未知用户"
-        )
-        sender_id = sender_data.get("user_id") or node.get("user_id") or "未知ID"
-        timestamp = _format_time(node.get("time"))
-        raw_content = (
-            node.get("content") or node.get("message") or node.get("raw_message")
-        )
+        fields = extract_forward_node_fields(node)
+        sender_name = fields["sender_name"] or "未知用户"
+        sender_id = fields["sender_id"] or "未知ID"
+        timestamp = _format_time(fields["time"])
+        raw_content = fields["raw_content"]
         segments = normalize_message_segments(raw_content)
         text, refs = await _register_node_segments(
             segments=segments,

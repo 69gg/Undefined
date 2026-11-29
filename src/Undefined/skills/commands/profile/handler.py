@@ -349,7 +349,7 @@ async def _send_forward(
     def _node(content: str) -> dict[str, Any]:
         return {
             "type": "node",
-            "data": {"name": "Undefined", "uin": bot_qq, "content": content},
+            "data": {"nickname": "Undefined", "user_id": bot_qq, "content": content},
         }
 
     nodes = [_node(metadata), _node(profile_text)]

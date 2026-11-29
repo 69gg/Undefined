@@ -151,7 +151,7 @@ async def test_meta_node_is_first_and_content_follows() -> None:
 
     assert len(nodes) == 2
     meta, content = nodes
-    assert meta["data"]["name"] == "图文信息"
+    assert meta["data"]["nickname"] == "图文信息"
     assert _segment_types(meta) == ["image", "text"]
     meta_text = meta["data"]["content"][1]["data"]["text"]
     assert "「测试图文」" in meta_text
@@ -160,7 +160,7 @@ async def test_meta_node_is_first_and_content_follows() -> None:
     assert "数据: 阅读 0 |" in meta_text
     assert meta_text.endswith("https://www.bilibili.com/opus/933099353259638816")
 
-    assert content["data"]["name"] == "正文"
+    assert content["data"]["nickname"] == "正文"
     assert _segment_types(content) == ["text", "image"]
     assert content["data"]["content"][0]["data"]["text"] == "第一段"
     assert content["data"]["content"][1]["data"]["file"] == "https://i0.hdslb.com/1.jpg"
@@ -200,7 +200,7 @@ async def test_long_text_is_split_and_nothing_is_lost() -> None:
 
     contents = _content_nodes(nodes)
     assert len(contents) == 8  # 9000 字按 1200 字预算切成 8 个节点
-    assert contents[0]["data"]["name"].startswith("正文 1/8")
+    assert contents[0]["data"]["nickname"].startswith("正文 1/8")
     assert _flatten_text(_content_nodes(nodes)) == body
     for node in contents:
         assert len(node["data"]["content"][0]["data"]["text"]) <= NODE_TEXT_BUDGET
@@ -265,7 +265,7 @@ async def test_online_shape_body_is_nested_under_single_node() -> None:
 
     nodes = await _build(_info(*blocks))
 
-    assert [node["data"]["name"] for node in nodes] == ["图文信息", "正文"]
+    assert [node["data"]["nickname"] for node in nodes] == ["图文信息", "正文"]
     assert set(_segment_types(nodes[1])) == {"node"}
     contents = _content_nodes(nodes)
     assert all(
@@ -292,7 +292,7 @@ async def test_content_stays_inline_when_within_budget() -> None:
     body = "D" * NODE_TEXT_BUDGET
     nodes = await _build(_info(TextBlock(body)))
 
-    assert [node["data"]["name"] for node in nodes] == ["图文信息", "正文"]
+    assert [node["data"]["nickname"] for node in nodes] == ["图文信息", "正文"]
     assert _segment_types(nodes[1]) == ["text"]
     assert nodes[1]["data"]["content"][0]["data"]["text"] == body
 
@@ -301,9 +301,9 @@ async def test_content_stays_inline_when_within_budget() -> None:
 async def test_budget_overflow_nests_content() -> None:
     nodes = await _build(_info(TextBlock("E" * (NODE_TEXT_BUDGET + 1))))
 
-    assert [node["data"]["name"] for node in nodes] == ["图文信息", "正文"]
+    assert [node["data"]["nickname"] for node in nodes] == ["图文信息", "正文"]
     assert set(_segment_types(nodes[1])) == {"node"}
-    assert [node["data"]["name"] for node in _content_nodes(nodes)] == [
+    assert [node["data"]["nickname"] for node in _content_nodes(nodes)] == [
         "正文 1/2",
         "正文 2/2",
     ]
@@ -340,7 +340,7 @@ async def test_nested_cards_degrade_when_depth_is_zero() -> None:
     nodes = await _build(info, config=config)
 
     assert len(nodes) == 4
-    assert nodes[2]["data"]["name"] == "链接卡片"
+    assert nodes[2]["data"]["nickname"] == "链接卡片"
     assert "[图文] 另一篇图文" in nodes[2]["data"]["content"][0]["data"]["text"]
     assert "[视频] 视频卡片" in nodes[3]["data"]["content"][0]["data"]["text"]
 
@@ -362,7 +362,7 @@ async def test_nested_cards_degrade_when_budget_is_exhausted(
     config = _config(bilibili_opus_nested_max_cards=2)
     nodes = await _build(info, config=config)
 
-    names = [node["data"]["name"] for node in nodes]
+    names = [node["data"]["nickname"] for node in nodes]
     assert names[0] == "图文信息"
     assert names[1] == "正文"
     assert names[2].startswith("嵌套图文")
@@ -386,13 +386,13 @@ async def test_nested_opus_nodes_are_recursive(
     nodes = await _build(info, config=_config())
 
     outer_nested = nodes[2]
-    assert outer_nested["data"]["name"] == "嵌套图文: 一层"
+    assert outer_nested["data"]["nickname"] == "嵌套图文: 一层"
     inner_forward = outer_nested["data"]["content"]
     assert isinstance(inner_forward, list)
-    assert inner_forward[0]["data"]["name"] == "图文信息"
-    assert inner_forward[1]["data"]["name"] == "正文"
+    assert inner_forward[0]["data"]["nickname"] == "图文信息"
+    assert inner_forward[1]["data"]["nickname"] == "正文"
     deeper = inner_forward[2]
-    assert deeper["data"]["name"] == "嵌套图文: 更深一层"
+    assert deeper["data"]["nickname"] == "嵌套图文: 更深一层"
 
 
 @pytest.mark.asyncio
@@ -408,7 +408,7 @@ async def test_nested_opus_failure_renders_error_node(
 
     nodes = await _build(info, config=_config())
 
-    assert nodes[2]["data"]["name"] == "嵌套图文: 一层"
+    assert nodes[2]["data"]["nickname"] == "嵌套图文: 一层"
     assert "嵌套图文获取失败" in nodes[2]["data"]["content"]
 
 
@@ -422,7 +422,7 @@ async def test_link_cards_become_their_own_nodes() -> None:
 
     nodes = await _build(info, config=_config())
 
-    assert [node["data"]["name"] for node in nodes] == [
+    assert [node["data"]["nickname"] for node in nodes] == [
         "图文信息",
         "正文",
         "链接卡片",
@@ -477,7 +477,7 @@ async def test_nested_video_downloads_file_and_attaches(
     )
     nodes = await _build(info, config=_config())
 
-    assert nodes[2]["data"]["name"] == "嵌套视频: 投稿视频"
+    assert nodes[2]["data"]["nickname"] == "嵌套视频: 投稿视频"
     assert nodes[2]["data"]["content"] == ["nested"]
 
 
@@ -503,7 +503,7 @@ async def test_nested_video_falls_back_to_card_when_download_fails(
     )
     nodes = await _build(info, config=_config())
 
-    assert nodes[2]["data"]["name"] == "嵌套视频: 投稿视频"
+    assert nodes[2]["data"]["nickname"] == "嵌套视频: 投稿视频"
     assert _segment_types(nodes[2]) == ["image", "text"]
     assert "视频处理失败" in nodes[2]["data"]["content"][1]["data"]["text"]
 
@@ -679,8 +679,8 @@ async def test_send_opus_degrades_when_build_fails(
     assert result.startswith("处理失败，已发送 Bilibili 图文信息合并转发")
     sender.send_group_forward_message.assert_awaited_once()
     nodes = sender.send_group_forward_message.await_args.args[1]
-    assert nodes[0]["data"]["name"] == "图文信息"
-    assert nodes[1]["data"]["name"] == "正文"
+    assert nodes[0]["data"]["nickname"] == "图文信息"
+    assert nodes[1]["data"]["nickname"] == "正文"
     assert "构建失败" in nodes[1]["data"]["content"]
 
 

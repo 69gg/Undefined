@@ -632,9 +632,10 @@ async def test_send_group_forward_message_keeps_nested_nodes_intact(
     assert nested_card["data"]["content"] == [
         {"type": "text", "data": {"text": "嵌套正文"}}
     ]
-    assert [chunk["data"]["name"] for chunk in chunks] == [
+    assert [chunk["data"]["nickname"] for chunk in chunks] == [
         f"正文 {index}/3" for index in range(1, 4)
     ]
+    assert {chunk["data"]["user_id"] for chunk in chunks} == {"10000"}
 
 
 def test_bound_forward_preview_demotes_medium_nodes_until_budget() -> None:

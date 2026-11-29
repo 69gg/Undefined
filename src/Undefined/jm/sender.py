@@ -54,8 +54,8 @@ def _node(content: str | list[dict[str, Any]], *, name: str) -> dict[str, Any]:
     return {
         "type": "node",
         "data": {
-            "name": name,
-            "uin": _DEFAULT_BOT_UIN,
+            "nickname": name,
+            "user_id": _DEFAULT_BOT_UIN,
             "content": content,
         },
     }

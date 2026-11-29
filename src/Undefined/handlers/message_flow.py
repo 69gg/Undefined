@@ -347,11 +347,23 @@ class MessageHandler(PokeMixin, RepeatMixin, AutoExtractMixin):
             )
         onebot = getattr(self, "onebot", None)
         resolve_image_url = getattr(onebot, "get_image", None) if onebot else None
+        resolve_image_info = getattr(onebot, "get_image_info", None) if onebot else None
+        get_file_info = getattr(onebot, "get_file_info", None) if onebot else None
+
+        async def _resolve_file_info(file: str, file_id: str) -> dict[str, Any] | None:
+            if not callable(get_file_info):
+                return None
+            return await get_file_info(file, file_id=file_id)  # type: ignore[no-any-return]
+
         result = await register_message_attachments(
             registry=attachment_registry,
             segments=message_content,
             scope_key=scope_key,
             resolve_image_url=resolve_image_url,
+            resolve_image_info=resolve_image_info
+            if callable(resolve_image_info)
+            else None,
+            resolve_file_info=_resolve_file_info if callable(get_file_info) else None,
             get_forward_messages=getattr(onebot, "get_forward_msg", None)
             if onebot
             else None,
@@ -464,6 +476,7 @@ class MessageHandler(PokeMixin, RepeatMixin, AutoExtractMixin):
                     segments=segments,
                     scope_key=scope_key,
                     resolve_image_url=getattr(onebot, "get_image", None),
+                    resolve_image_info=getattr(onebot, "get_image_info", None),
                     get_forward_messages=None,
                     register_forward_refs=False,
                     expand_forward_attachments=False,

@@ -177,14 +177,44 @@ class BugfixCommandMixin:
                 elif seg_type == "image":
                     file = seg_data.get("file", "") or seg_data.get("url", "")
                     if file:
+                        candidates: list[str] = []
                         try:
-                            url = await self.onebot.get_image(file)
-                            if url:
-                                res = await self.ai.analyze_multimodal(url, "image")
-                                text_parts.append(
-                                    f"[pic]<desc>{res.get('description', '')}</desc><text>{res.get('ocr_text', '')}</text>[/pic]"
-                                )
+                            get_image_info = getattr(
+                                self.onebot, "get_image_info", None
+                            )
+                            if callable(get_image_info):
+                                info = await get_image_info(file)
+                                if isinstance(info, dict):
+                                    for key in ("url", "file"):
+                                        val = str(info.get(key) or "").strip()
+                                        if val and val not in candidates:
+                                            candidates.append(val)
+                            else:
+                                url = await self.onebot.get_image(file)
+                                if url:
+                                    candidates.append(str(url).strip())
+                            seg_url = str(seg_data.get("url") or "").strip()
+                            if seg_url and seg_url not in candidates:
+                                candidates.append(seg_url)
                         except Exception:
+                            candidates = []
+
+                        analyzed: str | None = None
+                        for candidate in candidates:
+                            try:
+                                res = await self.ai.analyze_multimodal(
+                                    candidate, "image"
+                                )
+                                analyzed = (
+                                    f"[pic]<desc>{res.get('description', '')}</desc>"
+                                    f"<text>{res.get('ocr_text', '')}</text>[/pic]"
+                                )
+                                break
+                            except Exception:
+                                continue
+                        if analyzed is not None:
+                            text_parts.append(analyzed)
+                        elif candidates:
                             text_parts.append("[pic]<desc>图片处理失败</desc>[/pic]")
                 elif seg_type == "at":
                     text_parts.append(f"@{seg_data.get('qq', '')}")

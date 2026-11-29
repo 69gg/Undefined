@@ -141,3 +141,101 @@ async def test_lookup_and_list_emoji_tools() -> None:
 
     assert "emoji_id=76" in lookup
     assert "76" in listed
+
+
+@pytest.mark.asyncio
+async def test_react_message_emoji_napcat_emoji_likes_list_behavior() -> None:
+    # 1. 点赞者列表非空时不知是否为 Bot 本人，不能跳过设置
+    onebot_client_nonempty = SimpleNamespace(
+        get_msg=AsyncMock(
+            return_value={
+                "message_type": "group",
+                "group_id": 1001,
+                "emoji_likes_list": [
+                    {"emoji_id": "76", "emoji_type": "1", "likes_cnt": 1}
+                ],
+            }
+        ),
+        fetch_emoji_like=AsyncMock(
+            return_value={
+                "emojiLikesList": [
+                    {"tinyId": "999", "nickName": "别人", "headUrl": ""}
+                ],
+                "isFirstPage": True,
+                "isLastPage": True,
+            }
+        ),
+        set_msg_emoji_like=AsyncMock(return_value={}),
+    )
+    context: dict[str, Any] = _tool_context(
+        request_type="group",
+        group_id=1001,
+        request_id="req-react-nc-1",
+        trigger_message_id=9001,
+        runtime_config=_runtime_config(),
+        onebot_client=onebot_client_nonempty,
+    )
+    result = await react_message_emoji_execute({"emoji_id": 76}, context)
+    assert result == "已为消息 9001 添加表情（emoji_id=76）"
+    onebot_client_nonempty.fetch_emoji_like.assert_awaited_once_with(9001, emoji_id=76)
+    onebot_client_nonempty.set_msg_emoji_like.assert_awaited_once_with(
+        9001, 76, set_like=True
+    )
+
+    # 2. get_msg.emoji_likes_list 明确无该表情且执行取消时，直接幂等跳过
+    onebot_client_absent = SimpleNamespace(
+        get_msg=AsyncMock(
+            return_value={
+                "message_type": "group",
+                "group_id": 1001,
+                "emoji_likes_list": [],
+            }
+        ),
+        fetch_emoji_like=AsyncMock(),
+        set_msg_emoji_like=AsyncMock(),
+    )
+    context_unset: dict[str, Any] = _tool_context(
+        request_type="group",
+        group_id=1001,
+        request_id="req-react-nc-2",
+        trigger_message_id=9002,
+        runtime_config=_runtime_config(),
+        onebot_client=onebot_client_absent,
+    )
+    unset_result = await react_message_emoji_execute(
+        {"emoji_id": 76, "action": "unset"}, context_unset
+    )
+    assert unset_result == "消息 9002 当前未设置 emoji_id=76，无需取消"
+    onebot_client_absent.fetch_emoji_like.assert_not_awaited()
+    onebot_client_absent.set_msg_emoji_like.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_onebot_client_fetch_emoji_like_sends_dual_format() -> None:
+    from Undefined.onebot.client import OneBotClient
+
+    client = OneBotClient("ws://example.invalid")
+    called: list[tuple[str, dict[str, Any] | None]] = []
+
+    async def _fake_call(
+        action: str, params: dict[str, Any] | None = None, **_kwargs: Any
+    ) -> dict[str, Any]:
+        called.append((action, params))
+        return {"status": "ok", "retcode": 0, "data": {"emojiLikesList": []}}
+
+    client._call_api = _fake_call  # type: ignore[method-assign]
+    await client.fetch_emoji_like(123, emoji_id=128077)
+    assert called == [
+        (
+            "fetch_emoji_like",
+            {
+                "message_id": 123,
+                "emoji_id": "128077",
+                "emoji_type": "2",
+                "emojiId": "128077",
+                "emojiType": "2",
+                "count": 20,
+                "cookie": "",
+            },
+        )
+    ]

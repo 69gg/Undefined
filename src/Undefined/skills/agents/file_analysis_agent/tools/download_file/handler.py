@@ -236,6 +236,30 @@ async def _download_from_url(
             return "错误：下载失败"
 
 
+async def _copy_local_file_to_temp(
+    local_ref: str,
+    temp_dir: Path,
+    task_uuid: str,
+    write_bytes_fn: WriteBytesFn,
+) -> str | None:
+    if not _can_treat_as_local_path(local_ref):
+        return None
+    local_path = Path(local_ref[7:] if _is_file_uri(local_ref) else local_ref)
+    if not local_path.is_file():
+        return None
+    async with aiofiles.open(local_path, "rb") as f:
+        content = await f.read()
+    filename = _safe_download_filename(
+        preferred_name=local_path.name,
+        fallback_prefix="file",
+        task_uuid=task_uuid,
+    )
+    file_path = temp_dir / filename
+    await write_bytes_fn(file_path, content, use_lock=False)
+    logger.info(f"本地文件已复制到: {file_path}")
+    return str(file_path)
+
+
 async def _download_from_file_id(
     file_id: str,
     temp_dir: Path,
@@ -243,34 +267,46 @@ async def _download_from_file_id(
     task_uuid: str,
     write_bytes_fn: WriteBytesFn,
 ) -> str:
-    """从 OneBot file_id 进行下载或解析"""
+    """从 OneBot file_id 进行下载或解析（支持 URL 失败时回退本地 file）"""
+    onebot_client = context.get("onebot_client")
+    get_image_info = (
+        getattr(onebot_client, "get_image_info", None)
+        if onebot_client is not None
+        else None
+    )
     get_image_url_callback = context.get("get_image_url_callback")
-    if not get_image_url_callback:
+    if not callable(get_image_info) and not get_image_url_callback:
         return "错误：file_id 模式需要 get_image_url_callback"
 
     try:
         logger.info(f"正在解析 file_id: {file_id}")
-        url = await get_image_url_callback(file_id)
-        if not url:
+        url = ""
+        fallback_local = ""
+        if callable(get_image_info):
+            info = await get_image_info(file_id)
+            if isinstance(info, dict):
+                url = str(info.get("url") or "").strip()
+                fallback_local = str(info.get("file") or "").strip()
+        elif get_image_url_callback:
+            resolved = await get_image_url_callback(file_id)
+            url = str(resolved or "").strip()
+
+        if not url and not fallback_local:
             return f"错误：无法将 file_id {file_id} 解析为 URL"
 
-        logger.info(f"获取到 URL: {url}")
+        logger.info(f"获取到 URL: {url or fallback_local}")
 
-        # 检查是否为 HTTP/HTTPS URL
-        is_http_url = _is_http_url(url)
-
-        if is_http_url:
-            # 使用 httpx 下载远程文件
+        if _is_http_url(url):
             client_kwargs = build_httpx_client_kwargs(
                 url,
                 proxy_scope="messages",
                 timeout=120.0,
                 config=context.get("runtime_config"),
             )
-            async with httpx.AsyncClient(**client_kwargs) as client:
-                response = await client.get(url, timeout=120.0)
-                response.raise_for_status()
-
+            try:
+                async with httpx.AsyncClient(**client_kwargs) as client:
+                    response = await client.get(url, timeout=120.0)
+                    response.raise_for_status()
                 filename = _safe_download_filename(
                     preferred_name=file_id,
                     fallback_prefix="file",
@@ -278,31 +314,29 @@ async def _download_from_file_id(
                 )
                 file_path = temp_dir / filename
                 await write_bytes_fn(file_path, response.content, use_lock=False)
-
                 logger.info(f"文件已保存到: {file_path}")
                 return str(file_path)
-        else:
-            if not _can_treat_as_local_path(url):
-                return "错误：解析结果不是可访问的本地文件路径或 HTTP URL"
-            # 处理本地文件路径
-            local_path = Path(url[7:] if _is_file_uri(url) else url)
-            if not local_path.exists():
-                return f"错误：本地文件不存在: {url}"
+            except Exception as http_exc:
+                if fallback_local:
+                    copied = await _copy_local_file_to_temp(
+                        fallback_local, temp_dir, task_uuid, write_bytes_fn
+                    )
+                    if copied is not None:
+                        return copied
+                raise http_exc
 
-            # 使用 aiofiles 读取本地文件
-            async with aiofiles.open(local_path, "rb") as f:
-                content = await f.read()
-
-            filename = _safe_download_filename(
-                preferred_name=local_path.name,
-                fallback_prefix="file",
-                task_uuid=task_uuid,
-            )
-            file_path = temp_dir / filename
-            await write_bytes_fn(file_path, content, use_lock=False)
-
-            logger.info(f"本地文件已复制到: {file_path}")
-            return str(file_path)
+        local_source = url or fallback_local
+        if not _can_treat_as_local_path(local_source):
+            return "错误：解析结果不是可访问的本地文件路径或 HTTP URL"
+        local_path = Path(
+            local_source[7:] if _is_file_uri(local_source) else local_source
+        )
+        if not local_path.exists():
+            return f"错误：本地文件不存在: {local_source}"
+        copied = await _copy_local_file_to_temp(
+            local_source, temp_dir, task_uuid, write_bytes_fn
+        )
+        return copied or f"错误：本地文件不存在: {local_source}"
 
     except Exception as e:
         logger.exception(f"下载失败（file_id 模式）: {e}")

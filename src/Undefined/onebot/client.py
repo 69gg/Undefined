@@ -32,7 +32,17 @@ _DELIVERY_ACTIONS = frozenset(
         "send_private_forward_msg",
     }
 )
-_DELIVERY_TIMEOUT_MARKERS = ("timeout", "timed out", "超时")
+_DELIVERY_TIMEOUT_MARKERS = (
+    "timeout",
+    "timed out",
+    "超时",
+    "结果未知",
+    "可能已发送",
+    "请勿盲目重试",
+    "delivery_uncertain",
+    "delivery uncertain",
+    "uncertain",
+)
 _UNCERTAIN_DELIVERY_KEYS_RESOURCE = "onebot_uncertain_delivery_keys"
 
 
@@ -55,9 +65,19 @@ class OneBotDeliveryUncertainError(RuntimeError):
         super().__init__(f"OneBot 投递结果未确认: {message}{retcode_text}")
 
 
-def _is_delivery_timeout(action: str, message: Any) -> bool:
+def _is_delivery_timeout(
+    action: str,
+    message: Any,
+    response: dict[str, Any] | None = None,
+) -> bool:
     if action not in _DELIVERY_ACTIONS:
         return False
+    if isinstance(response, dict):
+        data = response.get("data")
+        if response.get("delivery_uncertain") is True or (
+            isinstance(data, dict) and data.get("delivery_uncertain") is True
+        ):
+            return True
     normalized = str(message or "").strip().casefold()
     return any(marker in normalized for marker in _DELIVERY_TIMEOUT_MARKERS)
 
@@ -340,7 +360,7 @@ class OneBotClient:
                     logger.error(
                         f"[bold red][API失败][/bold red] [green]{action}[/green] (ID=[magenta]{echo}[/magenta]) | 耗时=[magenta]{duration:.2f}s[/magenta] | retcode=[red]{retcode}[/red] | message={msg}"
                     )
-                if _is_delivery_timeout(action, msg):
+                if _is_delivery_timeout(action, msg, response):
                     raise OneBotDeliveryUncertainError(
                         action,
                         str(msg),
@@ -466,6 +486,19 @@ class OneBotClient:
         logger.debug(f"获取到 {len(messages)} 条历史消息")
         return messages
 
+    async def get_image_info(self, file: str) -> dict[str, Any]:
+        """获取图片完整信息字典（保留 url、本地 file 与可选 base64）。
+
+        参数:
+            file: 图片文件名、file_id 或 URL
+
+        返回:
+            图片信息字典，包含 url / file / file_name / file_size / base64 等字段
+        """
+        result = await self._call_api("get_image", {"file": file})
+        data = result.get("data", {})
+        return dict(data) if isinstance(data, dict) else {}
+
     async def get_image(self, file: str) -> str:
         """获取图片信息
 
@@ -475,10 +508,32 @@ class OneBotClient:
         返回:
             图片的本地路径或 URL
         """
-        result = await self._call_api("get_image", {"file": file})
-        data: dict[str, str] = result.get("data", {})
-        url: str = data.get("url", "") or data.get("file", "")
+        data = await self.get_image_info(file)
+        url: str = str(data.get("url", "") or data.get("file", "") or "")
         return url
+
+    async def get_file_info(
+        self, file: str = "", *, file_id: str = ""
+    ) -> dict[str, Any]:
+        """获取文件完整信息字典（兼容标准与常见 OneBot 扩展的 file/file_id 参数）。
+
+        参数:
+            file: 文件名或路径
+            file_id: 文件 ID / UUID（可选）
+
+        返回:
+            文件信息字典，包含 file / url / file_name / file_size / base64 等字段
+        """
+        params: dict[str, Any] = {}
+        if file:
+            params["file"] = file
+        if file_id:
+            params["file_id"] = file_id
+        if not params:
+            return {}
+        result = await self._call_api("get_file", params)
+        data = result.get("data", {})
+        return dict(data) if isinstance(data, dict) else {}
 
     async def get_group_info(self, group_id: int) -> dict[str, Any] | None:
         """获取群信息
@@ -601,20 +656,31 @@ class OneBotClient:
         返回:
             消息节点列表
         """
+        forward_id = str(id)
         try:
             result = await self._call_api(
                 "get_forward_msg",
-                {"message_id": id},
+                {"id": forward_id, "message_id": forward_id},
                 suppress_error_retcodes={1200},
             )
             data = result.get("data", {})
-            # data 可能是字典（包含 messages）或列表（直接是 nodes）
+            # data 可能是字典（包含 messages 或标准 message）或列表（直接是 nodes）
             if isinstance(data, dict):
-                messages: list[dict[str, Any]] = data.get("messages", [])
-                return messages
-            elif isinstance(data, list):
-                nodes: list[dict[str, Any]] = data
-                return nodes
+                for key in ("messages", "message"):
+                    candidate = data.get(key)
+                    if isinstance(candidate, list) and candidate:
+                        return [
+                            dict(item) for item in candidate if isinstance(item, dict)
+                        ]
+                for key in ("messages", "message"):
+                    candidate = data.get(key)
+                    if isinstance(candidate, list):
+                        return [
+                            dict(item) for item in candidate if isinstance(item, dict)
+                        ]
+                return []
+            if isinstance(data, list):
+                return [dict(item) for item in data if isinstance(item, dict)]
             return []
         except Exception as e:
             error_text = str(e)
@@ -653,8 +719,8 @@ class OneBotClient:
                 {
                     "type": "node",
                     "data": {
-                        "name": "发送者昵称",
-                        "uin": "发送者QQ号",
+                        "nickname": "发送者昵称",
+                        "user_id": "发送者QQ号",
                         "content": "消息内容（字符串或消息段数组）",
                         "time": "时间戳（可选）"
                     }
@@ -688,16 +754,49 @@ class OneBotClient:
         """
         return await self._call_api("send_like", {"user_id": user_id, "times": times})
 
-    async def fetch_emoji_like(self, message_id: int) -> dict[str, Any] | list[Any]:
+    async def fetch_emoji_like(
+        self,
+        message_id: int,
+        emoji_id: int | str | None = None,
+        emoji_type: str | None = None,
+        *,
+        count: int = 20,
+        cookie: str = "",
+    ) -> dict[str, Any] | list[Any]:
         """获取消息已设置的表情反应信息（扩展接口）。
+
+        同时传入 snake_case（``emoji_id`` / ``emoji_type``）与
+        NapCat camelCase（``emojiId`` / ``emojiType``），兼容常见扩展协议端。
 
         参数:
             message_id: 消息 ID
+            emoji_id: 可选的表情 ID；未传时仅传 ``message_id``（兼容旧调用方）
+            emoji_type: 可选的表情类型（默认按 ID 长度自动区分 QQ 表情 '1' 与 Unicode '2'）
+            count: 分页拉取条数（默认 20）
+            cookie: 分页游标（默认空）
 
         返回:
             data 字段内容（字典或列表），异常时抛出 RuntimeError
         """
-        result = await self._call_api("fetch_emoji_like", {"message_id": message_id})
+        params: dict[str, Any] = {"message_id": message_id}
+        if emoji_id is not None:
+            emoji_id_str = str(emoji_id).strip()
+            resolved_type = (
+                str(emoji_type)
+                if emoji_type is not None
+                else ("2" if len(emoji_id_str) > 3 else "1")
+            )
+            params.update(
+                {
+                    "emoji_id": emoji_id_str,
+                    "emoji_type": resolved_type,
+                    "emojiId": emoji_id_str,
+                    "emojiType": resolved_type,
+                    "count": count,
+                    "cookie": cookie,
+                }
+            )
+        result = await self._call_api("fetch_emoji_like", params)
         data = result.get("data")
         if isinstance(data, (dict, list)):
             return data

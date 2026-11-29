@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 from collections import OrderedDict
 from typing import Any, Dict, Literal
@@ -304,7 +305,7 @@ def _validate_target_and_allowlist(
 
 
 def _extract_reaction_state(fetch_data: Any, emoji_id: int) -> bool | None:
-    """从 fetch_emoji_like 的返回中提取当前 emoji 是否已设置。
+    """从 fetch_emoji_like / get_msg.emoji_likes_list 中提取当前 emoji 是否已设置。
 
     返回:
         True: 已设置
@@ -319,7 +320,7 @@ def _extract_reaction_state(fetch_data: Any, emoji_id: int) -> bool | None:
             return False
 
     def _entry_state(entry: dict[str, Any]) -> bool | None:
-        for key in ("emoji_id", "id", "face_id"):
+        for key in ("emoji_id", "emojiId", "id", "face_id"):
             if key in entry and not _is_match_id(entry.get(key)):
                 return None
 
@@ -336,7 +337,7 @@ def _extract_reaction_state(fetch_data: Any, emoji_id: int) -> bool | None:
                         return True
                     if lowered in {"0", "false", "no"}:
                         return False
-        for key in ("count", "total"):
+        for key in ("count", "total", "likes_cnt", "likesCnt"):
             if key in entry:
                 try:
                     return int(entry.get(key, 0)) > 0
@@ -344,12 +345,42 @@ def _extract_reaction_state(fetch_data: Any, emoji_id: int) -> bool | None:
                     pass
         return None
 
+    def _is_liker_user_list(items: list[Any]) -> bool:
+        if not items:
+            return False
+        return all(
+            isinstance(item, dict)
+            and any(k in item for k in ("tinyId", "tiny_id", "user_id", "nickName"))
+            and not any(
+                k in item
+                for k in (
+                    "emoji_id",
+                    "emojiId",
+                    "id",
+                    "face_id",
+                    "is_liked",
+                    "liked",
+                    "is_set",
+                    "set",
+                    "likes_cnt",
+                    "likesCnt",
+                )
+            )
+            for item in items
+        )
+
     if isinstance(fetch_data, list):
+        if _is_liker_user_list(fetch_data):
+            # 点赞者列表非空时仅表明“有人点过”，未知 Bot tinyId 下无法断定是否含自身
+            return None
         matched_any = False
         for item in fetch_data:
             if not isinstance(item, dict):
                 continue
-            item_id = item.get("emoji_id", item.get("id", item.get("face_id")))
+            item_id = item.get(
+                "emoji_id",
+                item.get("emojiId", item.get("id", item.get("face_id"))),
+            )
             if not _is_match_id(item_id):
                 continue
             matched_any = True
@@ -372,20 +403,80 @@ def _extract_reaction_state(fetch_data: Any, emoji_id: int) -> bool | None:
             except (TypeError, ValueError):
                 return True
 
+        # OneBot 扩展 fetch_emoji_like 专属点赞者列表格式
+        if isinstance(fetch_data.get("emojiLikesList"), list):
+            likers = fetch_data["emojiLikesList"]
+            if not likers:
+                return False if fetch_data.get("isFirstPage") is not False else None
+            if _is_liker_user_list(likers):
+                return None
+
         # 形式 B：嵌套列表字段
-        for key in ("emoji_likes", "emojiLikes", "likes", "list", "data"):
+        for key in (
+            "emoji_likes",
+            "emoji_likes_list",
+            "emojiLikes",
+            "emojiLikesList",
+            "likes",
+            "list",
+            "data",
+        ):
             state = _extract_reaction_state(fetch_data.get(key), emoji_id)
             if state is not None:
                 return state
 
         # 形式 C：单条对象
         item_id = fetch_data.get(
-            "emoji_id", fetch_data.get("id", fetch_data.get("face_id"))
+            "emoji_id",
+            fetch_data.get("emojiId", fetch_data.get("id", fetch_data.get("face_id"))),
         )
         if item_id is not None and _is_match_id(item_id):
             object_state = _entry_state(fetch_data)
             return object_state if object_state is not None else True
     return None
+
+
+def _extract_state_from_message_detail(
+    message_detail: dict[str, Any] | None, emoji_id: int
+) -> bool | None:
+    """从 NapCat get_msg 返回的 emoji_likes_list 预判未设置状态。"""
+    if not isinstance(message_detail, dict):
+        return None
+    raw_list = message_detail.get("emoji_likes_list")
+    if not isinstance(raw_list, list):
+        return None
+    for item in raw_list:
+        if not isinstance(item, dict):
+            continue
+        raw_id = item.get("emoji_id", item.get("emojiId"))
+        try:
+            if int(raw_id) != emoji_id:  # type: ignore[arg-type]
+                continue
+        except (TypeError, ValueError):
+            continue
+        raw_cnt = item.get("likes_cnt", item.get("count", 0))
+        try:
+            if raw_cnt is not None and int(raw_cnt) > 0:
+                # 仅知道总数大于 0，无法确认 Bot 自身是否点赞，交给 fetch_emoji_like / set 处理
+                return None
+        except (TypeError, ValueError):
+            return None
+        return False
+    return False
+
+
+async def _call_fetch_emoji_like(fetch_fn: Any, message_id: int, emoji_id: int) -> Any:
+    """兼容仅接受 message_id 的旧桩与支持 emoji_id 参数的客户端。"""
+    try:
+        sig = inspect.signature(fetch_fn)
+    except (TypeError, ValueError):
+        return await fetch_fn(message_id)
+    params = sig.parameters
+    if "emoji_id" in params or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+    ):
+        return await fetch_fn(message_id, emoji_id=emoji_id)
+    return await fetch_fn(message_id)
 
 
 async def execute(args: Dict[str, Any], context: Dict[str, Any]) -> str:
@@ -459,10 +550,14 @@ async def execute(args: Dict[str, Any], context: Dict[str, Any]) -> str:
             return f"操作失败：{validation_error}"
 
         desired_state = action == "set"
-        current_state: bool | None = None
-        if callable(fetch_emoji_like):
+        current_state: bool | None = _extract_state_from_message_detail(
+            message_detail, emoji_id
+        )
+        if current_state is None and callable(fetch_emoji_like):
             try:
-                fetch_data = await fetch_emoji_like(message_id)
+                fetch_data = await _call_fetch_emoji_like(
+                    fetch_emoji_like, message_id, emoji_id
+                )
                 current_state = _extract_reaction_state(fetch_data, emoji_id)
             except Exception as exc:
                 logger.info(

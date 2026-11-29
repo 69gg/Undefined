@@ -245,3 +245,51 @@ async def test_response_wait_timeout_respects_mark_sent_false(
 
     wait_for.assert_awaited_once()
     assert websocket.send_count == 1
+
+
+@pytest.mark.asyncio
+async def test_retcode_200_distinguishes_napcat_definitive_error_from_uncertain() -> (
+    None
+):
+    # 1. NapCat 所有业务异常统一为 retcode=200，普通文案必须保留为 OneBotAPIError 以便正常回退
+    client_napcat = OneBotClient("ws://example.invalid")
+    ws_napcat = _RespondingWebSocket(
+        client_napcat,
+        {
+            "status": "failed",
+            "retcode": 200,
+            "message": "消息体无法解析, 请检查是否发送了不支持的消息类型",
+        },
+    )
+    client_napcat.ws = cast(Any, ws_napcat)
+    with pytest.raises(OneBotAPIError):
+        await client_napcat.send_private_message(20002, "hello")
+
+    # 2. 协议端断连/不确定响应携带语义词时，触发 OneBotDeliveryUncertainError
+    client_ph = OneBotClient("ws://example.invalid")
+    ws_ph = _RespondingWebSocket(
+        client_ph,
+        {
+            "status": "failed",
+            "retcode": 200,
+            "message": "QQ 未确认结果（结果未知 / delivery uncertain，请勿盲目重试）",
+        },
+    )
+    client_ph.ws = cast(Any, ws_ph)
+    with pytest.raises(OneBotDeliveryUncertainError):
+        await client_ph.send_private_message(20002, "hello")
+
+    # 3. 显式 delivery_uncertain=True 同样触发 OneBotDeliveryUncertainError
+    client_flag = OneBotClient("ws://example.invalid")
+    ws_flag = _RespondingWebSocket(
+        client_flag,
+        {
+            "status": "failed",
+            "retcode": 200,
+            "message": "upstream interrupted",
+            "delivery_uncertain": True,
+        },
+    )
+    client_flag.ws = cast(Any, ws_flag)
+    with pytest.raises(OneBotDeliveryUncertainError):
+        await client_flag.send_group_message(10001, "hello")
