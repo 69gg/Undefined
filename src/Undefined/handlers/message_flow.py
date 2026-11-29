@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import random
 import time
-from typing import Any, Coroutine, Literal
+from typing import Any, Awaitable, Callable, Coroutine, Literal
 
 import Undefined.handlers as handlers_module
 from Undefined.attachments import (
@@ -96,6 +96,40 @@ def _extract_forward_id_from_segment(segment: dict[str, Any]) -> str:
     data = raw_data if isinstance(raw_data, dict) else {}
     forward_id = data.get("id") or data.get("resid") or data.get("message_id")
     return str(forward_id).strip() if forward_id is not None else ""
+
+
+def _build_onebot_attachment_callbacks(
+    onebot: Any,
+) -> tuple[
+    Callable[[str, str], Awaitable[dict[str, Any] | None]] | None,
+    Callable[[str, int], Awaitable[tuple[Path, dict[str, Any]] | None]] | None,
+    Callable[[str, str, int], Awaitable[tuple[Path, dict[str, Any]] | None]] | None,
+]:
+    """构造传递给 ``register_message_attachments`` 的文件信息与流式下载回调。"""
+    if onebot is None:
+        return None, None, None
+    get_file_info = getattr(onebot, "get_file_info", None)
+    stream_image_fn = getattr(onebot, "download_file_image_stream", None)
+    stream_file_fn = getattr(onebot, "download_file_stream", None)
+
+    async def _resolve_file_info(file: str, file_id: str) -> dict[str, Any] | None:
+        return await get_file_info(file, file_id=file_id)  # type: ignore[misc,no-any-return]
+
+    async def _download_image_stream(
+        file: str, max_bytes: int
+    ) -> tuple[Path, dict[str, Any]] | None:
+        return await stream_image_fn(file, max_bytes=max_bytes)  # type: ignore[misc,no-any-return]
+
+    async def _download_file_stream(
+        file: str, file_id: str, max_bytes: int
+    ) -> tuple[Path, dict[str, Any]] | None:
+        return await stream_file_fn(file, file_id=file_id, max_bytes=max_bytes)  # type: ignore[misc,no-any-return]
+
+    return (
+        _resolve_file_info if callable(get_file_info) else None,
+        _download_image_stream if callable(stream_image_fn) else None,
+        _download_file_stream if callable(stream_file_fn) else None,
+    )
 
 
 def _automation_message_queue_lane(
@@ -348,34 +382,9 @@ class MessageHandler(PokeMixin, RepeatMixin, AutoExtractMixin):
         onebot = getattr(self, "onebot", None)
         resolve_image_url = getattr(onebot, "get_image", None) if onebot else None
         resolve_image_info = getattr(onebot, "get_image_info", None) if onebot else None
-        get_file_info = getattr(onebot, "get_file_info", None) if onebot else None
-        stream_image_fn = (
-            getattr(onebot, "download_file_image_stream", None) if onebot else None
+        resolve_file_info, download_image_stream, download_file_stream = (
+            _build_onebot_attachment_callbacks(onebot)
         )
-        stream_file_fn = (
-            getattr(onebot, "download_file_stream", None) if onebot else None
-        )
-
-        async def _resolve_file_info(file: str, file_id: str) -> dict[str, Any] | None:
-            if not callable(get_file_info):
-                return None
-            return await get_file_info(file, file_id=file_id)  # type: ignore[no-any-return]
-
-        async def _download_image_stream(
-            file: str, max_bytes: int
-        ) -> tuple[Path, dict[str, Any]] | None:
-            if not callable(stream_image_fn):
-                return None
-            return await stream_image_fn(file, max_bytes=max_bytes)  # type: ignore[no-any-return]
-
-        async def _download_file_stream(
-            file: str, file_id: str, max_bytes: int
-        ) -> tuple[Path, dict[str, Any]] | None:
-            if not callable(stream_file_fn):
-                return None
-            return await stream_file_fn(  # type: ignore[no-any-return]
-                file, file_id=file_id, max_bytes=max_bytes
-            )
 
         result = await register_message_attachments(
             registry=attachment_registry,
@@ -385,13 +394,9 @@ class MessageHandler(PokeMixin, RepeatMixin, AutoExtractMixin):
             resolve_image_info=resolve_image_info
             if callable(resolve_image_info)
             else None,
-            resolve_file_info=_resolve_file_info if callable(get_file_info) else None,
-            download_image_stream=_download_image_stream
-            if callable(stream_image_fn)
-            else None,
-            download_file_stream=_download_file_stream
-            if callable(stream_file_fn)
-            else None,
+            resolve_file_info=resolve_file_info,
+            download_image_stream=download_image_stream,
+            download_file_stream=download_file_stream,
             get_forward_messages=getattr(onebot, "get_forward_msg", None)
             if onebot
             else None,
@@ -493,6 +498,9 @@ class MessageHandler(PokeMixin, RepeatMixin, AutoExtractMixin):
         collected: list[dict[str, str]] = []
         visited: set[str] = set()
         node_count = 0
+        resolve_file_info, download_image_stream, download_file_stream = (
+            _build_onebot_attachment_callbacks(onebot)
+        )
 
         async def _walk(segments: list[dict[str, Any]], depth: int) -> None:
             nonlocal node_count
@@ -505,6 +513,9 @@ class MessageHandler(PokeMixin, RepeatMixin, AutoExtractMixin):
                     scope_key=scope_key,
                     resolve_image_url=getattr(onebot, "get_image", None),
                     resolve_image_info=getattr(onebot, "get_image_info", None),
+                    resolve_file_info=resolve_file_info,
+                    download_image_stream=download_image_stream,
+                    download_file_stream=download_file_stream,
                     get_forward_messages=None,
                     register_forward_refs=False,
                     expand_forward_attachments=False,

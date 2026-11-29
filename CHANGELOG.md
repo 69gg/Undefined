@@ -1,3 +1,12 @@
+## v3.21.2 表情类型对齐与历史图片流式兜底
+
+本版本补齐表情回应写入时的 `emoji_type` / `emojiType` 自动推导以对齐读取逻辑，并为 `/bugfix` 群历史图片分析与合并转发扫描补充 WS 流式下载兜底。
+
+- 表情回应读写对齐：`OneBotClient.set_msg_emoji_like` 复用统一的 `_resolve_emoji_type` 推导规则，对超过 3 位的 Unicode 表情 ID（如 `128077`）显式传入 `emoji_type="2"` / `emojiType="2"`，3 位内 QQ 表情传 `"1"`，与 `fetch_emoji_like` 查询逻辑保持一致。
+- 历史图片与合并转发扫描流式兜底：`BugfixCommandMixin._process_messages` 在远端 URL 与本地路径均分析失败时，针对非 HTTP 引用自动回退 `download_file_image_stream` 并及时清理临时文件；`MessageHandler` 合并转发附件扫描同步接入 `resolve_file_info`、`download_image_stream` 与 `download_file_stream`。
+
+---
+
 ## v3.21.1 OneBot 流式附件下行与 B 站弹幕 XML 文件转发
 
 本版本新增跨容器场景下的 OneBot WebSocket 对称流式附件下载能力，并将 B 站视频及图文中的嵌套弹幕改写为包含完整元信息的标准 XML 文件放入合并转发上传，兼顾容器隔离下的媒体拉取可靠性与批量弹幕消息防风控。

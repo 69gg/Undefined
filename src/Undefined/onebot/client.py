@@ -949,6 +949,15 @@ class OneBotClient:
         """
         return await self._call_api("send_like", {"user_id": user_id, "times": times})
 
+    @staticmethod
+    def _resolve_emoji_type(emoji_id: int | str, emoji_type: str | None = None) -> str:
+        """按协议约定推导表情类型：'1' 为 QQ 表情，'2' 为 Unicode 表情。"""
+        if emoji_type is not None:
+            explicit = str(emoji_type).strip()
+            if explicit:
+                return explicit
+        return "2" if len(str(emoji_id).strip()) > 3 else "1"
+
     async def fetch_emoji_like(
         self,
         message_id: int,
@@ -976,11 +985,7 @@ class OneBotClient:
         params: dict[str, Any] = {"message_id": message_id}
         if emoji_id is not None:
             emoji_id_str = str(emoji_id).strip()
-            resolved_type = (
-                str(emoji_type)
-                if emoji_type is not None
-                else ("2" if len(emoji_id_str) > 3 else "1")
-            )
+            resolved_type = self._resolve_emoji_type(emoji_id_str, emoji_type)
             params.update(
                 {
                     "emoji_id": emoji_id_str,
@@ -1003,6 +1008,7 @@ class OneBotClient:
         emoji_id: int,
         *,
         set_like: bool = True,
+        emoji_type: str | None = None,
         mark_sent: bool = True,
     ) -> dict[str, Any]:
         """给指定消息添加/取消表情反应（扩展接口）。
@@ -1011,17 +1017,22 @@ class OneBotClient:
             message_id: 目标消息 ID
             emoji_id: 表情 ID
             set_like: True=添加反应，False=取消反应
+            emoji_type: 可选表情类型；默认按 ID 长度区分 '1' (QQ) / '2' (Unicode)
             mark_sent: 是否标记本轮已发送（用于 end 工具判定）
 
         返回:
             API 响应
         """
+        resolved_type = self._resolve_emoji_type(emoji_id, emoji_type)
+        base_params: dict[str, Any] = {
+            "message_id": message_id,
+            "emoji_id": emoji_id,
+            "emoji_type": resolved_type,
+            "emojiType": resolved_type,
+        }
         if set_like:
             try:
-                result = await self._call_api(
-                    "set_msg_emoji_like",
-                    {"message_id": message_id, "emoji_id": emoji_id},
-                )
+                result = await self._call_api("set_msg_emoji_like", dict(base_params))
             except RuntimeError:
                 logger.warning(
                     "[消息表情] set_msg_emoji_like 默认参数失败，尝试 set=true 回退: msg=%s emoji=%s",
@@ -1030,13 +1041,13 @@ class OneBotClient:
                 )
                 result = await self._call_api(
                     "set_msg_emoji_like",
-                    {"message_id": message_id, "emoji_id": emoji_id, "set": True},
+                    {**base_params, "set": True},
                 )
         else:
             # 取消反应可能依赖实现方扩展参数，默认采用 set=false。
             result = await self._call_api(
                 "set_msg_emoji_like",
-                {"message_id": message_id, "emoji_id": emoji_id, "set": False},
+                {**base_params, "set": False},
             )
 
         if mark_sent:

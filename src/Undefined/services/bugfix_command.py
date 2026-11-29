@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from Undefined.attachments.segments import is_http_url
 from Undefined.faq import extract_faq_title
 from Undefined.onebot import (
     get_message_content,
@@ -212,9 +214,46 @@ class BugfixCommandMixin:
                                 break
                             except Exception:
                                 continue
+
+                        attempted_stream = False
+                        raw_stream_ref = str(seg_data.get("file") or "").strip()
+                        download_image_stream = getattr(
+                            self.onebot, "download_file_image_stream", None
+                        )
+                        if (
+                            analyzed is None
+                            and raw_stream_ref
+                            and not is_http_url(raw_stream_ref)
+                            and callable(download_image_stream)
+                        ):
+                            attempted_stream = True
+                            stream_path: Path | None = None
+                            try:
+                                stream_result = await download_image_stream(
+                                    file=raw_stream_ref
+                                )
+                                if (
+                                    isinstance(stream_result, tuple)
+                                    and stream_result
+                                    and isinstance(stream_result[0], Path)
+                                ):
+                                    stream_path = stream_result[0]
+                                    res = await self.ai.analyze_multimodal(
+                                        str(stream_path), "image"
+                                    )
+                                    analyzed = (
+                                        f"[pic]<desc>{res.get('description', '')}</desc>"
+                                        f"<text>{res.get('ocr_text', '')}</text>[/pic]"
+                                    )
+                            except Exception:
+                                analyzed = None
+                            finally:
+                                if stream_path is not None:
+                                    stream_path.unlink(missing_ok=True)
+
                         if analyzed is not None:
                             text_parts.append(analyzed)
-                        elif candidates:
+                        elif candidates or attempted_stream:
                             text_parts.append("[pic]<desc>图片处理失败</desc>[/pic]")
                 elif seg_type == "at":
                     text_parts.append(f"@{seg_data.get('qq', '')}")

@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock
 
@@ -448,3 +449,87 @@ async def test_download_file_stream_enforces_max_bytes_and_cleans_up() -> None:
     with pytest.raises(OneBotAPIError):
         await client.download_file_stream("missing-file")
     assert not client._pending_streams
+
+
+@pytest.mark.asyncio
+async def test_set_msg_emoji_like_derives_unicode_and_qq_emoji_types() -> None:
+    sent_requests: list[dict[str, Any]] = []
+
+    class _CapturingWS:
+        close_code: int | None = None
+
+        def __init__(self, c: OneBotClient) -> None:
+            self._client = c
+
+        async def send(self, payload: str) -> None:
+            req = json.loads(payload)
+            sent_requests.append(req)
+            echo = str(req["echo"])
+            await self._client._dispatch_message(
+                {"status": "ok", "retcode": 0, "data": {}, "echo": echo}
+            )
+
+    client = OneBotClient("ws://example.invalid")
+    client.ws = cast(Any, _CapturingWS(client))
+
+    await client.set_msg_emoji_like(100, 128077, set_like=True)
+    await client.set_msg_emoji_like(100, 128077, set_like=False)
+    await client.set_msg_emoji_like(100, 76, set_like=True)
+
+    assert len(sent_requests) == 3
+    assert sent_requests[0]["params"]["emoji_type"] == "2"
+    assert sent_requests[0]["params"]["emojiType"] == "2"
+    assert sent_requests[1]["params"]["emoji_type"] == "2"
+    assert sent_requests[1]["params"]["set"] is False
+    assert sent_requests[2]["params"]["emoji_type"] == "1"
+    assert sent_requests[2]["params"]["emojiType"] == "1"
+
+
+@pytest.mark.asyncio
+async def test_bugfix_process_messages_falls_back_to_image_stream(
+    tmp_path: Path,
+) -> None:
+    from Undefined.services.bugfix_command import BugfixCommandMixin
+
+    stream_file = tmp_path / "streamed_bugfix.png"
+    stream_file.write_bytes(b"\x89PNG\r\n\x1a\n")
+    analyzed_sources: list[str] = []
+
+    async def _analyze_multimodal(source: str, kind: str) -> dict[str, str]:
+        analyzed_sources.append(f"{kind}:{source}")
+        if not source.endswith("streamed_bugfix.png"):
+            raise FileNotFoundError("container path missing")
+        return {"description": "截图摘要", "ocr_text": "ERR"}
+
+    class _DummyBugfix(BugfixCommandMixin):
+        def __init__(self) -> None:
+            self.ai = cast(Any, SimpleNamespace(analyze_multimodal=_analyze_multimodal))
+            self.onebot = cast(
+                Any,
+                SimpleNamespace(
+                    get_image_info=AsyncMock(
+                        return_value={"url": "", "file": "/container/missing.png"}
+                    ),
+                    download_file_image_stream=AsyncMock(
+                        return_value=(stream_file, {"file_name": "pic.png"})
+                    ),
+                ),
+            )
+
+    dummy = _DummyBugfix()
+    output = await dummy._process_messages(
+        [
+            {
+                "sender": {"user_id": 10001},
+                "time": 1732800000,
+                "message": [
+                    {"type": "text", "data": {"text": "看这个报错 "}},
+                    {"type": "image", "data": {"file": "missing.png"}},
+                ],
+            }
+        ]
+    )
+
+    assert "[pic]<desc>截图摘要</desc><text>ERR</text>[/pic]" in output
+    assert any(s.endswith("streamed_bugfix.png") for s in analyzed_sources)
+    assert not stream_file.exists()
