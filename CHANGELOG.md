@@ -1,3 +1,13 @@
+## v3.21.1 OneBot 流式附件下行与 B 站弹幕 XML 文件转发
+
+本版本新增跨容器场景下的 OneBot WebSocket 对称流式附件下载能力，并将 B 站视频及图文中的嵌套弹幕改写为包含完整元信息的标准 XML 文件放入合并转发上传，兼顾容器隔离下的媒体拉取可靠性与批量弹幕消息防风控。
+
+- 对称 WS 流式附件下载：`OneBotClient` 新增 `download_file_stream` 与 `download_file_image_stream`（对齐 `stream-action` 分片响应、`file_info` / `file_chunk` / `file_complete` 时序、乱序分片 `index` 校验与 `max_bytes` 体积上限，并在 `download_file_image_stream` 返回不支持错误时安全回退至 `download_file_stream`）。
+- 多级附件回退接入流式拉取：在 `register_message_attachments`、消息入站处理、`get_forward_msg` 历史转发展开与 `download_file` 工具中接入“远端 URL → 本地路径 → WS 流式下载 → base64”回退链，完整保留 SSRF 与私网/回环安全拦截逻辑（触发 `UnsafeAttachmentURL` 时不绕过策略）；同步支持入站 `file` 段的 `base64` 兜底登记。
+- B 站弹幕 XML 文件化转发：完善弹幕 `fontsize` 字段解析与按播放时间排序，新增包含标准 `<d p="...">` 与可读扩展属性（`time`、`time_ms`、`ctime_iso`、`mode_name`、`color_hex`、`mid_hash`、`dmid`、`weight`）及 `<meta>` 摘要的 XML 序列化和临时文件导出；`send_bilibili_video`、`build_bilibili_video_nodes` 与 B 站图文内嵌视频均改为生成单个 `{bvid}_danmaku.xml` `file` 段节点上传，并在发送完成后自动清理临时 XML 文件，避免数百条分批弹幕节点触发风控。
+
+---
+
 ## v3.21.0 OneBot 11 标准对齐与双协议端兼容增强
 
 本版本对齐 OneBot 11 官方标准与多协议端扩展契约，确保 Undefined 在对接各类标准及扩展 OneBot 11 协议端（含 NapCat 等常见实现）时均能稳定工作：补齐群荣誉龙王标准字段、表情回应参数与幂等安全校验、合并转发收发标准化、图片/文件多级回退解析以及断连/超时投递未确认的跨端区分策略。

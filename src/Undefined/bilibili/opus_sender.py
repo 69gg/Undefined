@@ -395,6 +395,7 @@ async def _nested_video_node(
         ),
         danmaku_max_count=int(_config_value(config, "bilibili_danmaku_max_count", 0)),
         info_node_name=label,
+        pending_cleanup=pending_cleanup,
     )
     return _node(nodes, name=label)
 

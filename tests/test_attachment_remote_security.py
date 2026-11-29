@@ -272,6 +272,9 @@ async def test_image_fallback_obeys_destination_policy(
     def unexpected(request: httpx.Request) -> httpx.Response:
         pytest.fail("unsafe image fallback reached transport")
 
+    async def _unexpected_stream(*_args: Any, **_kwargs: Any) -> Any:
+        pytest.fail("unsafe image fallback bypassed into stream download")
+
     async with httpx.AsyncClient(transport=httpx.MockTransport(unexpected)) as client:
         result = await register_message_attachments(
             registry=_registry(tmp_path, client),
@@ -283,6 +286,7 @@ async def test_image_fallback_obeys_destination_policy(
                 }
             ],
             resolve_image_url=failed_resolver,
+            download_image_stream=_unexpected_stream,
         )
     assert result.attachments == []
 

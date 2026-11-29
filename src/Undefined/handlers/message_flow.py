@@ -349,11 +349,33 @@ class MessageHandler(PokeMixin, RepeatMixin, AutoExtractMixin):
         resolve_image_url = getattr(onebot, "get_image", None) if onebot else None
         resolve_image_info = getattr(onebot, "get_image_info", None) if onebot else None
         get_file_info = getattr(onebot, "get_file_info", None) if onebot else None
+        stream_image_fn = (
+            getattr(onebot, "download_file_image_stream", None) if onebot else None
+        )
+        stream_file_fn = (
+            getattr(onebot, "download_file_stream", None) if onebot else None
+        )
 
         async def _resolve_file_info(file: str, file_id: str) -> dict[str, Any] | None:
             if not callable(get_file_info):
                 return None
             return await get_file_info(file, file_id=file_id)  # type: ignore[no-any-return]
+
+        async def _download_image_stream(
+            file: str, max_bytes: int
+        ) -> tuple[Path, dict[str, Any]] | None:
+            if not callable(stream_image_fn):
+                return None
+            return await stream_image_fn(file, max_bytes=max_bytes)  # type: ignore[no-any-return]
+
+        async def _download_file_stream(
+            file: str, file_id: str, max_bytes: int
+        ) -> tuple[Path, dict[str, Any]] | None:
+            if not callable(stream_file_fn):
+                return None
+            return await stream_file_fn(  # type: ignore[no-any-return]
+                file, file_id=file_id, max_bytes=max_bytes
+            )
 
         result = await register_message_attachments(
             registry=attachment_registry,
@@ -364,6 +386,12 @@ class MessageHandler(PokeMixin, RepeatMixin, AutoExtractMixin):
             if callable(resolve_image_info)
             else None,
             resolve_file_info=_resolve_file_info if callable(get_file_info) else None,
+            download_image_stream=_download_image_stream
+            if callable(stream_image_fn)
+            else None,
+            download_file_stream=_download_file_stream
+            if callable(stream_file_fn)
+            else None,
             get_forward_messages=getattr(onebot, "get_forward_msg", None)
             if onebot
             else None,

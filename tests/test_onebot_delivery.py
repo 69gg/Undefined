@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from pathlib import Path
 from typing import Any, cast
@@ -293,3 +294,157 @@ async def test_retcode_200_distinguishes_napcat_definitive_error_from_uncertain(
     client_flag.ws = cast(Any, ws_flag)
     with pytest.raises(OneBotDeliveryUncertainError):
         await client_flag.send_group_message(10001, "hello")
+
+
+class _StreamingWebSocket:
+    close_code: int | None = None
+
+    def __init__(self, client: OneBotClient, responder: Any) -> None:
+        self.client = client
+        self.responder = responder
+        self.requests: list[dict[str, Any]] = []
+
+    async def send(self, payload: str) -> None:
+        request = json.loads(payload)
+        self.requests.append(request)
+        echo = str(request["echo"])
+        frames = self.responder(request, echo)
+        for frame in frames:
+            await self.client._dispatch_message(frame)
+
+
+@pytest.mark.asyncio
+async def test_download_file_image_stream_reassembles_chunks_and_falls_back() -> None:
+    client = OneBotClient("ws://example.invalid")
+    raw_bytes = b"PNG_DATA_" + bytes(range(200))
+
+    def _responder(request: dict[str, Any], echo: str) -> list[dict[str, Any]]:
+        if request["action"] == "download_file_image_stream":
+            return [
+                {
+                    "status": "failed",
+                    "retcode": 1404,
+                    "message": "未知动作",
+                    "data": {"type": "error", "data_type": "error"},
+                    "stream": "stream-action",
+                    "echo": echo,
+                }
+            ]
+        part1 = raw_bytes[:100]
+        part2 = raw_bytes[100:]
+        return [
+            {
+                "status": "ok",
+                "retcode": 0,
+                "stream": "stream-action",
+                "echo": echo,
+                "data": {
+                    "type": "stream",
+                    "data_type": "file_info",
+                    "file_name": "pic.png",
+                    "file_size": len(raw_bytes),
+                    "chunk_size": 100,
+                },
+            },
+            # 故意颠倒分片顺序，验证客户端按 index 重排拼接
+            {
+                "status": "ok",
+                "retcode": 0,
+                "stream": "stream-action",
+                "echo": echo,
+                "data": {
+                    "type": "stream",
+                    "data_type": "file_chunk",
+                    "index": 1,
+                    "data": base64.b64encode(part2).decode("ascii"),
+                    "size": len(part2),
+                },
+            },
+            {
+                "status": "ok",
+                "retcode": 0,
+                "stream": "stream-action",
+                "echo": echo,
+                "data": {
+                    "type": "stream",
+                    "data_type": "file_chunk",
+                    "index": 0,
+                    "data": base64.b64encode(part1).decode("ascii"),
+                    "size": len(part1),
+                },
+            },
+            {
+                "status": "ok",
+                "retcode": 0,
+                "stream": "stream-action",
+                "echo": echo,
+                "data": {
+                    "type": "response",
+                    "data_type": "file_complete",
+                    "total_chunks": 2,
+                    "total_bytes": len(raw_bytes),
+                },
+            },
+        ]
+
+    ws = _StreamingWebSocket(client, _responder)
+    client.ws = cast(Any, ws)
+
+    tmp_path, meta = await client.download_file_image_stream("pic-uuid-1")
+    try:
+        assert [req["action"] for req in ws.requests] == [
+            "download_file_image_stream",
+            "download_file_stream",
+        ]
+        assert tmp_path.read_bytes() == raw_bytes
+        assert meta["file_name"] == "pic.png"
+        assert meta["total_bytes"] == len(raw_bytes)
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    assert not client._pending_streams
+
+
+@pytest.mark.asyncio
+async def test_download_file_stream_enforces_max_bytes_and_cleans_up() -> None:
+    client = OneBotClient("ws://example.invalid")
+
+    def _oversize_responder(
+        _request: dict[str, Any], echo: str
+    ) -> list[dict[str, Any]]:
+        return [
+            {
+                "status": "ok",
+                "retcode": 0,
+                "stream": "stream-action",
+                "echo": echo,
+                "data": {
+                    "type": "stream",
+                    "data_type": "file_info",
+                    "file_name": "big.bin",
+                    "file_size": 1024,
+                    "chunk_size": 512,
+                },
+            }
+        ]
+
+    client.ws = cast(Any, _StreamingWebSocket(client, _oversize_responder))
+    with pytest.raises(ValueError, match="超过限制"):
+        await client.download_file_stream("big-file", max_bytes=256)
+    assert not client._pending_streams
+
+    def _error_responder(_request: dict[str, Any], echo: str) -> list[dict[str, Any]]:
+        return [
+            {
+                "status": "failed",
+                "retcode": 1200,
+                "message": "file not found",
+                "data": {"type": "error", "data_type": "error"},
+                "stream": "stream-action",
+                "echo": echo,
+            }
+        ]
+
+    client.ws = cast(Any, _StreamingWebSocket(client, _error_responder))
+    with pytest.raises(OneBotAPIError):
+        await client.download_file_stream("missing-file")
+    assert not client._pending_streams

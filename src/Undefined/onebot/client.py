@@ -1,10 +1,13 @@
 """OneBot v11 WebSocket 客户端实现。"""
 
 import asyncio
+import base64
 from copy import deepcopy
 import hashlib
 import json
 import logging
+from pathlib import Path
+import tempfile
 import time
 from typing import Any, Callable, Coroutine
 
@@ -142,6 +145,7 @@ class OneBotClient:
         self.ws: ClientConnection | None = None
         self._message_id = 0
         self._pending_responses: dict[str, asyncio.Future[dict[str, Any]]] = {}
+        self._pending_streams: dict[str, asyncio.Queue[dict[str, Any]]] = {}
         self._message_handler: (
             Callable[[dict[str, Any]], Coroutine[Any, Any, None]] | None
         ) = None
@@ -534,6 +538,197 @@ class OneBotClient:
         result = await self._call_api("get_file", params)
         data = result.get("data", {})
         return dict(data) if isinstance(data, dict) else {}
+
+    @staticmethod
+    def _is_unsupported_stream_error(exc: OneBotAPIError) -> bool:
+        msg = str(exc.message or "").casefold()
+        return exc.retcode in {102, 1404} or any(
+            marker in msg
+            for marker in ("未知动作", "unsupported", "unknown action", "不支持")
+        )
+
+    async def _call_download_stream(
+        self,
+        action: str,
+        params: dict[str, Any],
+        *,
+        max_bytes: int = 0,
+        timeout: float = DELIVERY_TIMEOUT,
+    ) -> tuple[Path, dict[str, Any]]:
+        """调用 WebSocket 流式下载接口并将分片写入临时文件。"""
+        if not self.ws:
+            raise RuntimeError("WebSocket 未连接")
+
+        self._message_id += 1
+        echo = str(self._message_id)
+        request = {
+            "action": action,
+            "params": params,
+            "echo": echo,
+        }
+        safe_params = sanitize_data(params)
+        logger.debug(
+            f"[bold yellow][流式下载][/bold yellow] [green]{action}[/green] (ID=[magenta]{echo}[/magenta]) | 参数: {safe_params}"
+        )
+
+        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self._pending_streams[echo] = queue
+        start_time = time.perf_counter()
+
+        tmp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".bin")
+        temp_path = Path(tmp_file.name)
+        meta: dict[str, Any] = {}
+        received_bytes = 0
+        next_index = 0
+        pending_chunks: dict[int, bytes] = {}
+
+        try:
+            await self.ws.send(json.dumps(request))
+            while True:
+                frame = await asyncio.wait_for(queue.get(), timeout=timeout)
+                if frame.get("_stream_closed"):
+                    raise ConnectionError(
+                        str(frame.get("error") or "OneBot WebSocket 连接中断")
+                    )
+
+                frame_data = frame.get("data")
+                data_dict = frame_data if isinstance(frame_data, dict) else {}
+                frame_status = frame.get("status")
+                stream_type = str(data_dict.get("type") or "")
+                if frame_status == "failed" or stream_type == "error":
+                    retcode = frame.get("retcode", -1)
+                    err_msg = redact_string(
+                        str(
+                            frame.get("message")
+                            or frame.get("wording")
+                            or "流式下载失败"
+                        )
+                    )
+                    raise OneBotAPIError(err_msg, retcode)
+
+                data_type = str(data_dict.get("data_type") or "")
+                if stream_type == "stream" and data_type == "file_info":
+                    meta = dict(data_dict)
+                    raw_size = data_dict.get("file_size")
+                    if isinstance(raw_size, int) and not isinstance(raw_size, bool):
+                        declared_size = raw_size
+                    elif isinstance(raw_size, str) and raw_size.strip().isdigit():
+                        declared_size = int(raw_size.strip())
+                    else:
+                        declared_size = 0
+                    if max_bytes > 0 and declared_size > max_bytes:
+                        raise ValueError(
+                            f"流式下载文件大小超过限制: {declared_size} > {max_bytes}"
+                        )
+                    continue
+
+                if stream_type == "stream" and data_type == "file_chunk":
+                    raw_chunk_b64 = str(data_dict.get("data") or "")
+                    chunk_bytes = (
+                        base64.b64decode(raw_chunk_b64) if raw_chunk_b64 else b""
+                    )
+                    received_bytes += len(chunk_bytes)
+                    if max_bytes > 0 and received_bytes > max_bytes:
+                        raise ValueError(
+                            f"流式下载累计体积超过限制: {received_bytes} > {max_bytes}"
+                        )
+                    raw_index = data_dict.get("index")
+                    chunk_index = (
+                        int(raw_index)
+                        if isinstance(raw_index, int)
+                        and not isinstance(raw_index, bool)
+                        and raw_index >= 0
+                        else next_index
+                    )
+                    if chunk_index < next_index or chunk_index in pending_chunks:
+                        raise ValueError(f"流式分片索引重复或乱序异常: {chunk_index}")
+                    pending_chunks[chunk_index] = chunk_bytes
+                    while next_index in pending_chunks:
+                        tmp_file.write(pending_chunks.pop(next_index))
+                        next_index += 1
+                    continue
+
+                if stream_type == "response" and data_type == "file_complete":
+                    while next_index in pending_chunks:
+                        tmp_file.write(pending_chunks.pop(next_index))
+                        next_index += 1
+                    if pending_chunks:
+                        raise ValueError("流式下载结束但存在缺失分片")
+                    meta.setdefault("total_bytes", received_bytes)
+                    break
+
+                if frame_status == "ok" and frame.get("stream") != "stream-action":
+                    break
+
+            tmp_file.flush()
+            tmp_file.close()
+            duration = time.perf_counter() - start_time
+            logger.info(
+                f"[bold green][流式下载成功][/bold green] [green]{action}[/green] (ID=[magenta]{echo}[/magenta]) | bytes=[magenta]{received_bytes}[/magenta] | 耗时=[magenta]{duration:.2f}s[/magenta]"
+            )
+            return temp_path, meta
+        except Exception:
+            try:
+                tmp_file.close()
+            except OSError:
+                pass
+            temp_path.unlink(missing_ok=True)
+            raise
+        finally:
+            self._pending_streams.pop(echo, None)
+
+    async def download_file_stream(
+        self,
+        file: str = "",
+        *,
+        file_id: str = "",
+        chunk_size: int = 65536,
+        max_bytes: int = 0,
+    ) -> tuple[Path, dict[str, Any]]:
+        """通过 WebSocket ``download_file_stream`` 分片拉取文件到临时路径。"""
+        params: dict[str, Any] = {"chunk_size": chunk_size}
+        if file:
+            params["file"] = file
+        if file_id:
+            params["file_id"] = file_id
+        if "file" not in params and "file_id" not in params:
+            raise ValueError("缺少有效的 file 或 file_id 参数")
+        return await self._call_download_stream(
+            "download_file_stream",
+            params,
+            max_bytes=max_bytes,
+        )
+
+    async def download_file_image_stream(
+        self,
+        file: str = "",
+        *,
+        file_id: str = "",
+        chunk_size: int = 65536,
+        max_bytes: int = 0,
+    ) -> tuple[Path, dict[str, Any]]:
+        """通过 WebSocket ``download_file_image_stream`` 拉取图片；不支持时回落文件流。"""
+        params: dict[str, Any] = {"chunk_size": chunk_size}
+        if file:
+            params["file"] = file
+        if file_id:
+            params["file_id"] = file_id
+        if "file" not in params and "file_id" not in params:
+            raise ValueError("缺少有效的 file 或 file_id 参数")
+        try:
+            return await self._call_download_stream(
+                "download_file_image_stream",
+                params,
+                max_bytes=max_bytes,
+            )
+        except OneBotAPIError as exc:
+            if not self._is_unsupported_stream_error(exc):
+                raise
+            return await self._call_download_stream(
+                "download_file_stream",
+                params,
+                max_bytes=max_bytes,
+            )
 
     async def get_group_info(self, group_id: int) -> dict[str, Any] | None:
         """获取群信息
@@ -1072,6 +1267,13 @@ class OneBotClient:
                     future.set_exception(
                         ConnectionError("OneBot WebSocket 接收循环已停止")
                     )
+            for stream_queue in self._pending_streams.values():
+                stream_queue.put_nowait(
+                    {
+                        "_stream_closed": True,
+                        "error": "OneBot WebSocket 接收循环已停止",
+                    }
+                )
             # 消息处理跨连接跟踪；网络断线不等待长任务，主动停止才取消收尾。
             if cancelled or getattr(self, "_should_stop", False):
                 await self._cancel_message_tasks()
@@ -1085,6 +1287,10 @@ class OneBotClient:
         echo = data.get("echo")
         if echo is not None:
             echo_str = str(echo)
+            if echo_str in self._pending_streams:
+                logger.debug(f"收到流式 API 响应: echo={echo_str}")
+                self._pending_streams[echo_str].put_nowait(data)
+                return
             if echo_str in self._pending_responses:
                 logger.debug(f"收到 API 响应: echo={echo_str}")
                 future = self._pending_responses[echo_str]

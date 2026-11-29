@@ -59,6 +59,7 @@ class DanmakuItem:
     content: str
     dmid: str = ""
     mode: int = 0
+    fontsize: int = 25
     pool: int = 0
     ctime: int = 0
     mid_hash: str = ""

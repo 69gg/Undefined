@@ -148,12 +148,36 @@ async def _register_node_segments(
     get_file_info = (
         getattr(onebot, "get_file_info", None) if onebot is not None else None
     )
+    stream_image_fn = (
+        getattr(onebot, "download_file_image_stream", None)
+        if onebot is not None
+        else None
+    )
+    stream_file_fn = (
+        getattr(onebot, "download_file_stream", None) if onebot is not None else None
+    )
 
     async def _resolve_file_info(file: str, file_id: str) -> dict[str, Any] | None:
         if not callable(get_file_info):
             return None
         result_info = await get_file_info(file, file_id=file_id)
         return dict(result_info) if isinstance(result_info, Mapping) else None
+
+    async def _download_image_stream(
+        file: str, max_bytes: int
+    ) -> tuple[Any, dict[str, Any]] | None:
+        if not callable(stream_image_fn):
+            return None
+        result_stream = await stream_image_fn(file, max_bytes=max_bytes)
+        return result_stream  # type: ignore[no-any-return]
+
+    async def _download_file_stream(
+        file: str, file_id: str, max_bytes: int
+    ) -> tuple[Any, dict[str, Any]] | None:
+        if not callable(stream_file_fn):
+            return None
+        result_stream = await stream_file_fn(file, file_id=file_id, max_bytes=max_bytes)
+        return result_stream  # type: ignore[no-any-return]
 
     if registry is None or not scope_key:
         text_parts: list[str] = []
@@ -190,6 +214,12 @@ async def _register_node_segments(
         resolve_image_url=resolve_image_url,
         resolve_image_info=resolve_image_info if callable(resolve_image_info) else None,
         resolve_file_info=_resolve_file_info if callable(get_file_info) else None,
+        download_image_stream=_download_image_stream
+        if callable(stream_image_fn)
+        else None,
+        download_file_stream=_download_file_stream
+        if callable(stream_file_fn)
+        else None,
         get_forward_messages=context.get("get_forward_msg_callback"),
         register_forward_refs=True,
         expand_forward_attachments=False,

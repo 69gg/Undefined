@@ -445,6 +445,59 @@ def _registry_max_bytes(registry: AttachmentRegistry) -> int:
     return raw if isinstance(raw, int) and raw > 0 else 0
 
 
+async def _register_stream_attachment(
+    registry: AttachmentRegistry,
+    *,
+    scope_key: str,
+    kind: str,
+    display_name: str,
+    source_kind: str,
+    source_ref: str,
+    segment_data: Mapping[str, Any],
+    max_bytes: int,
+    stream_fetch: Callable[[], Awaitable[tuple[Path, Mapping[str, Any]] | None]],
+) -> dict[str, str] | None:
+    """通过流式下载获取媒体临时文件并登记到附件注册表，结束后清理临时文件。"""
+    tmp_path: Path | None = None
+    try:
+        fetched = await stream_fetch()
+        if fetched is None:
+            return None
+        tmp_path, meta = fetched
+        if not tmp_path.is_file():
+            return None
+        actual_size = tmp_path.stat().st_size
+        if max_bytes > 0 and actual_size > max_bytes:
+            return None
+        stream_name = (
+            str(meta.get("file_name") or "").strip()
+            if isinstance(meta, Mapping)
+            else ""
+        )
+        final_name = stream_name or display_name
+        record = await registry.register_local_file(
+            scope_key,
+            tmp_path,
+            kind=kind,
+            display_name=final_name,
+            source_kind=source_kind,
+            source_ref=source_ref,
+            segment_data=segment_data,
+        )
+        return record.prompt_ref()
+    except Exception as exc:
+        logger.debug(
+            "[AttachmentRegistry] stream download fallback failed: kind=%s ref=%s err=%s",
+            kind,
+            source_ref,
+            exc,
+        )
+        return None
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+
+
 async def register_message_attachments(
     *,
     registry: AttachmentRegistry | None,
@@ -454,6 +507,14 @@ async def register_message_attachments(
     resolve_image_info: Callable[[str], Awaitable[Mapping[str, Any] | None]]
     | None = None,
     resolve_file_info: Callable[[str, str], Awaitable[Mapping[str, Any] | None]]
+    | None = None,
+    download_image_stream: Callable[
+        [str, int], Awaitable[tuple[Path, Mapping[str, Any]] | None]
+    ]
+    | None = None,
+    download_file_stream: Callable[
+        [str, str, int], Awaitable[tuple[Path, Mapping[str, Any]] | None]
+    ]
     | None = None,
     get_forward_messages: Callable[[str], Awaitable[list[dict[str, Any]]]]
     | None = None,
@@ -680,6 +741,29 @@ async def register_message_attachments(
                                 except FileNotFoundError:
                                     continue
 
+                        if (
+                            ref is None
+                            and not unsafe_blocked
+                            and download_image_stream is not None
+                            and raw_source
+                            and not is_http_url(raw_source)
+                        ):
+                            max_bytes = _registry_max_bytes(registry)
+                            stream_target = raw_source
+                            ref = await _register_stream_attachment(
+                                registry,
+                                scope_key=scope_key,
+                                kind="image",
+                                display_name=display_name,
+                                source_kind="stream_image",
+                                source_ref=raw_source,
+                                segment_data=seg_data,
+                                max_bytes=max_bytes,
+                                stream_fetch=lambda: download_image_stream(
+                                    stream_target, max_bytes
+                                ),
+                            )
+
                         if ref is None and not unsafe_blocked and info_base64:
                             payload_b64 = (
                                 info_base64[len("base64://") :]
@@ -744,7 +828,10 @@ async def register_message_attachments(
                             segment_data=seg_data,
                         )
                         ref = record.prompt_ref()
-                    elif resolve_file_info is not None and (seg_file or seg_file_id):
+                    elif (
+                        resolve_file_info is not None
+                        or download_file_stream is not None
+                    ) and (seg_file or seg_file_id):
                         max_bytes = _registry_max_bytes(registry)
                         declared_size = _coerce_positive_int(data.get("file_size"))
                         if (
@@ -753,34 +840,37 @@ async def register_message_attachments(
                             and declared_size > max_bytes
                         ):
                             logger.debug(
-                                "[AttachmentRegistry] skip auto get_file above max_bytes: file=%s size=%s limit=%s",
+                                "[AttachmentRegistry] skip auto file fetch above max_bytes: file=%s size=%s limit=%s",
                                 seg_file or seg_file_id,
                                 declared_size,
                                 max_bytes,
                             )
                         else:
                             file_info: Mapping[str, Any] | None = None
-                            try:
-                                file_info = await resolve_file_info(
-                                    seg_file, seg_file_id
-                                )
-                            except Exception as exc:
-                                logger.debug(
-                                    "[AttachmentRegistry] file resolver failed: file=%s file_id=%s err=%s",
-                                    seg_file,
-                                    seg_file_id,
-                                    exc,
-                                )
+                            if resolve_file_info is not None:
+                                try:
+                                    file_info = await resolve_file_info(
+                                        seg_file, seg_file_id
+                                    )
+                                except Exception as exc:
+                                    logger.debug(
+                                        "[AttachmentRegistry] file resolver failed: file=%s file_id=%s err=%s",
+                                        seg_file,
+                                        seg_file_id,
+                                        exc,
+                                    )
+                            file_unsafe = False
+                            info_base64 = ""
                             if isinstance(file_info, Mapping):
                                 info_url = str(file_info.get("url") or "").strip()
                                 info_file = str(file_info.get("file") or "").strip()
+                                info_base64 = str(file_info.get("base64") or "").strip()
                                 info_name = str(
                                     file_info.get("file_name") or ""
                                 ).strip()
                                 if info_name:
                                     display_name = info_name
 
-                                file_unsafe = False
                                 if is_http_url(info_url):
                                     try:
                                         record = await registry.register_remote_url(
@@ -824,6 +914,47 @@ async def register_message_attachments(
                                                 segment_data=seg_data,
                                             )
                                             ref = record.prompt_ref()
+
+                            if (
+                                ref is None
+                                and not file_unsafe
+                                and download_file_stream is not None
+                            ):
+                                stream_file_key = seg_file
+                                stream_id_key = seg_file_id
+                                ref = await _register_stream_attachment(
+                                    registry,
+                                    scope_key=scope_key,
+                                    kind="file",
+                                    display_name=display_name,
+                                    source_kind="stream_file",
+                                    source_ref=seg_file_id or seg_file,
+                                    segment_data=seg_data,
+                                    max_bytes=max_bytes,
+                                    stream_fetch=lambda: download_file_stream(
+                                        stream_file_key, stream_id_key, max_bytes
+                                    ),
+                                )
+
+                            if ref is None and not file_unsafe and info_base64:
+                                payload_b64 = (
+                                    info_base64[len("base64://") :]
+                                    if info_base64.startswith("base64://")
+                                    else info_base64
+                                ).strip()
+                                if payload_b64:
+                                    decoded = base64.b64decode(payload_b64)
+                                    if max_bytes == 0 or len(decoded) <= max_bytes:
+                                        record = await registry.register_bytes(
+                                            scope_key,
+                                            decoded,
+                                            kind="file",
+                                            display_name=display_name,
+                                            source_kind="base64_file",
+                                            source_ref=seg_file_id or seg_file,
+                                            segment_data=seg_data,
+                                        )
+                                        ref = record.prompt_ref()
 
                 elif type_ == "forward":
                     # 合并转发递归展开，深度上限防止无限嵌套

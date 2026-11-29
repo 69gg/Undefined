@@ -179,6 +179,7 @@ async def execute(args: Dict[str, Any], context: Dict[str, Any]) -> str:
             context,
             task_uuid,
             write_bytes,
+            max_size_mb=max_size_mb,
         )
 
 
@@ -260,23 +261,81 @@ async def _copy_local_file_to_temp(
     return str(file_path)
 
 
+async def _stream_file_id_to_temp(
+    file_id: str,
+    temp_dir: Path,
+    task_uuid: str,
+    write_bytes_fn: WriteBytesFn,
+    stream_fns: list[Any],
+    max_bytes: int,
+) -> str | None:
+    for stream_fn in stream_fns:
+        if not callable(stream_fn):
+            continue
+        tmp_path: Path | None = None
+        try:
+            fetched = await stream_fn(file_id, max_bytes=max_bytes)
+            if not fetched:
+                continue
+            tmp_path, meta = fetched
+            if not isinstance(tmp_path, Path) or not tmp_path.is_file():
+                continue
+            async with aiofiles.open(tmp_path, "rb") as f:
+                content = await f.read()
+            meta_name = (
+                str(meta.get("file_name") or "").strip()
+                if isinstance(meta, dict)
+                else ""
+            )
+            filename = _safe_download_filename(
+                preferred_name=meta_name or file_id,
+                fallback_name=file_id,
+                fallback_prefix="file",
+                task_uuid=task_uuid,
+            )
+            file_path = temp_dir / filename
+            await write_bytes_fn(file_path, content, use_lock=False)
+            logger.info(f"流式下载文件已保存到: {file_path}")
+            return str(file_path)
+        except Exception:
+            logger.debug("流式回退下载失败: file_id=%s", file_id, exc_info=True)
+        finally:
+            if isinstance(tmp_path, Path):
+                tmp_path.unlink(missing_ok=True)
+    return None
+
+
 async def _download_from_file_id(
     file_id: str,
     temp_dir: Path,
     context: Dict[str, Any],
     task_uuid: str,
     write_bytes_fn: WriteBytesFn,
+    *,
+    max_size_mb: float = 100.0,
 ) -> str:
-    """从 OneBot file_id 进行下载或解析（支持 URL 失败时回退本地 file）"""
+    """从 OneBot file_id 进行下载或解析（支持 URL 失败时回退本地 file 或流式下载）"""
     onebot_client = context.get("onebot_client")
     get_image_info = (
         getattr(onebot_client, "get_image_info", None)
         if onebot_client is not None
         else None
     )
+    stream_image_fn = (
+        getattr(onebot_client, "download_file_image_stream", None)
+        if onebot_client is not None
+        else None
+    )
+    stream_file_fn = (
+        getattr(onebot_client, "download_file_stream", None)
+        if onebot_client is not None
+        else None
+    )
+    stream_fns = [fn for fn in (stream_image_fn, stream_file_fn) if callable(fn)]
     get_image_url_callback = context.get("get_image_url_callback")
-    if not callable(get_image_info) and not get_image_url_callback:
+    if not callable(get_image_info) and not stream_fns and not get_image_url_callback:
         return "错误：file_id 模式需要 get_image_url_callback"
+    max_bytes = max(0, int(max_size_mb * 1024 * 1024))
 
     try:
         logger.info(f"正在解析 file_id: {file_id}")
@@ -292,6 +351,11 @@ async def _download_from_file_id(
             url = str(resolved or "").strip()
 
         if not url and not fallback_local:
+            streamed = await _stream_file_id_to_temp(
+                file_id, temp_dir, task_uuid, write_bytes_fn, stream_fns, max_bytes
+            )
+            if streamed is not None:
+                return streamed
             return f"错误：无法将 file_id {file_id} 解析为 URL"
 
         logger.info(f"获取到 URL: {url or fallback_local}")
@@ -323,20 +387,37 @@ async def _download_from_file_id(
                     )
                     if copied is not None:
                         return copied
+                streamed = await _stream_file_id_to_temp(
+                    file_id,
+                    temp_dir,
+                    task_uuid,
+                    write_bytes_fn,
+                    stream_fns,
+                    max_bytes,
+                )
+                if streamed is not None:
+                    return streamed
                 raise http_exc
 
         local_source = url or fallback_local
+        if _can_treat_as_local_path(local_source):
+            local_path = Path(
+                local_source[7:] if _is_file_uri(local_source) else local_source
+            )
+            if local_path.exists():
+                copied = await _copy_local_file_to_temp(
+                    local_source, temp_dir, task_uuid, write_bytes_fn
+                )
+                if copied is not None:
+                    return copied
+        streamed = await _stream_file_id_to_temp(
+            file_id, temp_dir, task_uuid, write_bytes_fn, stream_fns, max_bytes
+        )
+        if streamed is not None:
+            return streamed
         if not _can_treat_as_local_path(local_source):
             return "错误：解析结果不是可访问的本地文件路径或 HTTP URL"
-        local_path = Path(
-            local_source[7:] if _is_file_uri(local_source) else local_source
-        )
-        if not local_path.exists():
-            return f"错误：本地文件不存在: {local_source}"
-        copied = await _copy_local_file_to_temp(
-            local_source, temp_dir, task_uuid, write_bytes_fn
-        )
-        return copied or f"错误：本地文件不存在: {local_source}"
+        return f"错误：本地文件不存在: {local_source}"
 
     except Exception as e:
         logger.exception(f"下载失败（file_id 模式）: {e}")

@@ -118,11 +118,15 @@ async def test_send_bilibili_video_records_history_for_video_message(
     assert "播放 1000" in nodes[0]["data"]["content"][0]["data"]["text"]
     assert nodes[1]["data"]["content"][0]["type"] == "video"
     assert nodes[1]["data"]["content"][0]["data"]["file"].startswith("file://")
-    danmaku_groups = nodes[2]["data"]["content"]
-    assert len(danmaku_groups) == 2
-    assert len(danmaku_groups[0]["data"]["content"]) == 100
-    assert len(danmaku_groups[1]["data"]["content"]) == 1
-    assert danmaku_groups[0]["data"]["content"][0]["data"]["content"].endswith("弹幕0")
+    danmaku_segments = nodes[2]["data"]["content"]
+    assert len(danmaku_segments) == 1
+    assert danmaku_segments[0]["type"] == "file"
+    assert danmaku_segments[0]["data"]["name"] == "BV1xx411c7mD_danmaku.xml"
+    xml_uri = danmaku_segments[0]["data"]["file"]
+    assert xml_uri.startswith("file://")
+    xml_path = Path(xml_uri[len("file://") :])
+    # send_bilibili_video 返回后临时弹幕 XML 已自动清理，不会残留垃圾文件
+    assert not xml_path.exists()
     history_message = call.kwargs["history_message"]
     assert history_message.startswith("[Bilibili] 「测试视频」")
     assert "BV1xx411c7mD" in history_message

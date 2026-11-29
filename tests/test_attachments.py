@@ -1293,3 +1293,90 @@ async def test_register_message_attachments_resolves_qq_file_segment(
     assert record is not None
     assert record.kind == "file"
     assert record.display_name == "report.txt"
+
+
+@pytest.mark.asyncio
+async def test_register_message_attachments_falls_back_to_stream_download(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from Undefined.attachments import remote
+
+    async def _public_dns(_host: str, _port: int) -> tuple[str, ...]:
+        return ("93.184.216.34",)
+
+    monkeypatch.setattr(remote, "resolve_host_addresses", _public_dns)
+
+    def _failing_http(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, text="missing rkey")
+
+    stream_img_tmp = tmp_path / "stream_img.bin"
+    stream_img_tmp.write_bytes(_PNG_BYTES)
+    stream_file_tmp = tmp_path / "stream_file.bin"
+    stream_file_tmp.write_bytes(b"cross-container-doc")
+
+    async def _download_image_stream(
+        file_ref: str, max_bytes: int
+    ) -> tuple[Path, dict[str, Any]]:
+        assert file_ref == "remote-pic-id"
+        assert max_bytes == 1024 * 1024
+        return stream_img_tmp, {"file_name": "streamed_pic.png"}
+
+    async def _download_file_stream(
+        file_ref: str, file_id: str, max_bytes: int
+    ) -> tuple[Path, dict[str, Any]]:
+        assert (file_ref, file_id) == ("spec.pdf", "uuid-spec")
+        assert max_bytes == 1024 * 1024
+        return stream_file_tmp, {"file_name": "spec.pdf"}
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(_failing_http)
+    ) as client:
+        registry = AttachmentRegistry(
+            registry_path=tmp_path / "attachment_registry.json",
+            cache_dir=tmp_path / "attachments",
+            http_client=client,
+            remote_download_max_bytes=1024 * 1024,
+        )
+
+        async def _resolve_image_info(_file: str) -> dict[str, Any]:
+            return {
+                "url": "https://public.test/download?appid=1406",
+                "file": "/container-a/nonexistent/pic.png",
+                "file_name": "pic.png",
+            }
+
+        async def _resolve_file_info(_file: str, _file_id: str) -> dict[str, Any]:
+            return {
+                "url": "",
+                "file": "/container-a/nonexistent/spec.pdf",
+                "file_name": "spec.pdf",
+            }
+
+        result = await register_message_attachments(
+            registry=registry,
+            segments=[
+                {"type": "image", "data": {"file": "remote-pic-id"}},
+                {
+                    "type": "file",
+                    "data": {"file": "spec.pdf", "file_id": "uuid-spec"},
+                },
+            ],
+            scope_key="group:10001",
+            resolve_image_info=_resolve_image_info,
+            resolve_file_info=_resolve_file_info,
+            download_image_stream=_download_image_stream,
+            download_file_stream=_download_file_stream,
+        )
+
+    assert len(result.attachments) == 2
+    img_rec = registry.resolve(result.attachments[0]["uid"], "group:10001")
+    file_rec = registry.resolve(result.attachments[1]["uid"], "group:10001")
+    assert img_rec is not None and img_rec.source_kind == "stream_image"
+    assert img_rec.display_name == "streamed_pic.png"
+    assert file_rec is not None and file_rec.source_kind == "stream_file"
+    assert file_rec.local_path is not None
+    assert Path(file_rec.local_path).read_bytes() == b"cross-container-doc"
+    # 临时流式文件在注册后已清理
+    assert not stream_img_tmp.exists()
+    assert not stream_file_tmp.exists()

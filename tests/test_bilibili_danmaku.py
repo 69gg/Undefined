@@ -1,6 +1,14 @@
 from __future__ import annotations
 
-from Undefined.bilibili.danmaku import parse_danmaku_segment
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+from Undefined.bilibili.danmaku import (
+    format_danmaku_xml,
+    parse_danmaku_segment,
+    write_danmaku_xml_file,
+)
+from Undefined.bilibili.models import DanmakuItem, VideoInfo, VideoStats
 
 
 def _varint(value: int) -> bytes:
@@ -29,12 +37,14 @@ def _elem(
     content: str,
     dmid: int = 1,
     ctime: int = 100,
+    fontsize: int = 25,
 ) -> bytes:
     return b"".join(
         [
             _field_varint(1, dmid),
             _field_varint(2, progress_ms),
             _field_varint(3, 1),
+            _field_varint(4, fontsize),
             _field_varint(5, 16777215),
             _field_bytes(6, b"hash"),
             _field_bytes(7, content.encode()),
@@ -69,3 +79,82 @@ def test_parse_danmaku_segment_skips_empty_content() -> None:
     payload = _field_bytes(1, _elem(progress_ms=1000, content=""))
 
     assert parse_danmaku_segment(payload) == []
+
+
+def test_format_and_write_danmaku_xml_includes_detailed_attributes(
+    tmp_path: Path,
+) -> None:
+    info = VideoInfo(
+        bvid="BV1xx411c7mD",
+        aid=12345,
+        title="测试 <视频> & 标题",
+        duration=180,
+        cover_url="",
+        up_name="测试UP",
+        desc="",
+        cid=67890,
+        page_duration=180,
+        stats=VideoStats(),
+    )
+    items = [
+        DanmakuItem(
+            progress_ms=65_432,
+            content="第二条 <xml> & 控制符\x00\x0b",
+            dmid="9002",
+            mode=5,
+            fontsize=36,
+            pool=1,
+            ctime=1700000100,
+            mid_hash="ab12cd",
+            color=0xFF8800,
+            weight=8,
+        ),
+        DanmakuItem(
+            progress_ms=1_500,
+            content="第一条弹幕",
+            dmid="9001",
+            mode=1,
+            fontsize=25,
+            pool=0,
+            ctime=1700000000,
+            mid_hash="ef3456",
+            color=0xFFFFFF,
+            weight=3,
+        ),
+    ]
+
+    xml_text = format_danmaku_xml(info, items)
+    root = ET.fromstring(xml_text)
+
+    assert root.tag == "i"
+    assert root.findtext("chatid") == "67890"
+    assert root.findtext("maxlimit") == "2"
+
+    meta = root.find("meta")
+    assert meta is not None
+    assert meta.attrib["bvid"] == "BV1xx411c7mD"
+    assert meta.attrib["title"] == "测试 <视频> & 标题"
+    assert meta.attrib["count"] == "2"
+
+    entries = root.findall("d")
+    assert len(entries) == 2
+    assert entries[0].text == "第一条弹幕"
+    assert entries[0].attrib["time"] == "00:01.500"
+    assert entries[0].attrib["time_ms"] == "1500"
+    assert entries[0].attrib["mode_name"] == "滚动"
+    assert entries[0].attrib["color_hex"] == "#FFFFFF"
+    assert entries[0].attrib["p"] == "1.500,1,25,16777215,1700000000,0,ef3456,9001,3"
+
+    assert entries[1].text == "第二条 <xml> & 控制符"
+    assert entries[1].attrib["time"] == "01:05.432"
+    assert entries[1].attrib["mode_name"] == "顶部"
+    assert entries[1].attrib["color_hex"] == "#FF8800"
+    assert entries[1].attrib["fontsize"] == "36"
+    assert entries[1].attrib["weight"] == "8"
+    assert entries[1].attrib["ctime_iso"].endswith("+08:00")
+
+    written = write_danmaku_xml_file(info, items, output_dir=tmp_path)
+    assert written.is_file()
+    assert written.name.startswith("BV1xx411c7mD_danmaku_")
+    assert written.suffix == ".xml"
+    assert written.read_text(encoding="utf-8") == xml_text

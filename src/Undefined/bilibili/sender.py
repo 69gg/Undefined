@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from Undefined.bilibili.danmaku import fetch_danmaku
+from Undefined.bilibili.danmaku import fetch_danmaku, write_danmaku_xml_file
 from Undefined.bilibili.downloader import (
     QUALITY_MAP,
     cleanup_file,
@@ -17,7 +16,6 @@ from Undefined.bilibili.downloader import (
 from Undefined.bilibili.format import (
     format_count as _format_count,
     format_duration as _format_duration,
-    format_progress as _format_progress,
 )
 from Undefined.bilibili.models import DanmakuItem, VideoStats
 from Undefined.bilibili.parser import normalize_to_bvid
@@ -45,12 +43,6 @@ def _format_stats_line(stats: VideoStats) -> str:
         f"评论 {_format_count(stats.reply)} | "
         f"分享 {_format_count(stats.share)}"
     )
-
-
-def _chunked(items: list[DanmakuItem], size: int) -> Iterable[list[DanmakuItem]]:
-    size = max(1, size)
-    for index in range(0, len(items), size):
-        yield items[index : index + size]
 
 
 def _node(
@@ -165,33 +157,32 @@ def _build_uid_message(
     return "\n".join(lines)
 
 
-def _build_danmaku_text(item: DanmakuItem) -> str:
-    return f"[{_format_progress(item.progress_ms)}] {item.content}"
-
-
-def _build_danmaku_groups(
-    danmaku: list[DanmakuItem],
+def _build_danmaku_xml_node(
+    info: "VideoInfo",
     *,
-    batch_size: int,
-) -> list[dict[str, Any]]:
+    danmaku: list[DanmakuItem] | None,
+    danmaku_error: str | None,
+    pending_cleanup: list[Path] | None = None,
+) -> dict[str, Any]:
+    if danmaku_error:
+        return _node(f"弹幕获取失败: {danmaku_error}", name="弹幕")
     if not danmaku:
-        return [_node("未获取到弹幕")]
-
-    groups: list[dict[str, Any]] = []
-    for group_index, batch in enumerate(_chunked(danmaku, batch_size), start=1):
-        start = (group_index - 1) * batch_size + 1
-        end = start + len(batch) - 1
-        inner_nodes = [
-            _node(_build_danmaku_text(item), name=_format_progress(item.progress_ms))
-            for item in batch
-        ]
-        groups.append(
-            _node(
-                inner_nodes,
-                name=f"弹幕 {start}-{end}",
-            )
-        )
-    return groups
+        return _node("未获取到弹幕", name="弹幕")
+    xml_path = write_danmaku_xml_file(info, danmaku)
+    if pending_cleanup is not None:
+        pending_cleanup.append(xml_path)
+    return _node(
+        [
+            {
+                "type": "file",
+                "data": {
+                    "file": f"file://{xml_path.resolve()}",
+                    "name": f"{info.bvid}_danmaku.xml",
+                },
+            }
+        ],
+        name="弹幕",
+    )
 
 
 async def build_bilibili_video_nodes(
@@ -205,12 +196,14 @@ async def build_bilibili_video_nodes(
     danmaku_batch_size: int = 100,
     danmaku_max_count: int = 0,
     info_node_name: str = "视频信息",
+    pending_cleanup: list[Path] | None = None,
 ) -> tuple[list[dict[str, Any]], list[DanmakuItem], str | None]:
-    """构建视频合并转发节点（视频信息 / 视频文件或状态 / 弹幕）。
+    """构建视频合并转发节点（视频信息 / 视频文件或状态 / 弹幕 XML 文件）。
 
     供视频自动提取与图文嵌套视频卡片复用；返回
     ``(nodes, danmaku, danmaku_error)``，拉取弹幕失败时降级为错误文案节点。
     """
+    _ = danmaku_batch_size
     danmaku, danmaku_error = await _fetch_danmaku_best_effort(
         info,
         cookie=cookie,
@@ -236,12 +229,12 @@ async def build_bilibili_video_nodes(
     if not danmaku_enabled:
         return [info_node, video_node], danmaku, danmaku_error
 
-    danmaku_content: str | list[dict[str, Any]]
-    if danmaku_error:
-        danmaku_content = f"弹幕获取失败: {danmaku_error}"
-    else:
-        danmaku_content = _build_danmaku_groups(danmaku, batch_size=danmaku_batch_size)
-    danmaku_node = _node(danmaku_content, name="弹幕")
+    danmaku_node = _build_danmaku_xml_node(
+        info,
+        danmaku=danmaku,
+        danmaku_error=danmaku_error,
+        pending_cleanup=pending_cleanup,
+    )
     return [info_node, video_node, danmaku_node], danmaku, danmaku_error
 
 
@@ -254,7 +247,9 @@ def _build_forward_nodes(
     danmaku: list[DanmakuItem] | None,
     danmaku_error: str | None,
     batch_size: int,
+    pending_cleanup: list[Path] | None = None,
 ) -> list[dict[str, Any]]:
+    _ = batch_size
     info_node = _node(_build_info_segments(info, prefix=info_prefix), name="视频信息")
 
     if video_path is not None:
@@ -268,13 +263,12 @@ def _build_forward_nodes(
         video_content = video_status
     video_node = _node(video_content, name="视频")
 
-    danmaku_content: str | list[dict[str, Any]]
-    if danmaku_error:
-        danmaku_content = f"弹幕获取失败: {danmaku_error}"
-    else:
-        danmaku_items = danmaku or []
-        danmaku_content = _build_danmaku_groups(danmaku_items, batch_size=batch_size)
-    danmaku_node = _node(danmaku_content, name="弹幕")
+    danmaku_node = _build_danmaku_xml_node(
+        info,
+        danmaku=danmaku,
+        danmaku_error=danmaku_error,
+        pending_cleanup=pending_cleanup,
+    )
     return [info_node, video_node, danmaku_node]
 
 
@@ -342,6 +336,7 @@ async def send_bilibili_video(
         cookie = sessdata
 
     video_path: Path | None = None
+    danmaku_cleanup_paths: list[Path] = []
     video_info: VideoInfo | None = None
     actual_qn = 0
     file_size_mb: float | None = None
@@ -417,6 +412,7 @@ async def send_bilibili_video(
             danmaku=danmaku,
             danmaku_error=danmaku_error,
             batch_size=danmaku_batch_size,
+            pending_cleanup=danmaku_cleanup_paths,
         )
         await _send_forward(
             sender,
@@ -459,6 +455,7 @@ async def send_bilibili_video(
                 danmaku=danmaku,
                 danmaku_error=danmaku_error,
                 batch_size=danmaku_batch_size,
+                pending_cleanup=danmaku_cleanup_paths,
             )
             await _send_forward(
                 sender,
@@ -479,6 +476,8 @@ async def send_bilibili_video(
     finally:
         if video_path is not None:
             cleanup_file(video_path)
+        for xml_path in danmaku_cleanup_paths:
+            xml_path.unlink(missing_ok=True)
 
 
 async def fetch_bilibili_video_attachment(
