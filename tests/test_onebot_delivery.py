@@ -495,10 +495,15 @@ async def test_bugfix_process_messages_falls_back_to_image_stream(
     stream_file.write_bytes(b"\x89PNG\r\n\x1a\n")
     analyzed_sources: list[str] = []
 
-    async def _analyze_multimodal(source: str, kind: str) -> dict[str, str]:
+    async def _analyze_multimodal(
+        source: str, kind: str, *, strict_image_limit: int
+    ) -> dict[str, str]:
+        from Undefined.ai.multimodal.analyzer import MediaReadError
+
+        assert strict_image_limit == 20 * 1024 * 1024
         analyzed_sources.append(f"{kind}:{source}")
         if not source.endswith("streamed_bugfix.png"):
-            raise FileNotFoundError("container path missing")
+            raise MediaReadError("container path missing")
         return {"description": "截图摘要", "ocr_text": "ERR"}
 
     class _DummyBugfix(BugfixCommandMixin):

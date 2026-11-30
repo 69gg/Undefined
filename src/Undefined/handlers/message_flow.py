@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
+from functools import partial
 import inspect
 import logging
 import os
@@ -34,6 +35,7 @@ from Undefined.onebot import (
     get_message_content,
     get_message_sender_id,
 )
+from Undefined.onebot.client import MediaOrigin
 from Undefined.rate_limit import RateLimiter
 from Undefined.automations.logutil import preview_text
 from Undefined.automations.match import AutomationEvent
@@ -100,6 +102,7 @@ def _extract_forward_id_from_segment(segment: dict[str, Any]) -> str:
 
 def _build_onebot_attachment_callbacks(
     onebot: Any,
+    origin: MediaOrigin | None = None,
 ) -> tuple[
     Callable[[str, str], Awaitable[dict[str, Any] | None]] | None,
     Callable[[str, int], Awaitable[tuple[Path, dict[str, Any]] | None]] | None,
@@ -111,19 +114,20 @@ def _build_onebot_attachment_callbacks(
     get_file_info = getattr(onebot, "get_file_info", None)
     stream_image_fn = getattr(onebot, "download_file_image_stream", None)
     stream_file_fn = getattr(onebot, "download_file_stream", None)
+    extra = {"origin": origin} if origin is not None else {}
 
     async def _resolve_file_info(file: str, file_id: str) -> dict[str, Any] | None:
-        return await get_file_info(file, file_id=file_id)  # type: ignore[misc,no-any-return]
+        return await get_file_info(file, file_id=file_id, **extra)  # type: ignore[misc,no-any-return]
 
     async def _download_image_stream(
         file: str, max_bytes: int
     ) -> tuple[Path, dict[str, Any]] | None:
-        return await stream_image_fn(file, max_bytes=max_bytes)  # type: ignore[misc,no-any-return]
+        return await stream_image_fn(file, max_bytes=max_bytes, **extra)  # type: ignore[misc,no-any-return]
 
     async def _download_file_stream(
         file: str, file_id: str, max_bytes: int
     ) -> tuple[Path, dict[str, Any]] | None:
-        return await stream_file_fn(file, file_id=file_id, max_bytes=max_bytes)  # type: ignore[misc,no-any-return]
+        return await stream_file_fn(file, file_id=file_id, max_bytes=max_bytes, **extra)  # type: ignore[misc,no-any-return]
 
     return (
         _resolve_file_info if callable(get_file_info) else None,
@@ -356,6 +360,7 @@ class MessageHandler(PokeMixin, RepeatMixin, AutoExtractMixin):
         *,
         group_id: int | None = None,
         user_id: int | None = None,
+        message_id: int | str | None = None,
         request_type: str,
     ) -> RegisteredMessageAttachments:
         scope_key = build_attachment_scope(
@@ -382,8 +387,18 @@ class MessageHandler(PokeMixin, RepeatMixin, AutoExtractMixin):
         onebot = getattr(self, "onebot", None)
         resolve_image_url = getattr(onebot, "get_image", None) if onebot else None
         resolve_image_info = getattr(onebot, "get_image_info", None) if onebot else None
+        origin = (
+            onebot.capture_media_origin(
+                message_id=message_id, group_id=group_id, user_id=user_id
+            )
+            if isinstance(onebot, OneBotClient)
+            else None
+        )
+        if origin is not None and callable(resolve_image_info):
+            resolve_image_info = partial(resolve_image_info, origin=origin)
+            resolve_image_url = None
         resolve_file_info, download_image_stream, download_file_stream = (
-            _build_onebot_attachment_callbacks(onebot)
+            _build_onebot_attachment_callbacks(onebot, origin)
         )
 
         result = await register_message_attachments(
@@ -747,6 +762,7 @@ class MessageHandler(PokeMixin, RepeatMixin, AutoExtractMixin):
             self._collect_message_attachments(
                 private_message_content,
                 user_id=private_sender_id,
+                message_id=trigger_message_id,
                 request_type="private",
             ),
             handlers_module.parse_message_content_for_history(
@@ -1209,6 +1225,7 @@ class MessageHandler(PokeMixin, RepeatMixin, AutoExtractMixin):
             self._collect_message_attachments(
                 message_content,
                 group_id=group_id,
+                message_id=trigger_message_id,
                 request_type="group",
             ),
             _fetch_group_name(),

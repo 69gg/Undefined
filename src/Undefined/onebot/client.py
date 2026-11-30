@@ -2,6 +2,8 @@
 
 import asyncio
 import base64
+from contextvars import ContextVar
+from dataclasses import dataclass
 from copy import deepcopy
 import hashlib
 import json
@@ -128,6 +130,14 @@ def _mark_message_sent_this_turn() -> None:
     ctx.set_resource("message_sent_this_turn", True)
 
 
+@dataclass(frozen=True, slots=True)
+class MediaOrigin:
+    connection: ClientConnection
+    message_id: int
+    group_id: int | None
+    user_id: int | None
+
+
 # OneBot v11 WebSocket 客户端
 class OneBotClient:
     """OneBot v11 WebSocket 客户端"""
@@ -140,6 +150,11 @@ class OneBotClient:
         config_getter: Callable[[], Any] | None = None,
         file_transport: OneBotFileTransport | None = None,
     ) -> None:
+        self._event_ws: ContextVar[ClientConnection | None] = ContextVar(
+            "event_ws", default=None
+        )
+        self._profile_ws: ClientConnection | None = None
+        self._profile_task: asyncio.Task[str] | None = None
         self.ws_url = ws_url
         self.token = token
         self.ws: ClientConnection | None = None
@@ -157,6 +172,86 @@ class OneBotClient:
             if file_transport is not None
             else OneBotFileTransport(self._call_api_raw, config_getter=config_getter)
         )
+
+    def capture_media_origin(
+        self,
+        *,
+        message_id: int | str | None,
+        group_id: int | None = None,
+        user_id: int | None = None,
+    ) -> MediaOrigin | None:
+        ws = self._event_ws.get() or self.ws
+        try:
+            mid = int(str(message_id))
+        except ValueError:
+            return None
+        if (
+            ws is None
+            or not -(2**31) <= mid < 2**31
+            or (group_id is None) == (user_id is None)
+        ):
+            return None
+        return MediaOrigin(ws, mid, group_id, user_id)
+
+    async def _probe_profile(self, ws: ClientConnection) -> str:
+        if self.ws is not ws:
+            return "unknown"
+        try:
+            async with asyncio.timeout(2):
+                response = await self._call_api("get_version_info", {})
+            data = response.get("data")
+            if (
+                self.ws is ws
+                and response.get("status") == "ok"
+                and isinstance(data, dict)
+            ):
+                if data.get("app_name") == "purehuman":
+                    return (
+                        "purehuman"
+                        if data.get("purehuman_scoped_media") is True
+                        else "purehuman_legacy"
+                    )
+                if data.get("app_name") == "NapCat.Onebot":
+                    return "napcat"
+        except Exception as exc:
+            logger.debug("OneBot 版本探测失败: %s", redact_string(str(exc)))
+        return "unknown"
+
+    async def get_backend_profile(self) -> str:
+        ws = self.ws
+        if ws is None:
+            return "unknown"
+        if self._profile_ws is not ws or self._profile_task is None:
+            self._profile_ws = ws
+            self._profile_task = asyncio.create_task(self._probe_profile(ws))
+        profile = await asyncio.shield(self._profile_task)
+        return profile if self.ws is ws else "unknown"
+
+    async def _media_params(
+        self, file: str, file_id: str, origin: MediaOrigin | None
+    ) -> dict[str, Any]:
+        ws = self.ws
+        if origin is not None and origin.connection is not ws:
+            raise ConnectionError("附件所属的 OneBot 连接已更换")
+        params: dict[str, Any] = {}
+        if file:
+            params["file"] = file
+        if file_id:
+            params["file_id"] = file_id
+        if origin is None and not file_id:
+            return params
+        profile = await self.get_backend_profile()
+        if self.ws is not ws:
+            raise ConnectionError("查询附件时 OneBot 连接已更换")
+        if profile == "napcat" and file_id:
+            return {"file": file_id}
+        if profile == "purehuman" and origin is not None:
+            params["message_id"] = origin.message_id
+            if origin.group_id is not None:
+                params["group_id"] = origin.group_id
+            elif origin.user_id is not None:
+                params["user_id"] = origin.user_id
+        return params
 
     def set_message_handler(
         self, handler: Callable[[dict[str, Any]], Coroutine[Any, Any, None]]
@@ -455,7 +550,7 @@ class OneBotClient:
     async def get_group_msg_history(
         self,
         group_id: int,
-        message_seq: int | None = None,
+        message_seq: int | str | None = None,
         count: int = 500,
     ) -> list[dict[str, Any]]:
         """获取群消息历史
@@ -490,7 +585,9 @@ class OneBotClient:
         logger.debug(f"获取到 {len(messages)} 条历史消息")
         return messages
 
-    async def get_image_info(self, file: str) -> dict[str, Any]:
+    async def get_image_info(
+        self, file: str, *, origin: MediaOrigin | None = None
+    ) -> dict[str, Any]:
         """获取图片完整信息字典（保留 url、本地 file 与可选 base64）。
 
         参数:
@@ -499,7 +596,9 @@ class OneBotClient:
         返回:
             图片信息字典，包含 url / file / file_name / file_size / base64 等字段
         """
-        result = await self._call_api("get_image", {"file": file})
+        result = await self._call_api(
+            "get_image", await self._media_params(file, "", origin)
+        )
         data = result.get("data", {})
         return dict(data) if isinstance(data, dict) else {}
 
@@ -517,7 +616,7 @@ class OneBotClient:
         return url
 
     async def get_file_info(
-        self, file: str = "", *, file_id: str = ""
+        self, file: str = "", *, file_id: str = "", origin: MediaOrigin | None = None
     ) -> dict[str, Any]:
         """获取文件完整信息字典（兼容标准与常见 OneBot 扩展的 file/file_id 参数）。
 
@@ -528,11 +627,7 @@ class OneBotClient:
         返回:
             文件信息字典，包含 file / url / file_name / file_size / base64 等字段
         """
-        params: dict[str, Any] = {}
-        if file:
-            params["file"] = file
-        if file_id:
-            params["file_id"] = file_id
+        params = await self._media_params(file, file_id, origin)
         if not params:
             return {}
         result = await self._call_api("get_file", params)
@@ -667,7 +762,7 @@ class OneBotClient:
                 f"[bold green][流式下载成功][/bold green] [green]{action}[/green] (ID=[magenta]{echo}[/magenta]) | bytes=[magenta]{received_bytes}[/magenta] | 耗时=[magenta]{duration:.2f}s[/magenta]"
             )
             return temp_path, meta
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             try:
                 tmp_file.close()
             except OSError:
@@ -684,13 +779,11 @@ class OneBotClient:
         file_id: str = "",
         chunk_size: int = 65536,
         max_bytes: int = 0,
+        origin: MediaOrigin | None = None,
     ) -> tuple[Path, dict[str, Any]]:
         """通过 WebSocket ``download_file_stream`` 分片拉取文件到临时路径。"""
-        params: dict[str, Any] = {"chunk_size": chunk_size}
-        if file:
-            params["file"] = file
-        if file_id:
-            params["file_id"] = file_id
+        params = await self._media_params(file, file_id, origin)
+        params["chunk_size"] = chunk_size
         if "file" not in params and "file_id" not in params:
             raise ValueError("缺少有效的 file 或 file_id 参数")
         return await self._call_download_stream(
@@ -706,15 +799,14 @@ class OneBotClient:
         file_id: str = "",
         chunk_size: int = 65536,
         max_bytes: int = 0,
+        origin: MediaOrigin | None = None,
     ) -> tuple[Path, dict[str, Any]]:
         """通过 WebSocket ``download_file_image_stream`` 拉取图片；不支持时回落文件流。"""
-        params: dict[str, Any] = {"chunk_size": chunk_size}
-        if file:
-            params["file"] = file
-        if file_id:
-            params["file_id"] = file_id
+        params = await self._media_params(file, file_id, origin)
+        params["chunk_size"] = chunk_size
         if "file" not in params and "file_id" not in params:
             raise ValueError("缺少有效的 file 或 file_id 参数")
+        ws = self.ws
         try:
             return await self._call_download_stream(
                 "download_file_image_stream",
@@ -722,7 +814,7 @@ class OneBotClient:
                 max_bytes=max_bytes,
             )
         except OneBotAPIError as exc:
-            if not self._is_unsupported_stream_error(exc):
+            if self.ws is not ws or not self._is_unsupported_stream_error(exc):
                 raise
             return await self._call_download_stream(
                 "download_file_stream",
@@ -1327,7 +1419,7 @@ class OneBotClient:
             )
             if self._message_handler:
                 # 创建后台任务处理消息
-                task = asyncio.create_task(self._safe_handle_message(data))
+                task = asyncio.create_task(self._safe_handle_message(data, self.ws))
                 self._tasks.add(task)
                 task.add_done_callback(self._tasks.discard)
         elif post_type == "notice":
@@ -1384,13 +1476,18 @@ class OneBotClient:
                 f"收到事件: post_type={post_type}, meta={data.get('meta_event_type', '')}"
             )
 
-    async def _safe_handle_message(self, data: dict[str, Any]) -> None:
+    async def _safe_handle_message(
+        self, data: dict[str, Any], ws: ClientConnection | None = None
+    ) -> None:
         """安全地处理消息（捕获异常）"""
+        token = self._event_ws.set(ws)
         try:
             if self._message_handler:
                 await self._message_handler(data)
         except Exception as e:
             logger.exception(f"处理消息时出错: {e}")
+        finally:
+            self._event_ws.reset(token)
 
     async def run_with_reconnect(
         self,

@@ -953,7 +953,16 @@ class ClientSetupMixin:
         media_url: str,
         media_type: str = "auto",
         prompt_extra: str = "",
+        *,
+        strict_image_limit: int = 0,
     ) -> dict[str, str]:
+        if strict_image_limit:
+            return await self._multimodal.analyze(
+                media_url,
+                media_type,
+                prompt_extra,
+                strict_image_limit=strict_image_limit,
+            )
         return await self._multimodal.analyze(media_url, media_type, prompt_extra)
 
     async def describe_image(

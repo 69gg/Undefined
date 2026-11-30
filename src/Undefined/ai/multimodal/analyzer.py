@@ -46,6 +46,77 @@ from Undefined.utils.tool_calls import extract_required_tool_call_arguments
 logger = logging.getLogger(__name__)
 
 
+class MediaReadError(Exception):
+    """The source could not be read as an image."""
+
+
+class MediaAnalysisError(Exception):
+    """Image bytes were available but analysis failed."""
+
+
+async def _strict_image(source: str, limit: int, config: Any) -> str:
+    from io import BytesIO
+    from PIL import Image
+    from Undefined.attachments.remote import RemoteURLPolicy, stream_remote_url
+    from Undefined.utils.paths import file_uri_path_text
+
+    if source.lower().startswith(("http://", "https://")):
+        if getattr(config, "attachment_remote_download_max_size_mb", None) == 0:
+            raise ValueError("remote downloads disabled")
+        policy = RemoteURLPolicy.create(
+            getattr(config, "attachment_remote_download_allow_private_origins", ()),
+            getattr(config, "attachment_url_max_length", 8192),
+        )
+        buf = bytearray()
+        async with (
+            asyncio.timeout(30),
+            stream_remote_url(
+                source, policy=policy, timeout=httpx.Timeout(30), proxy_config=config
+            ) as response,
+        ):
+            response.raise_for_status()
+            if int(response.headers.get("content-length") or "0") > limit:
+                raise ValueError("image too large")
+            async for chunk in response.aiter_bytes(chunk_size=65536):
+                if len(buf) + len(chunk) > limit:
+                    raise ValueError("image too large")
+                buf.extend(chunk)
+        content = bytes(buf)
+    elif source.startswith(("base64://", "data:")):
+        if len(source) > ((limit + 2) // 3) * 4 + 128:
+            raise ValueError("image too large")
+        payload = (
+            source.removeprefix("base64://")
+            if source.startswith("base64://")
+            else source.partition(",")[2]
+        )
+        content = base64.b64decode(payload, validate=True)
+    else:
+        path = Path(
+            file_uri_path_text(source) if source.startswith("file://") else source
+        )
+
+        def read_local() -> bytes:
+            if not path.is_file() or path.stat().st_size > limit:
+                raise ValueError("missing or oversized image")
+            with path.open("rb") as stream:
+                return stream.read(limit + 1)
+
+        content = await asyncio.to_thread(read_local)
+    if len(content) > limit:
+        raise ValueError("image too large")
+
+    def encode() -> str:
+        with Image.open(BytesIO(content)) as image:
+            mime = Image.MIME.get(image.format or "")
+            if not mime or not mime.startswith("image/"):
+                raise ValueError("unsupported image")
+            image.verify()
+        return f"data:{mime};base64,{base64.b64encode(content).decode('ascii')}"
+
+    return await asyncio.to_thread(encode)
+
+
 class MultimodalAnalyzer:
     """多模态媒体分析器。
 
@@ -326,6 +397,8 @@ class MultimodalAnalyzer:
         media_url: str,
         media_type: str = "auto",
         prompt_extra: str = "",
+        *,
+        strict_image_limit: int = 0,
     ) -> dict[str, str]:
         """分析媒体文件。
 
@@ -355,13 +428,23 @@ class MultimodalAnalyzer:
                 [detected_type, media_url, prompt_extra], ensure_ascii=False
             ).encode("utf-8")
         ).hexdigest()
-        if cache_key in self._cache:
+        if not strict_image_limit and cache_key in self._cache:
             logger.debug("[媒体分析] 命中缓存: key=%s", cache_key[:120])
             return self._cache[cache_key]
 
         try:
-            media_content = await self._load_media_content(media_url, detected_type)
+            media_content = (
+                await _strict_image(
+                    media_url,
+                    strict_image_limit,
+                    self._config_getter() if self._config_getter else None,
+                )
+                if strict_image_limit
+                else await self._load_media_content(media_url, detected_type)
+            )
         except Exception as exc:
+            if strict_image_limit:
+                raise MediaReadError("图片无法读取") from exc
             logger.error(f"无法读取媒体文件: {exc}")
             return {
                 "description": ERROR_MESSAGES["read"].get(
@@ -406,11 +489,14 @@ class MultimodalAnalyzer:
             if field_name:
                 result_dict[field_name] = parsed[field_name]
 
-            self._cache[cache_key] = result_dict
+            if not strict_image_limit:
+                self._cache[cache_key] = result_dict
             logger.info(f"[媒体分析] 完成并缓存: {safe_url[:50]}... ({detected_type})")
             return result_dict
 
         except Exception as exc:
+            if strict_image_limit:
+                raise MediaAnalysisError("图片分析失败") from exc
             logger.exception(f"媒体分析失败: {exc}")
             return {
                 "description": ERROR_MESSAGES["analyze"].get(

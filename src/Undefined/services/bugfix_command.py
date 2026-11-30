@@ -5,18 +5,24 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 from uuid import uuid4
 
+from Undefined.utils.paths import file_uri_path_text
+
 from Undefined.attachments.segments import is_http_url
+from Undefined.ai.multimodal.analyzer import MediaReadError
 from Undefined.faq import extract_faq_title
 from Undefined.onebot import (
     get_message_content,
     get_message_sender_id,
     parse_message_time,
+    try_parse_message_time,
 )
 
 if TYPE_CHECKING:
@@ -27,6 +33,10 @@ if TYPE_CHECKING:
     from Undefined.utils.sender import MessageSender
 
 logger = logging.getLogger(__name__)
+
+
+class HistoryIncomplete(Exception):
+    """The requested history interval could not be covered."""
 
 
 class BugfixCommandMixin:
@@ -57,6 +67,7 @@ class BugfixCommandMixin:
 
         try:
             # 2. 获取并处理消息
+            ws = getattr(self.onebot, "ws", None)
             messages = await self._fetch_messages(
                 group_id, target_qqs, start_date, end_date
             )
@@ -66,7 +77,9 @@ class BugfixCommandMixin:
                 )
                 return
 
-            processed_text = await self._process_messages(messages)
+            processed_text = await self._process_messages(
+                messages, group_id=group_id, ws=ws
+            )
 
             # 3. 生成摘要总结
             summary = await self._obtain_bugfix_summary(group_id, processed_text)
@@ -88,6 +101,8 @@ class BugfixCommandMixin:
             result_msg = f"✅ Bug 修复分析完成！\n\n📌 FAQ ID: {faq.id}\n📋 标题: {title}\n\n{summary}"
             await self.sender.send_group_message(group_id, result_msg)
 
+        except HistoryIncomplete as exc:
+            await self.sender.send_group_message(group_id, str(exc))
         except Exception as e:
             error_id = uuid4().hex[:8]
             logger.exception("Bugfix 失败: error_id=%s err=%s", error_id, e)
@@ -151,21 +166,181 @@ class BugfixCommandMixin:
         start_date: datetime,
         end_date: datetime,
     ) -> list[dict[str, Any]]:
-        batch = await self.onebot.get_group_msg_history(group_id, count=2500)
-        if not batch:
-            return []
-        target_qqs_set = set(target_qqs)
+        ws = getattr(self.onebot, "ws", None)
+        targets = set(target_qqs)
         results = []
-        for msg in batch:
-            msg_time = parse_message_time(msg)
-            if (
-                start_date <= msg_time <= end_date
-                and get_message_sender_id(msg) in target_qqs_set
-            ):
-                results.append(msg)
-        return sorted(results, key=lambda m: m.get("time", 0))
+        seen: set[str] = set()
+        cursors: set[str] = set()
+        cursor: str | None = None
+        earliest: datetime | None = None
+        latest: datetime | None = None
+        reason = "已达到分页上限"
+        try:
+            async with asyncio.timeout(60):
+                profile = await self.onebot.get_backend_profile()
+                known = profile in {"purehuman", "purehuman_legacy", "napcat"}
+                for _ in range(100 if known else 1):
+                    if getattr(self.onebot, "ws", None) is not ws:
+                        raise ConnectionError()
+                    page = await self.onebot.get_group_msg_history(
+                        group_id, count=200 if known else 2500, message_seq=cursor
+                    )
+                    if getattr(self.onebot, "ws", None) is not ws:
+                        raise ConnectionError()
+                    if not page:
+                        reason = "协议端没有更早记录"
+                        break
+                    dated = [
+                        (dt, m)
+                        for m in page
+                        if (dt := try_parse_message_time(m)) is not None
+                    ]
+                    if len(dated) != len(page) or any(
+                        m.get("group_id") is not None
+                        and str(m["group_id"]) != str(group_id)
+                        for _, m in dated
+                    ):
+                        reason = "历史记录缺少时间或群号不符"
+                        break
+                    oldest = min(dt for dt, _ in dated)
+                    ties = [m for dt, m in dated if dt == oldest]
+                    # NapCat puts its hashed short ID in message_seq; real_seq is the QQ sequence.
+                    seq_key = "real_seq" if profile == "napcat" else "message_seq"
+                    if all(
+                        str(m.get(seq_key, "")).isascii()
+                        and str(m.get(seq_key, "")).isdigit()
+                        and len(str(m[seq_key])) <= 20
+                        for m in ties
+                    ):
+                        boundary = min(ties, key=lambda m: int(m[seq_key]))
+                    else:
+                        boundary = ties[
+                            0
+                        ]  # Both backends return native chronological order.
+                    earliest = min(oldest, earliest or oldest)
+                    newest = max(dt for dt, _ in dated)
+                    latest = max(newest, latest or newest)
+                    for dt, m in dated:
+                        key = str(m.get("message_id", ""))
+                        if key and key in seen:
+                            continue
+                        if key:
+                            seen.add(key)
+                        if (
+                            start_date <= dt <= end_date
+                            and get_message_sender_id(m) in targets
+                        ):
+                            results.append(m)
+                    if oldest < start_date:
+                        return sorted(results, key=parse_message_time)
+                    if not known:
+                        reason = "当前协议端仅查询最近 2500 条"
+                        break
+                    raw = boundary.get(
+                        "message_id" if profile == "napcat" else "message_seq"
+                    )
+                    if raw in (None, "", 0, "0") or str(raw) in cursors:
+                        reason = "历史游标缺失或不再推进"
+                        break
+                    cursor = str(raw)
+                    cursors.add(cursor)
+        except (TimeoutError, ConnectionError):
+            reason = "查询超时或连接已变更"
+        except Exception:
+            logger.warning("历史分页请求失败", exc_info=True)
+            reason = "历史请求失败"
+        coverage = (
+            f"{earliest:%Y-%m-%d %H:%M:%S} 至 {latest:%Y-%m-%d %H:%M:%S}"
+            if earliest and latest
+            else "未取得历史记录"
+        )
+        raise HistoryIncomplete(
+            f"未完整覆盖请求时段：{reason}。已查询：{coverage}。未生成 FAQ。"
+        )
 
-    async def _process_messages(self, messages: list[dict[str, Any]]) -> str:
+    async def _bugfix_image(self, data: dict[str, Any], origin: Any) -> str:
+        limit = 20 * 1024 * 1024
+        cap = getattr(
+            getattr(self, "config", None),
+            "attachment_remote_download_max_size_mb",
+            None,
+        )
+        if isinstance(cap, (int, float)) and cap > 0:
+            limit = min(limit, int(cap * 1024 * 1024))
+        ref = str(data.get("file") or "").strip()
+        direct = str(data.get("url") or "").strip()
+        candidates = [direct] if direct else []
+        info: dict[str, Any] = {}
+        opaque_ref = bool(
+            ref
+            and not is_http_url(ref)
+            and not ref.startswith(("base64://", "data:", "file://"))
+            and not Path(ref).is_absolute()
+        )
+        if opaque_ref:
+            try:
+                info = await self.onebot.get_image_info(ref, origin=origin)
+            except Exception:
+                pass
+        elif ref:
+            candidates.append(ref)
+        for key in ("url", "file"):
+            val = str(info.get(key) or "").strip()
+            if val:
+                candidates.append(val)
+
+        def is_local_candidate(value: str) -> bool:
+            if not value or len(value) > 4096 or "\x00" in value:
+                return False
+            if value.startswith("file://"):
+                try:
+                    if urlsplit(value).netloc.lower() not in ("", "localhost"):
+                        return False
+                    value = file_uri_path_text(value)
+                except ValueError:
+                    return False
+            return Path(value).is_absolute() and not value.startswith(("//", "\\\\"))
+
+        ordered = [v for v in candidates if is_local_candidate(v)]
+        ordered.extend(v for v in candidates if is_http_url(v))
+        ordered.extend(v for v in candidates if v.startswith(("base64://", "data:")))
+        b64 = info.get("base64")
+        if isinstance(b64, str) and 0 < len(b64) <= (limit + 2) // 3 * 4 + 128:
+            ordered.append(
+                b64 if b64.startswith(("base64://", "data:")) else "base64://" + b64
+            )
+
+        async def analyze(value: str) -> str:
+            result = await self.ai.analyze_multimodal(
+                value, "image", strict_image_limit=limit
+            )
+            return f"[pic]<desc>{result.get('description', '')}</desc><text>{result.get('ocr_text', '')}</text>[/pic]"
+
+        try:
+            for value in dict.fromkeys(ordered):
+                try:
+                    return await analyze(value)
+                except MediaReadError:
+                    continue
+            if opaque_ref:
+                path, _ = await self.onebot.download_file_image_stream(
+                    file=ref, origin=origin, max_bytes=limit
+                )
+                try:
+                    return await analyze(str(path))
+                finally:
+                    path.unlink(missing_ok=True)
+        except Exception:
+            logger.debug("历史图片处理失败", exc_info=True)
+        return "[pic]<desc>图片处理失败</desc>[/pic]"
+
+    async def _process_messages(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        group_id: int | None = None,
+        ws: Any = None,
+    ) -> str:
         lines = []
         for msg in messages:
             sender_id = get_message_sender_id(msg)
@@ -177,84 +352,18 @@ class BugfixCommandMixin:
                 if seg_type == "text":
                     text_parts.append(seg_data.get("text", ""))
                 elif seg_type == "image":
-                    file = seg_data.get("file", "") or seg_data.get("url", "")
-                    if file:
-                        candidates: list[str] = []
-                        try:
-                            get_image_info = getattr(
-                                self.onebot, "get_image_info", None
-                            )
-                            if callable(get_image_info):
-                                info = await get_image_info(file)
-                                if isinstance(info, dict):
-                                    for key in ("url", "file"):
-                                        val = str(info.get(key) or "").strip()
-                                        if val and val not in candidates:
-                                            candidates.append(val)
-                            else:
-                                url = await self.onebot.get_image(file)
-                                if url:
-                                    candidates.append(str(url).strip())
-                            seg_url = str(seg_data.get("url") or "").strip()
-                            if seg_url and seg_url not in candidates:
-                                candidates.append(seg_url)
-                        except Exception:
-                            candidates = []
-
-                        analyzed: str | None = None
-                        for candidate in candidates:
-                            try:
-                                res = await self.ai.analyze_multimodal(
-                                    candidate, "image"
-                                )
-                                analyzed = (
-                                    f"[pic]<desc>{res.get('description', '')}</desc>"
-                                    f"<text>{res.get('ocr_text', '')}</text>[/pic]"
-                                )
-                                break
-                            except Exception:
-                                continue
-
-                        attempted_stream = False
-                        raw_stream_ref = str(seg_data.get("file") or "").strip()
-                        download_image_stream = getattr(
-                            self.onebot, "download_file_image_stream", None
+                    if ws is not None and getattr(self.onebot, "ws", None) is not ws:
+                        raise HistoryIncomplete("连接已变更，未生成 FAQ。")
+                    capture = getattr(self.onebot, "capture_media_origin", None)
+                    origin = (
+                        capture(
+                            message_id=msg.get("message_id"),
+                            group_id=group_id or msg.get("group_id"),
                         )
-                        if (
-                            analyzed is None
-                            and raw_stream_ref
-                            and not is_http_url(raw_stream_ref)
-                            and callable(download_image_stream)
-                        ):
-                            attempted_stream = True
-                            stream_path: Path | None = None
-                            try:
-                                stream_result = await download_image_stream(
-                                    file=raw_stream_ref
-                                )
-                                if (
-                                    isinstance(stream_result, tuple)
-                                    and stream_result
-                                    and isinstance(stream_result[0], Path)
-                                ):
-                                    stream_path = stream_result[0]
-                                    res = await self.ai.analyze_multimodal(
-                                        str(stream_path), "image"
-                                    )
-                                    analyzed = (
-                                        f"[pic]<desc>{res.get('description', '')}</desc>"
-                                        f"<text>{res.get('ocr_text', '')}</text>[/pic]"
-                                    )
-                            except Exception:
-                                analyzed = None
-                            finally:
-                                if stream_path is not None:
-                                    stream_path.unlink(missing_ok=True)
-
-                        if analyzed is not None:
-                            text_parts.append(analyzed)
-                        elif candidates or attempted_stream:
-                            text_parts.append("[pic]<desc>图片处理失败</desc>[/pic]")
+                        if capture
+                        else None
+                    )
+                    text_parts.append(await self._bugfix_image(seg_data, origin))
                 elif seg_type == "at":
                     text_parts.append(f"@{seg_data.get('qq', '')}")
             if text_parts:
