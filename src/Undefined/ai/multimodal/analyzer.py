@@ -16,8 +16,6 @@ from urllib.parse import urlsplit
 import aiofiles
 import httpx
 
-from Undefined.skills.http_config import build_httpx_client_kwargs
-
 from Undefined.ai.llm import ModelRequester
 import Undefined.ai.multimodal as _multimodal_pkg
 from Undefined.ai.multimodal.constants import (
@@ -37,6 +35,11 @@ from Undefined.ai.multimodal.parsing import (
 )
 from Undefined.ai.parsing import extract_choices_content
 from Undefined.ai.transports import API_MODE_CHAT_COMPLETIONS, get_api_mode
+from Undefined.attachments.remote import (
+    FakeIPResolution,
+    RemoteURLPolicy,
+    stream_remote_url,
+)
 from Undefined.config import VisionModelConfig
 from Undefined.utils.coerce import safe_float
 from Undefined.utils.logging import log_debug_json, redact_string
@@ -54,19 +57,23 @@ class MediaAnalysisError(Exception):
     """Image bytes were available but analysis failed."""
 
 
+def _remote_media_policy(config: Any) -> RemoteURLPolicy:
+    if getattr(config, "attachment_remote_download_max_size_mb", None) == 0:
+        raise ValueError("remote downloads disabled")
+    return RemoteURLPolicy.create(
+        getattr(config, "attachment_remote_download_allow_private_origins", ()),
+        getattr(config, "attachment_url_max_length", 8192),
+        fake_ip=FakeIPResolution.from_config(config),
+    )
+
+
 async def _strict_image(source: str, limit: int, config: Any) -> str:
     from io import BytesIO
     from PIL import Image
-    from Undefined.attachments.remote import RemoteURLPolicy, stream_remote_url
     from Undefined.utils.paths import file_uri_path_text
 
     if source.lower().startswith(("http://", "https://")):
-        if getattr(config, "attachment_remote_download_max_size_mb", None) == 0:
-            raise ValueError("remote downloads disabled")
-        policy = RemoteURLPolicy.create(
-            getattr(config, "attachment_remote_download_allow_private_origins", ()),
-            getattr(config, "attachment_url_max_length", 8192),
-        )
+        policy = _remote_media_policy(config)
         buf = bytearray()
         async with (
             asyncio.timeout(30),
@@ -228,19 +235,21 @@ class MultimodalAnalyzer:
             f"{cache_path.name}{_multimodal_pkg._MEDIA_URL_DOWNLOAD_TMP_SUFFIX}"
         )
         try:
-            timeout = httpx.Timeout(_multimodal_pkg._MEDIA_URL_DOWNLOAD_TIMEOUT_SECONDS)
-            client_kwargs = build_httpx_client_kwargs(
-                media_url,
-                proxy_scope="attachments",
-                timeout=timeout,
-                follow_redirects=True,
-                config=self._config_getter() if self._config_getter else None,
-            )
-            async with httpx.AsyncClient(**client_kwargs) as client:
-                response = await client.get(media_url)
+            seconds = _multimodal_pkg._MEDIA_URL_DOWNLOAD_TIMEOUT_SECONDS
+            config = self._config_getter() if self._config_getter else None
+            async with (
+                asyncio.timeout(seconds),
+                stream_remote_url(
+                    media_url,
+                    policy=_remote_media_policy(config),
+                    timeout=httpx.Timeout(seconds),
+                    proxy_config=config,
+                ) as response,
+            ):
                 response.raise_for_status()
                 async with aiofiles.open(tmp_path, "wb") as f:
-                    await f.write(response.content)
+                    async for chunk in response.aiter_bytes(chunk_size=65536):
+                        await f.write(chunk)
             tmp_path.replace(cache_path)
         except Exception:
             try:

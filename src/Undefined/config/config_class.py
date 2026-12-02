@@ -110,6 +110,9 @@ class Config:
     attachment_use_proxy: bool
     attachment_remote_download_max_size_mb: int
     attachment_remote_download_allow_private_origins: list[str]
+    attachment_remote_download_fake_ip_patterns: list[str]
+    attachment_remote_download_doh_url: str
+    attachment_remote_download_doh_ip: str
     attachment_cache_max_total_size_mb: int
     attachment_cache_max_records: int
     attachment_cache_max_age_days: int

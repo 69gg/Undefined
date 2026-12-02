@@ -1,3 +1,10 @@
+## v3.21.4 QQ 图片下载回退与 Fake-IP 兼容
+
+- 收到 QQ 图片时，如果 `get_image` 失败，Undefined 会尝试消息段自带的下载链接。如果某个候选链接遇到普通 DNS 或 HTTP 错误，Undefined 会继续尝试其他可用来源。日志会记录下载失败的阶段和 HTTP 状态，并遮盖 QQ 图片签名 `rkey`。
+- 附件下载和图片分析现在可以处理代理 DNS 返回的 Fake-IP（用于代理分流的占位地址）。配置项 `[attachments].remote_download_fake_ip_patterns` 默认识别 `198.18.10.*`，其中 `*` 匹配一整段 IPv4 数字。检测到 Fake-IP 后，只有配置了可信的 HTTPS DNS 服务及其固定公网 IP，Undefined 才会重新解析域名。下载及重定向仍会校验目标地址。
+
+---
+
 ## v3.21.3 群历史分页与附件下载修复
 
 本版本让 `/bugfix` 在 PureHuman 和 NapCat 上分页读取群历史，并修复同名文件误取、合并转发附件定位错误和本地图片无法读取时的下载回退问题。

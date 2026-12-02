@@ -129,6 +129,47 @@ def load_history_skills(
             "ATTACHMENTS_REMOTE_DOWNLOAD_ALLOW_PRIVATE_ORIGINS",
         )
     )
+    # 延迟引入附件策略，配置模块初始化时不加载附件处理链路。
+    from Undefined.attachments.remote import DEFAULT_FAKE_IP_PATTERNS, FakeIPResolution
+
+    raw_fake_ip_patterns = _get_value(
+        data,
+        ("attachments", "remote_download_fake_ip_patterns"),
+        "ATTACHMENTS_REMOTE_DOWNLOAD_FAKE_IP_PATTERNS",
+    )
+    if raw_fake_ip_patterns is None:
+        attachment_remote_download_fake_ip_patterns = list(DEFAULT_FAKE_IP_PATTERNS)
+    elif isinstance(raw_fake_ip_patterns, str):
+        attachment_remote_download_fake_ip_patterns = [
+            item.strip() for item in raw_fake_ip_patterns.split(",")
+        ]
+    elif isinstance(raw_fake_ip_patterns, list) and all(
+        isinstance(item, str) for item in raw_fake_ip_patterns
+    ):
+        attachment_remote_download_fake_ip_patterns = raw_fake_ip_patterns
+    else:
+        raise ValueError("附件 Fake-IP 模式需要字符串列表")
+    attachment_remote_download_doh_url = _coerce_str(
+        _get_value(
+            data,
+            ("attachments", "remote_download_doh_url"),
+            "ATTACHMENTS_REMOTE_DOWNLOAD_DOH_URL",
+        ),
+        "",
+    )
+    attachment_remote_download_doh_ip = _coerce_str(
+        _get_value(
+            data,
+            ("attachments", "remote_download_doh_ip"),
+            "ATTACHMENTS_REMOTE_DOWNLOAD_DOH_IP",
+        ),
+        "",
+    )
+    FakeIPResolution.create(
+        attachment_remote_download_fake_ip_patterns,
+        attachment_remote_download_doh_url,
+        attachment_remote_download_doh_ip,
+    )
     attachment_remote_download_max_size_mb = max(
         0,
         _coerce_int(
@@ -296,6 +337,9 @@ def load_history_skills(
         "attachment_use_proxy": attachment_use_proxy,
         "attachment_remote_download_max_size_mb": attachment_remote_download_max_size_mb,
         "attachment_remote_download_allow_private_origins": attachment_remote_download_allow_private_origins,
+        "attachment_remote_download_fake_ip_patterns": attachment_remote_download_fake_ip_patterns,
+        "attachment_remote_download_doh_url": attachment_remote_download_doh_url,
+        "attachment_remote_download_doh_ip": attachment_remote_download_doh_ip,
         "attachment_cache_max_total_size_mb": attachment_cache_max_total_size_mb,
         "attachment_cache_max_records": attachment_cache_max_records,
         "attachment_cache_max_age_days": attachment_cache_max_age_days,

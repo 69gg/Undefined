@@ -23,6 +23,7 @@ _SENSITIVE_KEYWORDS: tuple[str, ...] = (
     "password",
     "onebot_token",
     "chunk_data",
+    "rkey",
 )
 
 # 敏感信息正则表达式
@@ -31,6 +32,7 @@ _KV_TOKEN_RE = re.compile(
     r"(?i)(api_key|apikey|access_token|refresh_token|id_token|token|secret|password|chunk_data)"
     r"(['\"]?\s*[:=]\s*)(['\"]?)([^'\"\s]+)"
 )
+_RKEY_RE = re.compile(r"(?i)(\brkey['\"]?\s*[:=]\s*['\"]?)[^&'\"\s#]+")
 _SK_RE = re.compile(r"\bsk-[A-Za-z0-9]{8,}\b")
 
 
@@ -68,8 +70,21 @@ def redact_string(text: str) -> str:
         return text
     masked = _BEARER_RE.sub(r"\1***", text)
     masked = _KV_TOKEN_RE.sub(r"\1\2\3***", masked)
+    masked = _RKEY_RE.sub(r"\1***", masked)
     masked = _SK_RE.sub("sk-***", masked)
     return masked
+
+
+class MediaKeyLogFilter(logging.Filter):
+    """Mask image download credentials in HTTP client logs."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        text = record.getMessage()
+        masked = _RKEY_RE.sub(r"\1***", text)
+        if text != masked:
+            record.msg = masked
+            record.args = ()
+        return True
 
 
 def _sanitize_dict(payload: dict[str, Any]) -> dict[str, Any]:

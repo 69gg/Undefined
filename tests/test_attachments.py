@@ -1380,3 +1380,69 @@ async def test_register_message_attachments_falls_back_to_stream_download(
     # 临时流式文件在注册后已清理
     assert not stream_img_tmp.exists()
     assert not stream_file_tmp.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fallback_field", ["message_url", "get_image_file_url"])
+async def test_image_uses_valid_url_after_get_image_or_dns_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    fallback_field: str,
+) -> None:
+    import socket
+
+    from Undefined.attachments import remote
+
+    secret = "sample-signature-never-log"
+    good_url = f"https://good.test/example.png?rkey={secret}"
+    bad_url = f"https://bad.test/example.png?rkey={secret}"
+
+    async def resolve(host: str, _port: int) -> tuple[str, ...]:
+        if host == "bad.test":
+            raise socket.gaierror("DNS failed")
+        return ("93.184.216.34",)
+
+    async def get_image(_file: str) -> dict[str, str]:
+        if fallback_field == "message_url":
+            raise RuntimeError(f"HTTP 400: {bad_url}")
+        return {"url": bad_url, "file": good_url}
+
+    def download(request: httpx.Request) -> httpx.Response:
+        assert request.headers["host"] == "good.test"
+        return httpx.Response(200, content=_PNG_BYTES)
+
+    monkeypatch.setattr(remote, "resolve_host_addresses", resolve)
+    caplog.set_level("DEBUG", logger="Undefined.attachments.segments")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(download)) as client:
+        registry = AttachmentRegistry(
+            registry_path=tmp_path / "registry.json",
+            cache_dir=tmp_path / "attachments",
+            http_client=client,
+            remote_download_max_bytes=1024 * 1024,
+        )
+        result = await register_message_attachments(
+            registry=registry,
+            segments=[
+                {
+                    "type": "image",
+                    "data": {
+                        "file": "remote-pic-id",
+                        "url": good_url if fallback_field == "message_url" else "",
+                    },
+                }
+            ],
+            scope_key="group:10001",
+            resolve_image_info=get_image,
+        )
+
+    assert len(result.attachments) == 1
+    segment_logs = [
+        log.getMessage()
+        for log in caplog.records
+        if log.name == "Undefined.attachments.segments"
+    ]
+    assert any(
+        f"status=registered source={fallback_field}" in log for log in segment_logs
+    )
+    assert all(secret not in log for log in segment_logs)

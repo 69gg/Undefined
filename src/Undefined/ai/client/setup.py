@@ -12,6 +12,7 @@ from typing import Any, Awaitable, Callable, Optional, Protocol
 import httpx
 
 from Undefined.attachments import AttachmentRegistry
+from Undefined.attachments.remote import FakeIPResolution
 from Undefined.ai.llm import ModelRequester
 from Undefined.ai.model_selector import ModelSelector
 from Undefined.ai.multimodal import MultimodalAnalyzer
@@ -204,6 +205,9 @@ class ClientSetupMixin:
             self.attachment_registry = AttachmentRegistry(
                 remote_download_allow_private_origins=(
                     self.runtime_config.attachment_remote_download_allow_private_origins
+                ),
+                remote_download_fake_ip=FakeIPResolution.from_config(
+                    self.runtime_config
                 ),
                 remote_download_max_bytes=_attachment_remote_download_max_bytes(
                     self.runtime_config
@@ -631,6 +635,7 @@ class ClientSetupMixin:
             remote_download_allow_private_origins=(
                 runtime_config.attachment_remote_download_allow_private_origins
             ),
+            remote_download_fake_ip=FakeIPResolution.from_config(runtime_config),
             remote_download_max_bytes=_attachment_remote_download_max_bytes(
                 runtime_config
             ),

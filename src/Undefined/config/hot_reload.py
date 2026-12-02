@@ -122,6 +122,9 @@ _SECURITY_KEYS: set[str] = {
 
 _ATTACHMENT_KEYS: set[str] = {
     "attachment_remote_download_allow_private_origins",
+    "attachment_remote_download_fake_ip_patterns",
+    "attachment_remote_download_doh_url",
+    "attachment_remote_download_doh_ip",
     "attachment_remote_download_max_size_mb",
     "attachment_cache_max_total_size_mb",
     "attachment_cache_max_records",

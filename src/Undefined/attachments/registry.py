@@ -20,7 +20,12 @@ from uuid import uuid4
 import httpx
 
 from Undefined.attachments.models import AttachmentRecord, _RemoteAttachmentTooLarge
-from Undefined.attachments.remote import RemoteURLPolicy, stream_remote_url
+from Undefined.attachments.remote import (
+    DEFAULT_FAKE_IP_RESOLUTION,
+    FakeIPResolution,
+    RemoteURLPolicy,
+    stream_remote_url,
+)
 from Undefined.attachments.segments import (
     display_name_from_source,
     is_http_url,
@@ -130,6 +135,7 @@ class AttachmentRegistry:
         url_max_length: int = _ATTACHMENT_URL_MAX_LENGTH,
         remote_download_max_bytes: int = _DEFAULT_REMOTE_DOWNLOAD_MAX_BYTES,
         remote_download_allow_private_origins: list[str] | tuple[str, ...] = (),
+        remote_download_fake_ip: FakeIPResolution = DEFAULT_FAKE_IP_RESOLUTION,
         proxy_config: Any | None = None,
     ) -> None:
         self._registry_path = registry_path
@@ -142,7 +148,9 @@ class AttachmentRegistry:
         self._url_max_length = max(0, int(url_max_length))
         self._remote_download_max_bytes = max(0, int(remote_download_max_bytes))
         self._remote_url_policy = RemoteURLPolicy.create(
-            remote_download_allow_private_origins, self._url_max_length
+            remote_download_allow_private_origins,
+            self._url_max_length,
+            fake_ip=remote_download_fake_ip,
         )
         self._proxy_config = proxy_config
         self._lock = asyncio.Lock()
@@ -167,6 +175,7 @@ class AttachmentRegistry:
         remote_download_allow_private_origins: list[str]
         | tuple[str, ...]
         | None = None,
+        remote_download_fake_ip: FakeIPResolution | None = None,
         max_cache_bytes: int | None = None,
         max_records: int | None = None,
         max_age_seconds: int | None = None,
@@ -187,13 +196,18 @@ class AttachmentRegistry:
             self._url_reference_max_records = max(0, int(url_reference_max_records))
         if url_max_length is not None:
             self._url_max_length = max(0, int(url_max_length))
+        fake_ip = remote_download_fake_ip or self._remote_url_policy.fake_ip
         if remote_download_allow_private_origins is not None:
             self._remote_url_policy = RemoteURLPolicy.create(
-                remote_download_allow_private_origins, self._url_max_length
+                remote_download_allow_private_origins,
+                self._url_max_length,
+                fake_ip=fake_ip,
             )
         else:
             self._remote_url_policy = replace(
-                self._remote_url_policy, max_url_length=self._url_max_length
+                self._remote_url_policy,
+                max_url_length=self._url_max_length,
+                fake_ip=fake_ip,
             )
         if proxy_config is not None:
             self._proxy_config = proxy_config

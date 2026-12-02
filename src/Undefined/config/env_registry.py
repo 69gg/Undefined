@@ -68,6 +68,12 @@ ENV_REGISTRY: Final[dict[tuple[str, ...], str]] = {
         "attachments",
         "remote_download_allow_private_origins",
     ): "ATTACHMENTS_REMOTE_DOWNLOAD_ALLOW_PRIVATE_ORIGINS",
+    (
+        "attachments",
+        "remote_download_fake_ip_patterns",
+    ): "ATTACHMENTS_REMOTE_DOWNLOAD_FAKE_IP_PATTERNS",
+    ("attachments", "remote_download_doh_url"): "ATTACHMENTS_REMOTE_DOWNLOAD_DOH_URL",
+    ("attachments", "remote_download_doh_ip"): "ATTACHMENTS_REMOTE_DOWNLOAD_DOH_IP",
     ("arxiv", "use_proxy"): "ARXIV_USE_PROXY",
     ("bilibili", "use_proxy"): "BILIBILI_USE_PROXY",
     ("github", "use_proxy"): "GITHUB_USE_PROXY",

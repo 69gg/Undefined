@@ -29,6 +29,7 @@ from Undefined.api import RuntimeAPIContext, RuntimeAPIServer
 from Undefined.token_usage_storage import TokenUsageStorage
 from Undefined.weixin import WeixinService
 from Undefined.chiliarch import ChiliarchService
+from Undefined.utils.logging import MediaKeyLogFilter
 from Undefined.utils.paths import (
     CACHE_DIR,
     DATA_DIR,
@@ -76,6 +77,7 @@ def setup_logging() -> None:
 
     root_logger = logging.getLogger()
     root_logger.setLevel(level)
+    logging.getLogger("httpx").addFilter(MediaKeyLogFilter())
 
     # 1. 控制台处理器
     if tty_active:

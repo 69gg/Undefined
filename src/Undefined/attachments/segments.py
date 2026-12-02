@@ -10,10 +10,12 @@ import base64
 import binascii
 import logging
 import re
+import socket
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence
 from urllib.parse import unquote, urlsplit
 
+import aiohttp
 import httpx
 
 from Undefined.attachments.forward_snapshot import (
@@ -462,12 +464,21 @@ async def _register_stream_attachment(
     try:
         fetched = await stream_fetch()
         if fetched is None:
+            logger.debug(
+                "[AttachmentRegistry] fallback=stream kind=%s status=unavailable", kind
+            )
             return None
         tmp_path, meta = fetched
         if not tmp_path.is_file():
+            logger.debug(
+                "[AttachmentRegistry] fallback=stream kind=%s status=missing_file", kind
+            )
             return None
         actual_size = tmp_path.stat().st_size
         if max_bytes > 0 and actual_size > max_bytes:
+            logger.debug(
+                "[AttachmentRegistry] fallback=stream kind=%s status=size_limit", kind
+            )
             return None
         stream_name = (
             str(meta.get("file_name") or "").strip()
@@ -487,10 +498,9 @@ async def _register_stream_attachment(
         return record.prompt_ref()
     except Exception as exc:
         logger.debug(
-            "[AttachmentRegistry] stream download fallback failed: kind=%s ref=%s err=%s",
+            "[AttachmentRegistry] fallback=stream kind=%s status=failed error_type=%s",
             kind,
-            source_ref,
-            exc,
+            type(exc).__name__,
         )
         return None
     finally:
@@ -588,9 +598,8 @@ async def register_message_attachments(
             try:
                 if type_ == "image":
                     raw_source = str(data.get("file") or data.get("url") or "").strip()
-                    # NapCat 的图片消息段同时带 file（裸文件名）与 url；后者是
-                    # get_image 解析失败时唯一可用的兜底来源。
                     segment_url = str(data.get("url") or "").strip()
+                    image_source = "inline"
                     if raw_source.startswith("base64://"):
                         display_name = f"image_{index + 1}.png"
                         payload = raw_source[len("base64://") :].strip()
@@ -636,14 +645,15 @@ async def register_message_attachments(
                         info_file = ""
                         info_base64 = ""
 
+                        image_source = "none"
                         if raw_source and resolve_image_info is not None:
                             try:
                                 info_obj = await resolve_image_info(raw_source)
                             except Exception as exc:
                                 logger.debug(
-                                    "[AttachmentRegistry] image info resolver failed: file=%s err=%s",
-                                    raw_source,
-                                    exc,
+                                    "[AttachmentRegistry] image index=%d stage=get_image status=failed error_type=%s",
+                                    index,
+                                    type(exc).__name__,
                                 )
                                 info_obj = None
                             if isinstance(info_obj, Mapping):
@@ -661,9 +671,9 @@ async def register_message_attachments(
                                 resolved = await resolve_image_url(raw_source)
                             except Exception as exc:
                                 logger.debug(
-                                    "[AttachmentRegistry] image resolver failed: file=%s err=%s",
-                                    raw_source,
-                                    exc,
+                                    "[AttachmentRegistry] image index=%d stage=get_image status=failed error_type=%s",
+                                    index,
+                                    type(exc).__name__,
                                 )
                                 resolved = None
                             if resolved:
@@ -673,21 +683,15 @@ async def register_message_attachments(
                                 elif is_localish_path(resolved_text):
                                     info_file = resolved_text
 
-                        if not info_url and not info_file and is_http_url(segment_url):
-                            logger.debug(
-                                "[AttachmentRegistry] image resolver 返回不可用来源，"
-                                "回落消息段 url: file=%s url=%s",
-                                raw_source,
-                                segment_url,
-                            )
-
-                        url_candidates: list[str] = []
-                        for candidate in (info_url, segment_url, raw_source):
-                            if (
-                                is_http_url(candidate)
-                                and candidate not in url_candidates
-                            ):
-                                url_candidates.append(candidate)
+                        url_candidates: dict[str, str] = {}
+                        for candidate_source, candidate in (
+                            ("get_image_url", info_url),
+                            ("message_url", segment_url),
+                            ("get_image_file_url", info_file),
+                            ("message_file_url", raw_source),
+                        ):
+                            if is_http_url(candidate):
+                                url_candidates.setdefault(candidate, candidate_source)
 
                         local_candidates: list[str] = []
                         for candidate in (info_file, raw_source):
@@ -696,7 +700,7 @@ async def register_message_attachments(
                                 local_candidates.append(existing)
 
                         unsafe_blocked = False
-                        for candidate_url in url_candidates:
+                        for candidate_url, candidate_source in url_candidates.items():
                             try:
                                 record = await registry.register_remote_url(
                                     scope_key,
@@ -708,20 +712,34 @@ async def register_message_attachments(
                                     segment_data=seg_data,
                                 )
                                 ref = record.prompt_ref()
+                                image_source = candidate_source
                                 break
-                            except UnsafeAttachmentURL as exc:
+                            except UnsafeAttachmentURL:
                                 logger.warning(
-                                    "[AttachmentRegistry] unsafe image url rejected: file=%s err=%s",
-                                    raw_source,
-                                    exc,
+                                    "[AttachmentRegistry] image index=%d stage=%s status=policy_rejected",
+                                    index,
+                                    candidate_source,
                                 )
                                 unsafe_blocked = True
                                 break
-                            except (httpx.HTTPError, TimeoutError, ValueError) as exc:
+                            except (
+                                httpx.HTTPError,
+                                aiohttp.ClientError,
+                                socket.gaierror,
+                                TimeoutError,
+                                ValueError,
+                            ) as exc:
+                                status = (
+                                    exc.response.status_code
+                                    if isinstance(exc, httpx.HTTPStatusError)
+                                    else None
+                                )
                                 logger.debug(
-                                    "[AttachmentRegistry] image remote candidate failed, trying fallback: file=%s err=%s",
-                                    raw_source,
-                                    exc,
+                                    "[AttachmentRegistry] image index=%d stage=%s status=failed error_type=%s http_status=%s",
+                                    index,
+                                    candidate_source,
+                                    type(exc).__name__,
+                                    status,
                                 )
 
                         if ref is None and not unsafe_blocked:
@@ -737,6 +755,7 @@ async def register_message_attachments(
                                         segment_data=seg_data,
                                     )
                                     ref = record.prompt_ref()
+                                    image_source = "local"
                                     break
                                 except FileNotFoundError:
                                     continue
@@ -763,6 +782,8 @@ async def register_message_attachments(
                                     stream_target, max_bytes
                                 ),
                             )
+                            if ref is not None:
+                                image_source = "stream"
 
                         if ref is None and not unsafe_blocked and info_base64:
                             payload_b64 = (
@@ -782,6 +803,22 @@ async def register_message_attachments(
                                     segment_data=seg_data,
                                 )
                                 ref = record.prompt_ref()
+                                image_source = "get_image_base64"
+
+                        if ref is None:
+                            logger.debug(
+                                "[AttachmentRegistry] image index=%d status=unavailable policy_rejected=%s http_candidates=%d has_segment_url=%s",
+                                index,
+                                unsafe_blocked,
+                                len(url_candidates),
+                                bool(segment_url),
+                            )
+                    if ref is not None:
+                        logger.debug(
+                            "[AttachmentRegistry] image index=%d status=registered source=%s",
+                            index,
+                            image_source,
+                        )
 
                 elif type_ == "file":
                     file_id = str(data.get("id", "") or "").strip()

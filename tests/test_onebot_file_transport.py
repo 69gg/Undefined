@@ -23,7 +23,7 @@ from Undefined.onebot.file_errors import FileTransferError, OneBotAPIError
 from Undefined.onebot.file_references import map_file_references
 from Undefined.onebot.file_transport import OneBotFileTransport
 from Undefined.utils.coerce import was_message_sent
-from Undefined.utils.logging import sanitize_data
+from Undefined.utils.logging import MediaKeyLogFilter, sanitize_data
 from Undefined.attachments import AttachmentRegistry
 from Undefined.utils.sender import MessageSender
 
@@ -487,6 +487,17 @@ def test_logging_redacts_upload_and_file_token() -> None:
     )
     assert "ABCDEF" not in safe and "SECRET" not in safe and "AUTH" not in safe
     assert "CHUNK" not in str(sanitize_data('{"chunk_data": "CHUNK"}'))
+
+
+def test_logging_redacts_qq_image_key() -> None:
+    url = "https://multimedia.nt.qq.com.cn/download?appid=1407&rkey=IMAGE%2BKEY"
+    record = logging.LogRecord("httpx", logging.INFO, "", 1, "GET %s", (url,), None)
+    assert MediaKeyLogFilter().filter(record)
+    assert record.getMessage().endswith("appid=1407&rkey=***")
+    assert sanitize_data({"url": url, "rkey": "secret"}) == {
+        "url": url.replace("IMAGE%2BKEY", "***"),
+        "rkey": "***",
+    }
 
 
 async def test_websocket_debug_does_not_leak_frames_or_auth(
