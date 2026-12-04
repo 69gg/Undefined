@@ -1,3 +1,12 @@
+## v3.21.6 聊天输入换行修复与 Android 构建加固
+
+本版本修复 Chat 输入框在 Shift+Enter 换行后连续输入可能字符乱序的问题，并加固 Release 与手动构建流水线中的 Android 构建，降低 Maven Central 限流（HTTP 429）导致发版失败的概率。
+
+- Chat 输入框换行修复：按 Shift+Enter 换行后，光标位置改为在 React 提交新内容后同步恢复，不再依赖 `requestAnimationFrame`。之前动画帧若晚于下一次按键，光标会被拉回旧位置，导致连续输入出现类似 `第一行\n二行第` 的乱序。新增回归测试，模拟动画帧在输入中途触发的场景。
+- Android 构建加固：Release 与手动构建流水线中，Gradle 缓存改为在 `tauri:android:init` 之后建立，缓存键按产品和生成的 Gradle 文件区分；Android APK 构建失败时最多自动重试 3 次（间隔 15 秒、30 秒）。Release 的 Android 构建矩阵限制为同时最多 4 个任务，减少对 Maven Central 的并发请求。
+
+---
+
 ## v3.21.5 OneBot 11 自发消息与商城表情适配
 
 本版本适配 OneBot 11 协议端上报的自发消息事件 `message_sent` 与商城表情消息段 `mface`，并补齐无数据返回动作在标准 `data: null` 响应下的兼容验证。
