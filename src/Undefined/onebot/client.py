@@ -1422,6 +1422,23 @@ class OneBotClient:
                 task = asyncio.create_task(self._safe_handle_message(data, self.ws))
                 self._tasks.add(task)
                 task.add_done_callback(self._tasks.discard)
+        elif post_type == "message_sent":
+            msg_type = data.get("message_type", "unknown")
+            target = (
+                data.get("group_id")
+                if msg_type == "group"
+                else data.get("target_id", data.get("peer_id", "unknown"))
+            )
+            logger.debug(
+                "[自发消息] type=%s target=%s message_id=%s",
+                msg_type,
+                target,
+                data.get("message_id"),
+            )
+            if self._message_handler:
+                task = asyncio.create_task(self._safe_handle_message(data, self.ws))
+                self._tasks.add(task)
+                task.add_done_callback(self._tasks.discard)
         elif post_type == "notice":
             notice_type = data.get("notice_type", "")
             sub_type = data.get("sub_type", "")

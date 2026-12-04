@@ -718,6 +718,10 @@ class MessageHandler(PokeMixin, RepeatMixin, AutoExtractMixin):
             await self._handle_member_notice(event)
             return
 
+        if post_type == "message_sent":
+            await self._handle_self_sent_message(event)
+            return
+
         if event.get("message_type") == "private":
             await self._handle_private_message(event)
             return
@@ -727,9 +731,114 @@ class MessageHandler(PokeMixin, RepeatMixin, AutoExtractMixin):
 
         await self._handle_group_message(event)
 
+    async def _handle_self_sent_message(self, event: dict[str, Any]) -> None:
+        """处理协议端上报的自发消息（post_type == 'message_sent'），仅去重入史，不触发回复。"""
+        msg_type = str(event.get("message_type", "") or "").strip().lower()
+        message_content: list[dict[str, Any]] = get_message_content(event)
+        trigger_message_id = event.get("message_id")
+        sender_raw = event.get("sender", {})
+        sender: dict[str, Any] = sender_raw if isinstance(sender_raw, dict) else {}
+
+        if msg_type == "group":
+            group_id = safe_int(event.get("group_id")) or 0
+            if group_id <= 0 or not self.config.is_group_allowed(group_id):
+                return
+            has_group_mid = getattr(self.history_manager, "has_group_message_id", None)
+            if callable(has_group_mid) and await has_group_mid(
+                group_id, trigger_message_id
+            ):
+                return
+            sender_card = str(sender.get("card", "") or "")
+            sender_nickname = str(sender.get("nickname", "") or "") or "Bot"
+            sender_role = str(sender.get("role", "member") or "member")
+            sender_title = str(sender.get("title", "") or "")
+            sender_level = str(sender.get("level", "") or "").strip()
+
+            group_registered_raw, parsed_content_raw = await asyncio.gather(
+                self._collect_message_attachments(
+                    message_content,
+                    group_id=group_id,
+                    message_id=trigger_message_id,
+                    request_type="group",
+                ),
+                handlers_module.parse_message_content_for_history(
+                    message_content,
+                    self.config.bot_qq,
+                    self.onebot.get_msg,
+                    self.onebot.get_forward_msg,
+                ),
+            )
+            group_registered = _coerce_registered_attachments(group_registered_raw)
+            parsed_content = append_attachment_text(
+                parsed_content_raw, group_registered.attachments
+            )
+            await self.history_manager.add_group_message(
+                group_id=group_id,
+                sender_id=self.config.bot_qq,
+                text_content=parsed_content,
+                sender_card=sender_card,
+                sender_nickname=sender_nickname,
+                group_name="",
+                role=sender_role,
+                title=sender_title,
+                level=sender_level,
+                message_id=trigger_message_id,
+                attachments=group_registered.attachments,
+            )
+            await self._append_bot_repeat_counter(group_id, parsed_content_raw)
+            return
+
+        if msg_type == "private":
+            target_id = (
+                safe_int(event.get("target_id")) or safe_int(event.get("peer_id")) or 0
+            )
+            if (
+                target_id <= 0
+                or target_id == self.config.bot_qq
+                or not self.config.is_private_allowed(target_id)
+            ):
+                return
+            has_private_mid = getattr(
+                self.history_manager, "has_private_message_id", None
+            )
+            if callable(has_private_mid) and await has_private_mid(
+                target_id, trigger_message_id
+            ):
+                return
+            private_registered_raw, parsed_content_raw = await asyncio.gather(
+                self._collect_message_attachments(
+                    message_content,
+                    user_id=target_id,
+                    message_id=trigger_message_id,
+                    request_type="private",
+                ),
+                handlers_module.parse_message_content_for_history(
+                    message_content,
+                    self.config.bot_qq,
+                    self.onebot.get_msg,
+                    self.onebot.get_forward_msg,
+                ),
+            )
+            private_registered = _coerce_registered_attachments(private_registered_raw)
+            parsed_content = append_attachment_text(
+                parsed_content_raw, private_registered.attachments
+            )
+            sender_nickname = str(sender.get("nickname", "") or "") or "Bot"
+            await self.history_manager.add_private_message(
+                user_id=target_id,
+                text_content=parsed_content,
+                display_name=sender_nickname,
+                user_name="Bot",
+                message_id=trigger_message_id,
+                attachments=private_registered.attachments,
+            )
+
     async def _handle_private_message(self, event: dict[str, Any]) -> None:
         """处理私聊消息事件。"""
         private_sender_id: int = get_message_sender_id(event)
+        if private_sender_id == self.config.bot_qq:
+            await self._handle_self_sent_message(event)
+            return
         private_message_content: list[dict[str, Any]] = get_message_content(event)
         trigger_message_id = event.get("message_id")
 

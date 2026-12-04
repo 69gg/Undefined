@@ -52,6 +52,10 @@ def _parse_segment(segment: Dict[str, Any], bot_qq: int = 0) -> Optional[str]:
     if type_ == "face":
         return "[表情]"
 
+    if type_ == "mface":
+        summary = str(data.get("summary") or "").strip()
+        return summary or "[商城表情]"
+
     return _parse_media_segment(type_, data)
 
 

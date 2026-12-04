@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 
 _MEDIA_LABELS = {
     "image": "图片",
+    "mface": "商城表情",
     "file": "文件",
     "audio": "音频",
     "video": "视频",
@@ -280,6 +281,13 @@ def segment_text(
         return "[@]"
     if type_ == "face":
         return "[表情]"
+    if type_ == "mface":
+        if ref is not None:
+            tag = attachment_ref_to_tag(ref)
+            if tag:
+                return tag
+        summary = str(data.get("summary") or "").strip()
+        return summary or "[商城表情]"
     if type_ == "reply":
         reply_id = str(data.get("id") or data.get("message_id") or "").strip()
         return f"[引用: {reply_id}]" if reply_id else "[引用]"
@@ -819,6 +827,51 @@ async def register_message_attachments(
                             index,
                             image_source,
                         )
+
+                elif type_ == "mface":
+                    mface_url = str(data.get("url") or "").strip()
+                    if mface_url and is_http_url(mface_url):
+                        emoji_id = str(data.get("emoji_id") or "").strip()
+                        display_name = (
+                            f"mface_{emoji_id}.gif"
+                            if emoji_id
+                            else display_name_from_source(
+                                mface_url, f"mface_{index + 1}.gif"
+                            )
+                        )
+                        seg_data = segment_data_from_onebot_data(
+                            data,
+                            exclude_keys={"url"},
+                        )
+                        seg_data.setdefault("sub_type", "1")
+                        try:
+                            record = await registry.register_remote_url(
+                                scope_key,
+                                mface_url,
+                                kind="image",
+                                display_name=display_name,
+                                source_kind="mface_url",
+                                source_ref=mface_url,
+                                segment_data=seg_data,
+                            )
+                            ref = record.prompt_ref()
+                        except UnsafeAttachmentURL:
+                            logger.warning(
+                                "[AttachmentRegistry] mface index=%d status=policy_rejected",
+                                index,
+                            )
+                        except (
+                            httpx.HTTPError,
+                            aiohttp.ClientError,
+                            socket.gaierror,
+                            TimeoutError,
+                            ValueError,
+                        ) as exc:
+                            logger.debug(
+                                "[AttachmentRegistry] mface index=%d status=failed error_type=%s",
+                                index,
+                                type(exc).__name__,
+                            )
 
                 elif type_ == "file":
                     file_id = str(data.get("id", "") or "").strip()

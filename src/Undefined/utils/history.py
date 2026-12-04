@@ -525,6 +525,48 @@ class MessageHistoryManager:
                 self._get_group_history_path(group_id),
             )
 
+    async def has_group_message_id(
+        self,
+        group_id: int,
+        message_id: int | str | None,
+    ) -> bool:
+        """检查指定群历史记录中是否已存在该 message_id。"""
+        if message_id is None:
+            return False
+        target = str(message_id).strip()
+        if not target:
+            return False
+        await self._ensure_initialized()
+        group_id_str = str(group_id)
+        async with self._get_group_lock(group_id_str):
+            records = self._message_history.get(group_id_str, [])
+            return any(
+                record.get("message_id") is not None
+                and str(record.get("message_id")).strip() == target
+                for record in records
+            )
+
+    async def has_private_message_id(
+        self,
+        user_id: int,
+        message_id: int | str | None,
+    ) -> bool:
+        """检查指定私聊历史记录中是否已存在该 message_id。"""
+        if message_id is None:
+            return False
+        target = str(message_id).strip()
+        if not target:
+            return False
+        await self._ensure_initialized()
+        user_id_str = str(user_id)
+        async with self._get_private_lock(user_id_str):
+            records = self._private_message_history.get(user_id_str, [])
+            return any(
+                record.get("message_id") is not None
+                and str(record.get("message_id")).strip() == target
+                for record in records
+            )
+
     async def add_private_message(
         self,
         user_id: int,
