@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AttachmentDraft } from "../chat-store/store";
 import { useTranslation } from "../i18n";
 import type { CommandInfo, MessageReference } from "../runtime-client/types";
@@ -60,9 +60,26 @@ export function MessageComposer({
 	);
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	const valueRef = useRef(value);
+	// 在 React 提交新 value 后同步恢复光标，避免 requestAnimationFrame 晚于后续按键把光标拉回
+	const pendingSelectionRef = useRef<{
+		value: string;
+		position: number;
+	} | null>(null);
 
 	useEffect(() => {
 		valueRef.current = value;
+	}, [value]);
+
+	useLayoutEffect(() => {
+		const pending = pendingSelectionRef.current;
+		const textarea = textareaRef.current;
+		if (!pending || !textarea) {
+			return;
+		}
+		pendingSelectionRef.current = null;
+		if (textarea.value === pending.value) {
+			textarea.setSelectionRange(pending.position, pending.position);
+		}
 	}, [value]);
 
 	// 同步外部草稿
@@ -176,7 +193,9 @@ export function MessageComposer({
 			const el = textareaRef.current;
 			if (el) {
 				el.focus();
-				el.setSelectionRange(next.length, next.length);
+				if (el.value === next) {
+					el.setSelectionRange(next.length, next.length);
+				}
 			}
 		});
 	}
@@ -242,12 +261,14 @@ export function MessageComposer({
 			const start = target.selectionStart;
 			const end = target.selectionEnd;
 			const nextValue = `${value.slice(0, start)}\n${value.slice(end)}`;
-			update(nextValue);
-			requestAnimationFrame(() => {
-				target.selectionStart = start + 1;
-				target.selectionEnd = start + 1;
-				setSelectionStart(start + 1);
-			});
+			const nextPosition = start + 1;
+			pendingSelectionRef.current = {
+				value: nextValue,
+				position: nextPosition,
+			};
+			setValue(nextValue);
+			setSelectionStart(nextPosition);
+			onDraftChange(nextValue);
 			return;
 		}
 		event.preventDefault();

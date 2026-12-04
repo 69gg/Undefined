@@ -394,4 +394,47 @@ describe("MessageComposer", () => {
 		expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
 		expect(screen.getByText("当前会话仍在运行")).toBeTruthy();
 	});
+
+	test("Shift+Enter 后连续输入不会因动画帧回调拉回光标导致字符乱序", async () => {
+		const queuedFrames: FrameRequestCallback[] = [];
+		const rafSpy = vi
+			.spyOn(window, "requestAnimationFrame")
+			.mockImplementation((callback: FrameRequestCallback) => {
+				queuedFrames.push(callback);
+				return queuedFrames.length;
+			});
+
+		try {
+			render(
+				withProvider(
+					<MessageComposer
+						attachmentQueue={[]}
+						commandSuggestions={[]}
+						disabled={false}
+						draft=""
+						references={[]}
+						onAddAttachment={vi.fn()}
+						onClearAttachment={vi.fn()}
+						onClearReference={vi.fn()}
+						onDraftChange={vi.fn()}
+						onSend={vi.fn()}
+					/>,
+				),
+			);
+
+			const editor = screen.getByLabelText("消息输入") as HTMLTextAreaElement;
+			await userEvent.type(editor, "第一行");
+			await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+			await userEvent.type(editor, "第");
+			// 模拟高负载下动画帧在输入中途触发
+			while (queuedFrames.length > 0) {
+				queuedFrames.shift()?.(performance.now());
+			}
+			await userEvent.type(editor, "二行");
+
+			expect(editor.value).toBe("第一行\n第二行");
+		} finally {
+			rafSpy.mockRestore();
+		}
+	});
 });

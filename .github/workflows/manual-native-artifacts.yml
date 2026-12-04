@@ -441,18 +441,6 @@ jobs:
           fi
           echo "NDK_HOME=$NDK_HOME" >> "$GITHUB_ENV"
 
-      - name: Cache Gradle
-        if: steps.select.outputs.selected == 'true'
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-manual-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: |
-            ${{ runner.os }}-manual-gradle-
-            ${{ runner.os }}-gradle-
-
       - name: Install app dependencies
         if: steps.select.outputs.selected == 'true' && steps.cache-node-modules.outputs.cache-hit != 'true'
         working-directory: ${{ matrix.app_dir }}
@@ -463,6 +451,19 @@ jobs:
         working-directory: ${{ matrix.app_dir }}
         run: npm run tauri:android:init
 
+      - name: Cache Gradle
+        if: steps.select.outputs.selected == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-manual-gradle-${{ matrix.product }}-${{ hashFiles(format('{0}/src-tauri/gen/android/**/*.gradle*', matrix.app_dir), format('{0}/src-tauri/gen/android/**/gradle-wrapper.properties', matrix.app_dir)) }}
+          restore-keys: |
+            ${{ runner.os }}-manual-gradle-${{ matrix.product }}-
+            ${{ runner.os }}-manual-gradle-
+            ${{ runner.os }}-gradle-
+
       - name: Verify Chat Android native patches
         if: steps.select.outputs.selected == 'true' && matrix.product == 'chat'
         working-directory: ${{ matrix.app_dir }}
@@ -471,7 +472,19 @@ jobs:
       - name: Build Android debug APK
         if: steps.select.outputs.selected == 'true'
         working-directory: ${{ matrix.app_dir }}
-        run: npm run tauri:android:debug -- --ci --apk --target ${{ matrix.tauri_target }}
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if npm run tauri:android:debug -- --ci --apk --target ${{ matrix.tauri_target }}; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            delay=$((attempt * 15))
+            echo "Android debug APK 构建第 ${attempt} 次失败（可能为 Maven Central 429 限流），${delay}s 后重试..." >&2
+            sleep "$delay"
+          done
 
       - name: Collect Android debug artifacts
         if: steps.select.outputs.selected == 'true'
