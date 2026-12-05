@@ -15,7 +15,6 @@
         <a href="https://docs.astral.sh/uv/"><img src="https://img.shields.io/badge/uv-auto%20python%20manager-6a5acd.svg" alt="uv"></a>
         <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License"></a>
         <a href="https://pypi.org/project/Undefined-bot"><img src="https://img.shields.io/pypi/v/Undefined-bot.svg" alt="PyPI"></a>
-        <a href="https://deepwiki.com/69gg/Undefined"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
         <br/><br/>
         <i>大鹏一日同风起，扶摇直上九万里。</i>
       </div>
@@ -43,10 +42,6 @@
 ## ⚡ 核心特性
 
 - **Skills 架构**：全新设计的技能系统，将基础工具（Tools）与智能代理（Agents）分层管理，支持自动发现与注册。
-- **Tool Search 按需工具加载**：可在 `[skills]` 下设置 `tool_search_enabled = true`，让主 AI 首轮只接收基础工具、虚拟 `tool_search` 和已检索工具的完整 schema，其余能力仅以名称目录提示，并在检索后的下一模型轮加载。该功能默认关闭，只减少模型上下文中的工具声明，不改变本地注册表、会话权限或子 Agent 的私有工具集。详见 [Tool Search 按需工具加载](docs/tool-search.zh-CN.md)。
-- **可嵌入 Python 库**：`pip install Undefined-bot` 后可 import 配置、`AIClient`、Skills 与认知记忆等组件，无需启动 Bot CLI。详见 [Python 库 API 参考](docs/python-api.zh-CN.md)。
-- **Skills 热重载**：自动扫描 `skills/` 目录，检测到变更后即时重载工具与 Agent，无需重启服务。
-- **主 Prompt 本地自定义**：通过 `[prompt.file_includes]` 将身份、权限或人格补充文件插入 `p0`、`p1`、`p2`、`p3`、`summary` 五个稳定位置，无需修改仓库内的主提示词；配置路径和文件内容均支持热更新，推荐使用受 Git 与构建忽略规则保护的 `config/prompts/*.local.*` 文件。详见 [Prompt 本地文件插槽](docs/configuration.zh-CN.md#4112-promptfile_includes-主-prompt-本地文件插槽)。
 - **三层分层记忆架构**：创新的分层记忆系统，模拟人类记忆机制——
   - **短期记忆**（`end.memo`）：每轮对话结束自动记录便签备忘，最近 N 条始终注入，保持短期连续性，零配置开箱即用
   - **认知记忆**（`end.observations` + `cognitive.*`）：核心层，AI 在每轮对话中主动提取写实新观察（用户/群聊实质事实及有价值的自身行为；宁缺毋滥），经后台史官异步改写为带时间锚点的独立事实后存入向量数据库；支持语义检索、时间衰减加权排序、MMR 多样性去重、跨群记忆联动与用户/群聊自动侧写（四段：元数据 / 评价 / 正文 / 锐评；合并时注入历史事件与当前时刻、按克制扩写去冗，不合规侧写会强制重写），前台零延迟
@@ -57,6 +52,15 @@
 - **远程管理 + 多端客户端**：浏览器版 WebUI、跨平台 Console（管理客户端）和原生优先 Undefined Chat（聊天客户端）共享同一套 Management / Runtime 服务，支持远程管理，并覆盖 `Windows / macOS / Linux / Android` 发布链路。
   - **Undefined Console**：基于 Tauri v2 的管理客户端，完整管理功能
   - **Undefined Chat**：基于 Tauri v2 + React 19 的原生优先聊天客户端，采用莫兰迪橙色系设计，移植 WebUI webchat 的核心聊天能力并做原生增强：中英双语运行时切换（i18n）、平台抽象层（按真实平台区分桌面/移动布局）、桌面快捷键、系统凭据存储、HTML 正文 sanitize 内联渲染 + 独立预览窗口隔离运行、Android（非 iOS）横屏/平板适配。iOS 暂不作为发布平台
+- **自动化工作流**：消息（关键词 / @）、拍一拍、入退群或定时触发的轻量工作流，把工具调用、LLM 加工与发送串成一张可在 WebUI 画布编辑的流程图，命中后还能接管本轮 AI 回复；旧定时任务在启动时自动迁移。详见 [docs/automations.zh-CN.md](docs/automations.zh-CN.md)。
+
+<details>
+<summary><b>点击展开查看其余全部核心特性（共 32 项）</b></summary>
+
+- **Tool Search 按需工具加载**：可在 `[skills]` 下设置 `tool_search_enabled = true`，让主 AI 首轮只接收基础工具、虚拟 `tool_search` 和已检索工具的完整 schema，其余能力仅以名称目录提示，并在检索后的下一模型轮加载。该功能默认关闭，只减少模型上下文中的工具声明，不改变本地注册表、会话权限或子 Agent 的私有工具集。详见 [Tool Search 按需工具加载](docs/tool-search.zh-CN.md)。
+- **可嵌入 Python 库**：`pip install Undefined-bot` 后可 import 配置、`AIClient`、Skills 与认知记忆等组件，无需启动 Bot CLI。详见 [Python 库 API 参考](docs/python-api.zh-CN.md)。
+- **Skills 热重载**：自动扫描 `skills/` 目录，检测到变更后即时重载工具与 Agent，无需重启服务。
+- **主 Prompt 本地自定义**：通过 `[prompt.file_includes]` 将身份、权限或人格补充文件插入 `p0`、`p1`、`p2`、`p3`、`summary` 五个稳定位置，无需修改仓库内的主提示词；配置路径和文件内容均支持热更新，推荐使用受 Git 与构建忽略规则保护的 `config/prompts/*.local.*` 文件。详见 [Prompt 本地文件插槽](docs/configuration.zh-CN.md#4112-promptfile_includes-主-prompt-本地文件插槽)。
 - **Undefined Chat 跨平台原生对话 App**：`apps/undefined-chat/` 提供独立 Tauri v2 + React 19 原生聊天工作台，直连 Runtime API，并以 Runtime 作为会话、历史、任务、附件和事件真源；桌面端支持快捷键、独立 HTML 预览窗口和系统凭据存储，Android 端支持移动布局、生命周期恢复、流式附件上传和 Keystore 安全存储。详见 [Undefined Chat](docs/undefined-chat.zh-CN.md)。
 - **Management API + Runtime API 分层**：配置、日志、Bot 启停和管理探针由 Management API 提供；主进程 Runtime API 则专注探针、记忆只读查询、认知侧写检索和 WebUI AI Chat；内部探针的技能统计覆盖可调用工具、工具集、Agent、自动处理管线、斜杠命令与 Anthropic Skills。详见 [docs/management-api.zh-CN.md](docs/management-api.zh-CN.md) 与 [docs/openapi.zh-CN.md](docs/openapi.zh-CN.md)。
 - **多模型池**：支持配置多个 AI 模型，可轮询、随机选择或用户指定；支持多模型并发比较，选择最佳结果继续对话。详见 [多模型功能文档](docs/multi-model.zh-CN.md)。
@@ -70,7 +74,6 @@
 - **callable.json 共享机制**：通过简单的配置文件（`callable.json`）即可让 Agent 互相调用、将 `skills/tools/` 或 `skills/toolsets/` 下的工具按白名单暴露给 Agent，支持细粒度访问控制，实现复杂的多 Agent 协作场景。
 - **Agent 自我介绍自动生成**：启动时按 Agent 代码/配置 hash 生成 `intro.generated.md`（第一人称、结构化），与 `intro.md` 合并后作为描述；减少手动维护，保持能力说明与实现同步，有助于精准调度。
 - **请求上下文管理**：基于 Python `contextvars` 的统一请求上下文系统，自动 UUID 追踪，零竞态条件，完全的并发隔离。
-- **自动化工作流**：消息（关键词 / @）、拍一拍、入退群或定时触发的轻量工作流，把工具调用、LLM 加工与发送串成一张可在 WebUI 画布编辑的流程图，命中后还能接管本轮 AI 回复；旧定时任务在启动时自动迁移。详见 [docs/automations.zh-CN.md](docs/automations.zh-CN.md)。
 - **MCP 协议支持**：支持通过 MCP (Model Context Protocol) 连接外部工具和数据源，扩展 AI 能力。
 - **Agent 私有 MCP**：可为单个 agent 提供独立 MCP 配置，按调用即时加载并释放，工具仅对该 agent 可见。
 - **Anthropic Skills**：支持 Anthropic Agent Skills（SKILL.md 格式），遵循 agentskills.io 开放标准，提供领域知识注入能力。
@@ -87,28 +90,34 @@
 - **安全防护**：内置独立的安全模型，实时检测注入攻击与恶意内容。
 - **OneBot 协议**：完美兼容 OneBot V11 协议，支持多种前端实现（如 NapCat）。
 
+</details>
+
 > **想详细了解这些特性是如何组织的？请看完整系统架构：** 👉 [`ARCHITECTURE.zh-CN.md`](ARCHITECTURE.zh-CN.md)
 
 ---
 
 ## 📖 官方文档导航
 
-Undefined 的功能极为丰富，为了让本页面不过于臃肿，我们将各个模块的深入解析与高阶玩法整理成了专题游览图。这里是开启探索的钥匙：
+Undefined 的功能极为丰富，这里列出最常用的核心文档；点击下方折叠栏可展开查看完整专题文档目录：
 
 - ⚙️ **[安装与部署指南](docs/deployment.zh-CN.md)**：首选源码部署；按源码、Docker、pip / uv tool 的推荐顺序介绍各安装方式。
 - 🐳 **[Docker 一键部署指南（Linux）](docs/docker-deploy.zh-CN.md)**：源码部署之外的推荐选择，自动部署 Undefined + NapCat，并按需添加搜索、音乐服务。
-- 📦 **[Python 库 API 参考](docs/python-api.zh-CN.md)**：根包 lazy re-export、`Config.from_mapping` / `set_config`、公共 API 符号表与嵌入示例。
-- 🖥️ **[WebUI 使用指南](docs/webui-guide.zh-CN.md)**：管理控制台功能一览——配置编辑、日志查看、认知记忆管理、表情包库、AI 对话与系统监控。
-- 🧭 **[Management API 与远程管理](docs/management-api.zh-CN.md)**：WebUI / App 共用的管理接口、认证、配置/日志/Bot 控制与引导探针说明。
 - 🛠️ **[配置与热更新说明](docs/configuration.zh-CN.md)**：从模型切换到 MCP 库挂载，全方位掌握 `config.toml` 的高阶配置；库嵌入见 [§2 库嵌入配置](docs/configuration.zh-CN.md#2-库嵌入配置)。
+- 🖥️ **[WebUI 使用指南](docs/webui-guide.zh-CN.md)**：管理控制台功能一览——配置编辑、日志查看、认知记忆管理、表情包库、AI 对话与系统监控。
+- 💡 **[交互与使用手册](docs/usage.zh-CN.md)**：包含实用的对话示例、多模态解析用法，以及群管家必备的管理员`/指令`。
+- 🧠 **[认知记忆系统详解](docs/cognitive-memory.zh-CN.md)**：黑科技解密——“无阻塞后台史官”是如何将对话内化为向量记忆与用户侧写的。
+
+<details>
+<summary><b>点击展开查看其余全部文档链接（共 17 篇）</b></summary>
+
+- 📦 **[Python 库 API 参考](docs/python-api.zh-CN.md)**：根包 lazy re-export、`Config.from_mapping` / `set_config`、公共 API 符号表与嵌入示例。
+- 🧭 **[Management API 与远程管理](docs/management-api.zh-CN.md)**：WebUI / App 共用的管理接口、认证、配置/日志/Bot 控制与引导探针说明。
 - 🔌 **[模型 API 与兼容层](docs/model-compatibility.zh-CN.md)**：集中说明 OpenAI Chat Completions、Responses、Anthropic Messages SDK 适配，CoT / reasoning 续传，以及文本 Tool Call 后备解析。
 - 🔎 **[Tool Search 按需工具加载](docs/tool-search.zh-CN.md)**：减少主 AI 请求携带的 function schema，说明启用方式、检索语法、请求级生命周期、权限边界及 Chat Completions / Responses 兼容行为。
 - 😶 **[表情包系统 (Memes)](docs/memes.zh-CN.md)**：查看表情包两阶段判定管线、统一图片 `uid` 发送机制、检索模式及库存管理说明。
-- 💡 **[交互与使用手册](docs/usage.zh-CN.md)**：包含实用的对话示例、多模态解析用法，以及群管家必备的管理员`/指令`。
 - 🔁 **[自动化工作流](docs/automations.zh-CN.md)**：消息 / 时间 / 入退群触发的流程图，@ 匹配、分支循环与变量传递。
 - 📝 **[版本变更记录](CHANGELOG.md)**：查看按版本整理的更新摘要，也可在运行时使用 `/changelog` 查询。
 - 🛡️ **[访问控制说明](docs/access-control.zh-CN.md)**：教你如何精准配置黑白名单，让机器人的使用范围分毫不差。
-- 🧠 **[认知记忆系统详解](docs/cognitive-memory.zh-CN.md)**：黑科技解密——“无阻塞后台史官”是如何将对话内化为向量记忆与用户侧写的。
 - 📚 **[本地知识库接入方案](docs/knowledge.zh-CN.md)**：为 AI 挂载本地文本资产，轻松拥抱企业/个人专属 QA。
 - 🔄 **[多模型并发竞技](docs/multi-model.zh-CN.md)**：配置多个异构模型，让它们并行运算、同台 PK，从中择优响应。
 - ⌨️ **[命令系统与斜杠指令](docs/slash-commands.zh-CN.md)**：查阅所有斜杠指令(`/*`)的详细用法，并学习如何轻松扩展你自己的指令系统。
@@ -120,6 +129,8 @@ Undefined 的功能极为丰富，为了让本页面不过于臃肿，我们将�
 - 👨‍💻 **[开发者与拓展中心](docs/development.zh-CN.md)**：代码结构剖析、模块拆分后的目录树、开发新 Agent 的流程参考及自检命令。
   - **[核心技能系统 (Skills) 解析](src/Undefined/skills/README.zh-CN.md)**：全景式掌握什么是 Skills 架构、怎样定制原子工具与子智能体。
   - **[callable.json 共享授权说明](docs/callable.zh-CN.md)**：细粒度管控 Agent 之间的相互调用与工具越权防范。
+
+</details>
 
 ---
 

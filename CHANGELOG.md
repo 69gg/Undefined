@@ -5,7 +5,7 @@
 - `request.resolved` 静默处理：`ChiliarchService` 不再将 `[chiliarch 请求结果]` 自动发送到 QQ、微信或 WebUI，也不再写入 `chiliarch_main` 会话历史；保留 `aliases` 路由关联、`get_result` 与 `read_messages` 查询，并在启动恢复时直接将旧版遗留的待投递 `request.resolved` 标记为完成。
 - 程序内通知 AI：关联 QQ、微信或 WebUI 原聊天的 `agent.message` 与 `collaboration.message` 回信不再直接向原会话透传 `[chiliarch 来源：...]` 原始文本，也不再阻塞等待 OneBot 重连，而是异步入队并在 `chiliarch_main` 逻辑会话中通过程序内通知唤醒 AI 消化处理。
 - 显式汇报与输出隔离：扩展 `run_logical_chat`，支持定制通知提示与禁用默认文本隐式外发；物理会话的内部通知禁用无目标 `send_message` 回调，仅在 AI 显式调用 `send_message(address=...)` 时才按原地址与访问控制汇报，WebUI 会话仅在 AI 显式输出时写入对应会话，无需打扰时调用 `end(force=true)` 静默结束。
-- 双语文档体系：将 `README.md`、`ARCHITECTURE.md`、`CONTRIBUTING.md`、`docs/`、`scripts/`、`config/`、`res/`、`src/` 及客户端 App 等 47 份文档的默认版本翻译为英文，同目录提供对应的 `*.zh-CN.md` 简体中文版；每份文档头部均提供中英文切换按钮，并确保中英文内部跳转链接和章节锚点各自精准对应同语言版本。
+- 双语文档体系：将 `README.md`、`ARCHITECTURE.md`、`CONTRIBUTING.md`、`docs/`、`scripts/`、`config/`、`res/`、`src/` 及客户端 App 等 47 份文档的默认版本翻译为英文，同目录提供对应的 `*.zh-CN.md` 简体中文版；每份文档头部均提供中英文切换按钮，并确保中英文内部跳转链接和章节锚点各自精准对应同语言版本。并优化文章排版。
 
 ---
 

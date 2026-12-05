@@ -15,7 +15,6 @@
         <a href="https://docs.astral.sh/uv/"><img src="https://img.shields.io/badge/uv-auto%20python%20manager-6a5acd.svg" alt="uv"></a>
         <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License"></a>
         <a href="https://pypi.org/project/Undefined-bot"><img src="https://img.shields.io/pypi/v/Undefined-bot.svg" alt="PyPI"></a>
-        <a href="https://deepwiki.com/69gg/Undefined"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
         <br/><br/>
         <i>大鹏一日同风起，扶摇直上九万里。</i><br/>
         <sub><i>"The roc rises with the wind in a single day, soaring ninety thousand miles into the sky." — Li Bai</i></sub>
@@ -44,10 +43,6 @@
 ## ⚡ Core Features
 
 - **Skills Architecture**: A redesigned skill system that separates atomic tools (`Tools`) from intelligent agents (`Agents`), supporting automatic discovery and registration.
-- **On-Demand Tool Loading (`Tool Search`)**: Set `tool_search_enabled = true` under `[skills]` so the main AI only receives full schemas for core tools, the virtual `tool_search` tool, and previously retrieved tools on the first turn, while remaining capabilities are listed in a compact name catalog and loaded on demand in subsequent turns. Disabled by default; it only reduces tool declarations in model context without altering the local registry, session permissions, or sub-agent private toolsets. See [Tool Search](docs/tool-search.md).
-- **Embeddable Python Library**: After `pip install Undefined-bot`, you can directly import `Config`, `AIClient`, `Skills`, cognitive memory, and other components without launching the Bot CLI. See [Python Library API Reference](docs/python-api.md).
-- **Skills Hot Reload**: Automatically watches `skills/` and reloads tools and agents immediately upon changes with zero downtime.
-- **Local Main Prompt Customization**: Use `[prompt.file_includes]` to inject custom identity, permission, or persona snippets into five stable slots (`p0`, `p1`, `p2`, `p3`, `summary`) without modifying repository prompts. Both include paths and file contents support hot reload, and `config/prompts/*.local.*` files are recommended (protected by Git and build ignore rules). See [Prompt Local File Includes](docs/configuration.md#4112-promptfile_includes-main-prompt-local-file-includes).
 - **Three-Tier Hierarchical Memory Architecture**: Inspired by human memory—
   - **Short-Term Memory** (`end.memo`): Automatically records concise turn-end notes and injects the most recent N entries to maintain short-term continuity out of the box.
   - **Cognitive Memory** (`end.observations` + `cognitive.*`): The core layer. The AI actively extracts factual new observations (substantive user/group facts and notable self-actions; quality over quantity), which a background historian asynchronously rewrites into time-anchored standalone facts in a vector database. Supports semantic retrieval, time-decayed weighted ranking, MMR diversity deduplication, cross-group memory linkage, and automatic user/group profiling (four sections: metadata / evaluation / body / sharp commentary; merges inject historical events and current timestamps for restrained expansion and deduplication, and non-compliant profiles are forcibly rewritten), with zero foreground latency.
@@ -58,6 +53,15 @@
 - **Remote Management + Multi-Platform Clients**: Browser WebUI, cross-platform Console (management client), and native-first Undefined Chat (chat client) share the same Management / Runtime services for remote management and target `Windows / macOS / Linux / Android` release pipelines.
   - **Undefined Console**: Tauri v2 management client with full administrative controls.
   - **Undefined Chat**: Native-first Tauri v2 + React 19 chat client styled in Morandi orange, porting and enhancing WebUI webchat capabilities with runtime bilingual switching (EN/ZH i18n), platform abstraction (desktop vs. mobile layouts), desktop shortcuts, OS credential storage, sanitized inline HTML rendering + isolated preview windows, and Android (non-iOS) landscape/tablet support. iOS is not currently a release target.
+- **Automation Workflows**: Lightweight workflows triggered by messages (keywords / `@`), pokes, group member join/leave events, or schedules; chains tool calls, LLM processing, and message delivery in a WebUI visual flow editor and can take over the current AI reply when matched. Legacy scheduled tasks migrate automatically on startup. See [docs/automations.md](docs/automations.md).
+
+<details>
+<summary><b>Expand to view all remaining Core Features (32 more capabilities)</b></summary>
+
+- **On-Demand Tool Loading (`Tool Search`)**: Set `tool_search_enabled = true` under `[skills]` so the main AI only receives full schemas for core tools, the virtual `tool_search` tool, and previously retrieved tools on the first turn, while remaining capabilities are listed in a compact name catalog and loaded on demand in subsequent turns. Disabled by default; it only reduces tool declarations in model context without altering the local registry, session permissions, or sub-agent private toolsets. See [Tool Search](docs/tool-search.md).
+- **Embeddable Python Library**: After `pip install Undefined-bot`, you can directly import `Config`, `AIClient`, `Skills`, cognitive memory, and other components without launching the Bot CLI. See [Python Library API Reference](docs/python-api.md).
+- **Skills Hot Reload**: Automatically watches `skills/` and reloads tools and agents immediately upon changes with zero downtime.
+- **Local Main Prompt Customization**: Use `[prompt.file_includes]` to inject custom identity, permission, or persona snippets into five stable slots (`p0`, `p1`, `p2`, `p3`, `summary`) without modifying repository prompts. Both include paths and file contents support hot reload, and `config/prompts/*.local.*` files are recommended (protected by Git and build ignore rules). See [Prompt Local File Includes](docs/configuration.md#4112-promptfile_includes-main-prompt-local-file-includes).
 - **Undefined Chat Cross-Platform Native App**: `apps/undefined-chat/` provides a standalone Tauri v2 + React 19 chat workbench connecting directly to the Runtime API as the single source of truth for conversations, history, tasks, attachments, and events; desktop adds shortcuts, standalone HTML preview windows, and system keychain integration, while Android provides mobile layouts, lifecycle recovery, streaming attachment uploads, and Keystore-backed secret storage. See [Undefined Chat](docs/undefined-chat.md).
 - **Layered Management API + Runtime API**: Configuration, logs, Bot lifecycle control, and management probes live in the Management API, while the main-process Runtime API focuses on runtime probes, read-only memory/profile queries, and WebUI AI Chat. Internal probe statistics cover callable tools, toolsets, agents, auto-processing pipelines, slash commands, and Anthropic Skills. See [docs/management-api.md](docs/management-api.md) and [docs/openapi.md](docs/openapi.md).
 - **Multi-Model Pool**: Configure multiple AI models with round-robin, random selection, or explicit user selection, plus concurrent multi-model comparison to pick the best response. See [Multi-Model Docs](docs/multi-model.md).
@@ -71,7 +75,6 @@
 - **`callable.json` Sharing & Authorization**: Declaratively allow agents to invoke one another or expose specific tools under `skills/tools/` and `skills/toolsets/` via allowlists with fine-grained access control.
 - **Auto-Generated Agent Self-Introductions**: Generates `intro.generated.md` (first-person, structured) on startup based on code/config hashes and merges it with `intro.md`, keeping capabilities in sync for accurate agent routing.
 - **Request Context Management**: Unified `contextvars`-based request context with automatic UUID tracing, zero race conditions, and strict concurrency isolation.
-- **Automation Workflows**: Lightweight workflows triggered by messages (keywords / `@`), pokes, group member join/leave events, or schedules; chains tool calls, LLM processing, and message delivery in a WebUI visual flow editor and can take over the current AI reply when matched. Legacy scheduled tasks migrate automatically on startup. See [docs/automations.md](docs/automations.md).
 - **MCP Support**: Connect external tools and data sources via the Model Context Protocol (MCP).
 - **Agent-Private MCP**: Attach dedicated MCP configurations to individual agents, loaded on demand per call and hidden from other agents.
 - **Anthropic Skills**: Supports Anthropic Agent Skills (`SKILL.md` format) following the open `agentskills.io` standard for domain-knowledge injection.
@@ -88,28 +91,34 @@
 - **Security Defense**: Built-in dedicated security model for real-time prompt-injection and malicious-content detection.
 - **OneBot Protocol**: Full OneBot V11 compatibility supporting implementations such as NapCat.
 
+</details>
+
 > **Want to see how all of these capabilities fit together? Read the full system architecture:** 👉 [`ARCHITECTURE.md`](ARCHITECTURE.md)
 
 ---
 
 ## 📖 Documentation Index
 
-Undefined covers a wide surface area. To keep this README concise, deep dives and advanced guides for each subsystem live in dedicated docs:
+Undefined covers a wide surface area. Below are the most frequently used guides; expand the full index to browse every subsystem doc:
 
 - ⚙️ **[Installation & Deployment Guide](docs/deployment.md)**: Source deployment recommended first, covering source, Docker, and `pip` / `uv tool` workflows.
 - 🐳 **[One-Click Docker Deployment (Linux)](docs/docker-deploy.md)**: Recommended alternative to source setup; deploys Undefined + NapCat automatically with optional search and music services.
-- 📦 **[Python Library API Reference](docs/python-api.md)**: Root package lazy re-exports, `Config.from_mapping` / `set_config`, public API symbol table, and embedding examples.
-- 🖥️ **[WebUI User Guide](docs/webui-guide.md)**: Management console overview—config editor, log viewer, cognitive memory manager, meme library, AI chat, and monitoring.
-- 🧭 **[Management API & Remote Administration](docs/management-api.md)**: Shared management endpoints for WebUI / Apps, authentication, config/logs/Bot control, and bootstrap probes.
 - 🛠️ **[Configuration & Hot Reload](docs/configuration.md)**: Master `config.toml` from model switching to MCP mounting; see [§2 Library Embedding Configuration](docs/configuration.md#2-library-embedded-configuration) for embedded use.
+- 🖥️ **[WebUI User Guide](docs/webui-guide.md)**: Management console overview—config editor, log viewer, cognitive memory manager, meme library, AI chat, and monitoring.
+- 💡 **[Usage & Interaction Manual](docs/usage.md)**: Practical conversation examples, multimodal parsing, and admin `/commands`.
+- 🧠 **[Cognitive Memory Deep Dive](docs/cognitive-memory.md)**: How the non-blocking background historian turns conversations into vector memories and user profiles.
+
+<details>
+<summary><b>Expand to view all remaining Documentation Links (17 more guides)</b></summary>
+
+- 📦 **[Python Library API Reference](docs/python-api.md)**: Root package lazy re-exports, `Config.from_mapping` / `set_config`, public API symbol table, and embedding examples.
+- 🧭 **[Management API & Remote Administration](docs/management-api.md)**: Shared management endpoints for WebUI / Apps, authentication, config/logs/Bot control, and bootstrap probes.
 - 🔌 **[Model APIs & Compatibility Layer](docs/model-compatibility.md)**: OpenAI Chat Completions, Responses, and Anthropic Messages SDK adapters, CoT / reasoning continuation, and text tool-call fallback parsing.
 - 🔎 **[On-Demand Tool Loading (`Tool Search`)](docs/tool-search.md)**: Reduce function schemas sent to the main AI; covers activation, search syntax, request-scoped lifecycle, permission boundaries, and Chat Completions / Responses compatibility.
 - 😶 **[Meme System](docs/memes.md)**: Two-stage meme classification pipeline, unified image `uid` delivery, search modes, and inventory management.
-- 💡 **[Usage & Interaction Manual](docs/usage.md)**: Practical conversation examples, multimodal parsing, and admin `/commands`.
 - 🔁 **[Automation Workflows](docs/automations.md)**: Visual flows triggered by messages, schedules, or group join/leave events with `@` matching, branching, loops, and variable passing.
 - 📝 **[Changelog](CHANGELOG.md)**: Per-version release summaries, also queryable at runtime via `/changelog`.
 - 🛡️ **[Access Control](docs/access-control.md)**: Configure group and private allowlists/blocklists with precision.
-- 🧠 **[Cognitive Memory Deep Dive](docs/cognitive-memory.md)**: How the non-blocking background historian turns conversations into vector memories and user profiles.
 - 📚 **[Local Knowledge Base](docs/knowledge.md)**: Mount local text assets for personal or enterprise Q&A.
 - 🔄 **[Multi-Model Competition](docs/multi-model.md)**: Run multiple heterogeneous models in parallel and select the best response.
 - ⌨️ **[Slash Commands](docs/slash-commands.md)**: Reference for all `/*` slash commands and how to build your own.
@@ -121,6 +130,8 @@ Undefined covers a wide surface area. To keep this README concise, deep dives an
 - 👨‍💻 **[Developer & Extension Hub](docs/development.md)**: Codebase architecture, module directory tree, creating new Agents, and verification commands.
   - **[Core Skills System](src/Undefined/skills/README.md)**: Deep dive into the Skills architecture, atomic tools, and sub-agents.
   - **[`callable.json` Authorization](docs/callable.md)**: Fine-grained control over inter-agent calls and tool permissions.
+
+</details>
 
 ---
 
