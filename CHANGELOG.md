@@ -1,3 +1,13 @@
+## v3.22.0 chiliarch 回信静默与程序内通知
+
+本版本去除 chiliarch 平台异步请求结果的自动外发与主会话历史记录，并将 QQ、微信和 WebUI 关联会话的协作回信改为通过 `chiliarch_main` 逻辑会话在程序内通知 AI 处理，避免原始系统消息与 JSON 污染真实用户聊天。
+
+- `request.resolved` 静默处理：`ChiliarchService` 不再将 `[chiliarch 请求结果]` 自动发送到 QQ、微信或 WebUI，也不再写入 `chiliarch_main` 会话历史；保留 `aliases` 路由关联、`get_result` 与 `read_messages` 查询，并在启动恢复时直接将旧版遗留的待投递 `request.resolved` 标记为完成。
+- 程序内通知 AI：关联 QQ、微信或 WebUI 原聊天的 `agent.message` 与 `collaboration.message` 回信不再直接向原会话透传 `[chiliarch 来源：...]` 原始文本，也不再阻塞等待 OneBot 重连，而是异步入队并在 `chiliarch_main` 逻辑会话中通过程序内通知唤醒 AI 消化处理。
+- 显式汇报与输出隔离：扩展 `run_logical_chat`，支持定制通知提示与禁用默认文本隐式外发；物理会话的内部通知禁用无目标 `send_message` 回调，仅在 AI 显式调用 `send_message(address=...)` 时才按原地址与访问控制汇报，WebUI 会话仅在 AI 显式输出时写入对应会话，无需打扰时调用 `end(force=true)` 静默结束。
+
+---
+
 ## v3.21.6 聊天输入换行修复与 Android 构建加固
 
 本版本修复 Chat 输入框在 Shift+Enter 换行后连续输入可能字符乱序的问题，并加固 Release 与手动构建流水线中的 Android 构建，降低 Maven Central 限流（HTTP 429）导致发版失败的概率。
