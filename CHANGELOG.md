@@ -1,3 +1,12 @@
+## v3.22.1 chiliarch 协作消息直通通知
+
+本版本简化 `ChiliarchService` 的消息唤醒判定：只要 chiliarch 渠道收到 `agent.message` 或 `collaboration.message`，不再受 `logical` 原会话类型或已有路由记录限制，均直接通过程序内通知唤醒 Undefined 处理。
+
+- 取消 `logical` 与无路由过滤：`ChiliarchService._receive` 及启动恢复流程移除 `origin.kind != "logical"` 与强制存在 `route` 的限制；除直聊总管的无路由 `agent.message` 继续走 `queued` 会话及 `request.resolved` 保持静默外，所有 `agent.message` 与 `collaboration.message`（含无前置路由的主动同伴消息、以及多轮逻辑会话下的追问回复）统一进入 `notify_queued` 并异步唤醒 AI。
+- 完善无物理地址通知指令：`ChiliarchService._build_origin_notification` 在来源为 `logical` 或无绑定原会话时，不再生成空的 `address=""` 转达指令，改为标记为 `chiliarch 程序内协作`，并提示 AI 使用 `chiliarch.call` 回复对端或按需显式指定 `send_message(address=...)`。
+
+---
+
 ## v3.22.0 chiliarch 程序内通知与全量双语文档
 
 本版本去除 chiliarch 平台异步请求结果的自动外发与主会话历史记录，将关联会话的协作回信改为通过 `chiliarch_main` 在程序内通知 AI 处理，避免原始系统消息与 JSON 污染真实用户聊天；同时将全仓库面向用户与开发者的项目文档默认切换为英文，并提供完整的简体中文双语版本与独立跳转体系。

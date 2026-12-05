@@ -4799,7 +4799,7 @@ wheels = [
 
 [[package]]
 name = "undefined-bot"
-version = "3.22.0"
+version = "3.22.1"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },
