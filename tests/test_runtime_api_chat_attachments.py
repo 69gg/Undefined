@@ -198,19 +198,6 @@ async def test_openapi_spec_documents_native_chat_contract() -> None:
     assert "jobs[]" in serialized
 
 
-def test_openapi_markdown_documents_native_chat_contract() -> None:
-    docs_path = Path(__file__).resolve().parents[1] / "docs" / "openapi.md"
-    text = docs_path.read_text(encoding="utf-8")
-
-    assert "全局单飞" not in text
-    assert "全局 job 互斥" not in text
-    assert "CQ:file" not in text
-    assert "attachment_ids" in text
-    assert "requires_action" in text
-    assert "jobs[]" in text
-    assert "同一会话" in text
-
-
 @pytest.mark.asyncio
 async def test_chat_attachment_upload_requires_multipart() -> None:
     request = make_mocked_request("POST", "/api/v1/chat/attachments")

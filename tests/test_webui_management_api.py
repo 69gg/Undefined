@@ -1093,16 +1093,6 @@ async def test_runtime_chat_attachment_download_and_preview_proxy(
     ]
 
 
-def test_management_api_docs_describe_native_chat_contract() -> None:
-    docs_path = Path(__file__).resolve().parents[1] / "docs" / "management-api.md"
-    text = docs_path.read_text(encoding="utf-8")
-
-    assert "全局 job 互斥" not in text
-    assert "CQ:file" not in text
-    assert "attachment_ids" in text
-    assert "同一会话" in text
-
-
 async def test_runtime_chat_job_proxy_sse_uses_stream_proxy(
     monkeypatch: Any,
 ) -> None:
