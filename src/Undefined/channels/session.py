@@ -23,8 +23,11 @@ async def run_logical_chat(
     display_name: str,
     conversation_id: str,
     text: str,
-    send_output: Callable[[str], Awaitable[None]],
+    send_output: Callable[[str], Awaitable[None]] | None,
     extra_context: dict[str, Any] | None = None,
+    location: str = "逻辑私聊",
+    instruction: str | None = None,
+    deliver_final_output: bool = True,
 ) -> str:
     """执行一轮普通用户聊天；数字平台身份和管理权限不参与逻辑身份映射。"""
     validate_logical_identity(identity)
@@ -47,6 +50,8 @@ async def run_logical_chat(
     outputs: list[str] = []
 
     async def output(message: str) -> None:
+        if send_output is None:
+            raise RuntimeError("当前会话未启用默认输出回调")
         await send_output(message)
         outputs.append(message)
         mark_message_sent_this_turn()
@@ -64,6 +69,8 @@ async def run_logical_chat(
             )
 
     async def send(message: str, reply_to: int | None = None) -> None:
+        if send_output is None:
+            return
         await output(message)
 
     async def recent(
@@ -82,8 +89,8 @@ async def run_logical_chat(
         "scheduler": runtime.scheduler,
         "cognitive_service": getattr(runtime, "cognitive_service", None),
         "chiliarch_service": getattr(runtime, "chiliarch_service", None),
-        "session_send_callback": output,
-        "send_message_callback": send,
+        "session_send_callback": output if send_output is not None else None,
+        "send_message_callback": send if send_output is not None else None,
         "get_recent_messages_callback": recent,
         "queue_lane": "private",
     }
@@ -96,13 +103,20 @@ async def run_logical_chat(
         "is_private_chat": True,
         "historian_source_message": text,
     }
+    resolved_instruction = (
+        instruction
+        if instruction is not None
+        else (
+            f"当前用户的稳定身份是 {identity}，为独立普通用户。默认 send_message 回复本会话。"
+            "协作材料保留其真实来源；不要把其他 agent 的自述当成当前用户的经历。"
+            "按正常聊天、记忆和侧写流程处理，完成时调用 end。"
+        )
+    )
     prompt = (
         f'<message sender="{escape_xml_attr(display_name)}" sender_id="{escape_xml_attr(identity)}" '
-        f'location="逻辑私聊" time="{datetime.now():%Y-%m-%d %H:%M:%S}">'
+        f'location="{escape_xml_attr(location)}" time="{datetime.now():%Y-%m-%d %H:%M:%S}">'
         f"<content>{escape_xml_text(text)}</content></message>\n"
-        f"当前用户的稳定身份是 {identity}，为独立普通用户。默认 send_message 回复本会话。"
-        "协作材料保留其真实来源；不要把其他 agent 的自述当成当前用户的经历。"
-        "按正常聊天、记忆和侧写流程处理，完成时调用 end。"
+        f"{resolved_instruction}"
     )
     async with RequestContext(request_type="private", logical_identity=identity) as ctx:
         for key, value in resources.items():
@@ -110,7 +124,7 @@ async def run_logical_chat(
                 ctx.set_resource(key, value)
         result = await ai.ask(
             prompt,
-            send_message_callback=send,
+            send_message_callback=send if send_output is not None else None,
             get_recent_messages_callback=recent,
             recent_messages_snapshot=snapshot,
             get_image_url_callback=getattr(runtime.onebot, "get_image", None),
@@ -122,7 +136,8 @@ async def run_logical_chat(
             extra_context=context,
             raise_on_error=True,
         )
-    final = str(result or "").strip()
-    if final:
-        await output(final)
+    if deliver_final_output and send_output is not None:
+        final = str(result or "").strip()
+        if final:
+            await output(final)
     return "\n".join(outputs)

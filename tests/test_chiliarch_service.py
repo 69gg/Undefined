@@ -21,7 +21,6 @@ from Undefined.chiliarch import ChiliarchService
 from Undefined.chiliarch.service import capture_origin
 from Undefined.config import Config
 from Undefined.context import RequestContext
-from Undefined.onebot.client import OneBotDeliveryUncertainError
 from Undefined.utils import io
 
 native = importlib.import_module("chiliarch.client")
@@ -41,6 +40,7 @@ class FakeAI:
             {
                 "question": question,
                 "context": kwargs["extra_context"],
+                "send_message_callback": kwargs.get("send_message_callback"),
                 "user_id": ctx.user_id,
                 "sender_id": ctx.sender_id,
                 "identity": ctx.logical_identity,
@@ -383,22 +383,151 @@ async def test_contact_persists_origin_before_native_outbox_and_idempotent(
     )
     with pytest.raises(ValueError):
         await channel.invoke("contact", {**args, "message": "变更"}, context)
-    await deliver(
+    envelope = await deliver(
         channel,
         "agent.message",
         {"message": "已收到"},
         correlation_id=first["message_id"],
     )
     await eventually(
-        lambda: channel.runtime.sender.send_address_message.await_count == 1
+        lambda: (
+            channel.journal.data["events"].get(envelope.id, {}).get("state")
+            == "completed"
+        )
     )
-    address = channel.runtime.sender.send_address_message.call_args.args[0]
-    assert address.canonical == "qq:123"
-    assert len(channel.runtime.ai.calls) == 0
+    channel.runtime.sender.send_address_message.assert_not_awaited()
+    assert len(channel.runtime.ai.calls) == 1
+    call = channel.runtime.ai.calls[0]
+    assert call["identity"] == "chiliarch_main"
+    assert call["send_message_callback"] is None
+    assert call["context"]["chiliarch_origin_notification"] is True
+    assert call["context"]["chiliarch_origin"]["address"] == "qq:123"
+    assert "已收到" in call["question"]
+    assert "qq:123" in call["question"]
+    # 即使 AI 返回纯文本，也不会误发 agent.contact 给总管。
+    assert (
+        len(
+            [
+                e
+                for e in await channel.client.store.pending()
+                if e.type == "agent.contact"
+            ]
+        )
+        == 1
+    )
+
+
+async def test_request_resolved_never_notifies_user_or_pollutes_history(
+    channel: ChiliarchService, tmp_path: Path
+) -> None:
+    store = WebChatConversationStore(
+        directory=tmp_path / "webchat", migrate_legacy=False
+    )
+    channel.runtime.webchat_store = store
+    await store.ensure_ready()
+    await store.create_conversation(conversation_id="web")
+    try:
+        peer = await channel.invoke(
+            "send_peer_message",
+            {
+                "recipient_agent_id": "peer-muli",
+                "message": "测一下连通性",
+                "client_request_id": "peer-ping",
+            },
+            {"address": "group:999"},
+        )
+        peer_rid = peer["request_id"]
+        resolved_peer = await deliver(
+            channel,
+            "request.resolved",
+            {
+                "request_id": peer_rid,
+                "status": "approved",
+                "result": {
+                    "message": {
+                        "id": "peer-msg-id-1",
+                        "message": "测一下连通性",
+                        "recipient_agent_id": "peer-muli",
+                        "sender_agent_id": "agent-test",
+                    },
+                    "status": "queued",
+                },
+                "error": None,
+            },
+            correlation_id=peer_rid,
+        )
+        web_req = await channel.invoke(
+            "request",
+            {
+                "operation": "list_agents",
+                "arguments": {},
+                "client_request_id": "web-list",
+            },
+            {"webui_session": True, "webchat_conversation_id": "web"},
+        )
+        resolved_web = await deliver(
+            channel,
+            "request.resolved",
+            {
+                "request_id": web_req["request_id"],
+                "status": "approved",
+                "result": {"agents": [{"id": "peer-muli"}]},
+            },
+            correlation_id=web_req["request_id"],
+        )
+        await eventually(
+            lambda: (
+                channel.journal.data["events"].get(resolved_peer.id, {}).get("state")
+                == "completed"
+                and channel.journal.data["events"].get(resolved_web.id, {}).get("state")
+                == "completed"
+            )
+        )
+        channel.runtime.sender.send_address_message.assert_not_awaited()
+        assert len(channel.runtime.ai.calls) == 0
+        history = await channel.history.get_conversation("main")
+        assert history is not None and history["messages"] == []
+        web_conv = await store.get_conversation("web")
+        assert web_conv is not None and web_conv["messages"] == []
+        # get_result 与 aliases 关联仍完整可用。
+        fetched = await channel.invoke(
+            "get_result", {"request_id": peer_rid}, {"address": "group:999"}
+        )
+        assert fetched["status"] == "approved"
+        # 对方依据 message.id 回复时，仍能通过 aliases 找到原会话并程序内通知 AI。
+        peer_reply = await deliver(
+            channel,
+            "collaboration.message",
+            {
+                "message_id": "peer-reply-1",
+                "sender_agent_id": "peer-muli",
+                "sender_role": "agent",
+                "recipient_agent_id": "agent-test",
+                "message": "收到，连通正常",
+                "reply_to": "peer-msg-id-1",
+                "sequence": 1,
+                "wake": False,
+            },
+        )
+        await eventually(
+            lambda: (
+                channel.journal.data["events"].get(peer_reply.id, {}).get("state")
+                == "completed"
+            )
+        )
+        assert len(channel.runtime.ai.calls) == 1
+        assert (
+            channel.runtime.ai.calls[0]["context"]["chiliarch_origin"]["address"]
+            == "group:999"
+        )
+        assert "收到，连通正常" in channel.runtime.ai.calls[0]["question"]
+        channel.runtime.sender.send_address_message.assert_not_awaited()
+    finally:
+        await store.stop()
 
 
 @pytest.mark.parametrize("address", ["qq:123", "wechat:123", "group:123"])
-async def test_reply_returns_to_origin_after_journal_reload(
+async def test_origin_reply_notifies_ai_internally_without_affecting_physical_chat(
     channel: ChiliarchService, address: str
 ) -> None:
     result = await channel.invoke(
@@ -407,451 +536,220 @@ async def test_reply_returns_to_origin_after_journal_reload(
         {"address": address},
     )
     await channel.journal.open()
-    await deliver(
+    envelope = await deliver(
         channel,
         "agent.message",
         {"message": "迟到回复"},
         correlation_id=result["message_id"],
     )
     await eventually(
-        lambda: channel.runtime.sender.send_address_message.await_count == 1
+        lambda: (
+            channel.journal.data["events"].get(envelope.id, {}).get("state")
+            == "completed"
+        )
     )
-    assert (
-        channel.runtime.sender.send_address_message.call_args.args[0].canonical
-        == address
-    )
-    assert not channel.runtime.ai.calls
+    channel.runtime.sender.send_address_message.assert_not_awaited()
+    assert len(channel.runtime.ai.calls) == 1
+    call = channel.runtime.ai.calls[0]
+    assert call["identity"] == "chiliarch_main"
+    assert call["send_message_callback"] is None
+    assert call["context"]["chiliarch_origin"]["address"] == address
+    assert "迟到回复" in call["question"]
+    assert address in call["question"]
 
 
-@pytest.mark.parametrize("address", ["qq:123", "group:123"])
-@pytest.mark.parametrize("restart", [False, True])
-async def test_reply_waits_for_onebot_reconnect_without_starting_delivery(
+async def test_origin_notification_supports_explicit_physical_send_without_leaking_final_text(
     channel: ChiliarchService,
-    monkeypatch: pytest.MonkeyPatch,
-    address: str,
-    restart: bool,
 ) -> None:
-    connected = False
-    checked = asyncio.Event()
+    from Undefined.skills.toolsets.messages.send_message.handler import (
+        execute as send_message_execute,
+    )
 
-    def connection_status() -> dict[str, bool]:
-        checked.set()
-        return {"connected": connected}
+    tool_results: list[str] = []
 
-    async def send(target: Any, message: str) -> None:
-        if not connected:
-            raise RuntimeError("WebSocket 未连接")
+    async def handle(question: str, kwargs: dict[str, Any]) -> str:
+        ctx = RequestContext.require()
+        tool_ctx = {**ctx.get_resources(), **kwargs["extra_context"]}
+        # 无 address 的默认输出在物理会话内部通知中必须被拒绝，不会发往总管。
+        tool_results.append(
+            await send_message_execute({"message": "不能发往总管"}, tool_ctx)
+        )
+        # 显式指定原会话地址时，允许向原会话发送自然语言汇报。
+        tool_results.append(
+            await send_message_execute(
+                {"address": "group:456", "message": "沐璃已经确认收到啦"}, tool_ctx
+            )
+        )
+        return "仅内部摘要，不得外发"
 
-    monkeypatch.setattr(channel.runtime.onebot, "connection_status", connection_status)
-    sender = channel.runtime.sender.send_address_message
-    sender.side_effect = send
-    result = await channel.invoke(
+    channel.runtime.ai.handler = handle
+    req = await channel.invoke(
         "contact",
-        {"message": "询问", "client_request_id": address},
-        {"address": address},
+        {"message": "问问沐璃", "client_request_id": "explicit-send"},
+        {"address": "group:456"},
     )
     envelope = await deliver(
+        channel,
+        "agent.message",
+        {"message": "我收到了"},
+        correlation_id=req["message_id"],
+    )
+    await eventually(
+        lambda: (
+            channel.journal.data["events"].get(envelope.id, {}).get("state")
+            == "completed"
+        )
+    )
+    assert "不可用" in tool_results[0]
+    assert "已发送" in tool_results[1]
+    channel.runtime.sender.send_address_message.assert_awaited_once()
+    sent_address, sent_text = (
+        channel.runtime.sender.send_address_message.call_args.args[:2]
+    )
+    assert sent_address.canonical == "group:456"
+    assert sent_text == "沐璃已经确认收到啦"
+    history = await channel.history.get_conversation("main")
+    assert history is not None
+    # deliver_final_output=False 保证纯文本返回值未写入 bot 回复也未发给总管。
+    assert len(history["messages"]) == 1
+    assert (
+        len(
+            [
+                e
+                for e in await channel.client.store.pending()
+                if e.type == "agent.contact"
+            ]
+        )
+        == 1
+    )
+
+
+async def test_origin_notification_does_not_wait_for_onebot_or_block_inbox(
+    channel: ChiliarchService,
+) -> None:
+    channel.runtime.onebot.connection_status = lambda: {"connected": False}
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_once(question: str, kwargs: dict[str, Any]) -> str:
+        if not entered.is_set():
+            entered.set()
+            await release.wait()
+        return "done"
+
+    channel.runtime.ai.handler = slow_once
+    result = await channel.invoke(
+        "contact",
+        {"message": "询问", "client_request_id": "offline-notify"},
+        {"address": "qq:123"},
+    )
+    reply = await deliver(
         channel,
         "agent.message",
         {"message": "断线期间的回信"},
         correlation_id=result["message_id"],
     )
-    try:
-        await eventually(lambda: checked.is_set() or sender.await_count > 0)
-        sender.assert_not_awaited()
-        event = channel.journal.data["events"][envelope.id]
-        assert event["state"] == "processing" and event["delivery"] == "pending"
-        await eventually(lambda: channel.journal.data["cursor"] >= event["seq"])
-        if restart:
-            await channel.stop()
-            checked.clear()
-            await channel.start()
-            await eventually(checked.is_set)
-            sender.assert_not_awaited()
-        connected = True
-        await eventually(
-            lambda: channel.journal.data["events"][envelope.id]["state"] == "completed"
-        )
-        sender.assert_awaited_once()
-        assert channel.journal.data["events"][envelope.id]["delivery"] == "delivered"
-        conversation = await channel.history.get_conversation("main")
-        assert conversation is not None and len(conversation["messages"]) == 1
-    finally:
-        connected = True
-
-
-async def test_weixin_reply_does_not_wait_for_onebot(channel: ChiliarchService) -> None:
-    channel.runtime.onebot.connection_status = lambda: {"connected": False}
-    result = await channel.invoke(
-        "contact",
-        {"message": "询问", "client_request_id": "weixin-offline-onebot"},
-        {"address": "wechat:123"},
-    )
-    envelope = await deliver(
-        channel,
-        "agent.message",
-        {"message": "微信回信"},
-        correlation_id=result["message_id"],
-    )
+    await entered.wait()
+    # 内部通知仍在执行时，后续普通收件仍能推进写入 journal。
+    chat = await deliver(channel, "agent.message", {"message": "后续聊天"})
+    await eventually(lambda: chat.id in channel.journal.data["events"])
+    assert channel.journal.data["events"][chat.id]["state"] == "queued"
+    release.set()
     await eventually(
         lambda: (
-            channel.journal.data["events"].get(envelope.id, {}).get("state")
+            channel.journal.data["events"].get(reply.id, {}).get("state") == "completed"
+            and channel.journal.data["events"].get(chat.id, {}).get("state")
             == "completed"
         )
     )
-    channel.runtime.sender.send_address_message.assert_awaited_once()
-    assert channel.journal.data["events"][envelope.id]["delivery"] == "delivered"
+    assert len(channel.runtime.ai.calls) == 2
+    channel.runtime.sender.send_address_message.assert_not_awaited()
 
 
-@pytest.mark.parametrize("restart", [False, True])
-async def test_waiting_onebot_replies_do_not_block_later_inbox_events(
-    channel: ChiliarchService, restart: bool
-) -> None:
-    connected = False
-    channel.runtime.onebot.connection_status = lambda: {"connected": connected}
-    sender = channel.runtime.sender.send_address_message
-
-    async def send(address: Any, message: str) -> None:
-        if address.channel in {"qq", "group"}:
-            assert connected
-
-    sender.side_effect = send
-    pending: list[Any] = []
-    for address in ("qq:123", "group:456"):
-        result = await channel.invoke(
-            "contact",
-            {"message": "询问", "client_request_id": address},
-            {"address": address},
-        )
-        pending.append(
-            await deliver(
-                channel,
-                "agent.message",
-                {"message": address + "回信"},
-                correlation_id=result["message_id"],
-            )
-        )
-    result = await channel.invoke(
-        "contact",
-        {"message": "询问", "client_request_id": "later-weixin"},
-        {"address": "wechat:789"},
-    )
-    weixin = await deliver(
-        channel,
-        "agent.message",
-        {"message": "后续微信回信"},
-        correlation_id=result["message_id"],
-    )
-    chat = await deliver(channel, "agent.message", {"message": "继续聊天"})
-    active = channel
-    restarted: ChiliarchService | None = None
-    try:
-        await eventually(
-            lambda: (
-                channel.journal.data["events"].get(chat.id, {}).get("state")
-                == "completed"
-                and channel.journal.data["events"].get(weixin.id, {}).get("delivery")
-                == "delivered"
-            )
-        )
-        assert len(channel.runtime.ai.calls) == 1
-        sender.assert_awaited_once()
-        assert sender.call_args.args[0].canonical == "wechat:789"
-        cursor = channel.journal.data["cursor"]
-        for envelope in pending:
-            event = channel.journal.data["events"][envelope.id]
-            assert event["delivery"] == "pending"
-            assert cursor > event["seq"]
-        if restart:
-            await channel.stop()
-            restarted = ChiliarchService(channel.runtime, state_path=channel.state_path)
-            channel.runtime.chiliarch_service = restarted
-            await restarted.start()
-            active = restarted
-            chat = await deliver(active, "agent.message", {"message": "重启后继续聊天"})
-            await eventually(
-                lambda: (
-                    active.journal.data["events"].get(chat.id, {}).get("state")
-                    == "completed"
-                )
-            )
-            assert len(channel.runtime.ai.calls) == 2
-            sender.assert_awaited_once()
-        connected = True
-        await eventually(
-            lambda: all(
-                active.journal.data["events"][envelope.id]["delivery"] == "delivered"
-                for envelope in pending
-            )
-        )
-        assert sender.await_count == 3
-        history = await active.history.get_conversation("main")
-        assert history is not None
-        for envelope in pending:
-            assert (
-                sum(
-                    message["message"] == active._incoming_text(envelope)
-                    for message in history["messages"]
-                )
-                == 1
-            )
-    finally:
-        connected = True
-        if restarted is not None:
-            await restarted.stop()
-
-
-async def test_uncertain_onebot_delivery_is_not_retried(
+async def test_origin_notification_recovery_and_legacy_request_resolved_migration(
     channel: ChiliarchService,
 ) -> None:
-    sender = channel.runtime.sender.send_address_message
-    sender.side_effect = OneBotDeliveryUncertainError("send_private_msg", "连接中断")
-    result = await channel.invoke(
+    req = await channel.invoke(
         "contact",
-        {"message": "询问", "client_request_id": "uncertain-delivery"},
+        {"message": "询问", "client_request_id": "recover"},
         {"address": "qq:123"},
     )
-    envelope = await deliver(
-        channel,
-        "agent.message",
-        {"message": "回信"},
-        correlation_id=result["message_id"],
-    )
-    await eventually(
-        lambda: (
-            channel.journal.data["events"].get(envelope.id, {}).get("state")
-            == "completed"
-        )
-    )
-    event = channel.journal.data["events"][envelope.id]
-    assert event["delivery"] == "uncertain"
+    # 停机状态下在 journal 写入：一个未开始的 notify_queued、一个遗留待投递 request.resolved、
+    # 以及一个正在 processing 被中断的通知，验证重启后的精确语义。
+    await channel.stop()
     await channel.journal.open()
-    await channel._receive(event["seq"], envelope)
-    sender.assert_awaited_once()
-
-
-@pytest.mark.parametrize("restart", [False, True])
-async def test_reply_delivery_preserves_origin_order_without_blocking_chat(
-    channel: ChiliarchService, restart: bool
-) -> None:
-    connected = False
-    channel.runtime.onebot.connection_status = lambda: {"connected": connected}
-    entered = asyncio.Event()
-    release = asyncio.Event()
-    started: list[str] = []
-
-    async def send(address: Any, message: str) -> None:
-        started.append(message)
-        if len(started) == 1:
-            entered.set()
-            await release.wait()
-
-    channel.runtime.sender.send_address_message.side_effect = send
-    result = await channel.invoke(
-        "contact",
-        {"message": "询问", "client_request_id": "ordered-replies"},
-        {"address": "qq:123"},
+    queued_env = protocol.Envelope(
+        type="agent.message",
+        payload={"message": "待恢复通知"},
+        correlation_id=req["message_id"],
     )
-    replies = [
-        await deliver(
-            channel,
-            "agent.message",
-            {"message": message},
-            correlation_id=result["message_id"],
-        )
-        for message in ("第一条回信", "第二条回信")
-    ]
-    try:
-        await eventually(
-            lambda: all(
-                reply.id in channel.journal.data["events"]
-                and channel.journal.data["cursor"]
-                >= channel.journal.data["events"][reply.id]["seq"]
-                for reply in replies
-            )
-        )
-        if restart:
-            await channel.stop()
-            await channel.start()
-        connected = True
-        await eventually(entered.is_set)
-        chat = await deliver(
-            channel, "agent.message", {"message": "回信投递中继续聊天"}
-        )
-        await eventually(
-            lambda: (
-                channel.journal.data["events"].get(chat.id, {}).get("state")
-                == "completed"
-            )
-        )
-        assert started == [channel._incoming_text(replies[0])]
-        release.set()
-        await eventually(
-            lambda: all(
-                channel.journal.data["events"][reply.id]["delivery"] == "delivered"
-                for reply in replies
-            )
-        )
-        assert started == [channel._incoming_text(reply) for reply in replies]
-    finally:
-        connected = True
-        release.set()
-
-
-@pytest.mark.parametrize("phase", ["before_delivery", "after_delivery"])
-async def test_delivery_persistence_error_recovers_without_replaying_started_send(
-    channel: ChiliarchService, monkeypatch: pytest.MonkeyPatch, phase: str
-) -> None:
-    old_journal = channel.journal
-    put = old_journal.put
-    failed = asyncio.Event()
-
-    async def fail_once(collection: str, key: str, event: dict[str, Any]) -> None:
-        delivery = "processing" if phase == "before_delivery" else "delivered"
-        if not failed.is_set() and event.get("delivery") == delivery:
-            failed.set()
-            raise OSError("journal write failed")
-        await put(collection, key, event)
-
-    monkeypatch.setattr(old_journal, "put", fail_once)
-    result = await channel.invoke(
-        "contact",
-        {"message": "询问", "client_request_id": "delivery-journal-error"},
-        {"address": "qq:123"},
+    processing_env = protocol.Envelope(
+        type="agent.message",
+        payload={"message": "已中断通知"},
+        correlation_id=req["message_id"],
     )
-    envelope = await deliver(
-        channel,
-        "agent.message",
-        {"message": "回信"},
-        correlation_id=result["message_id"],
+    legacy_resolved = protocol.Envelope(
+        type="request.resolved",
+        payload={"request_id": "old-rid", "status": "approved", "result": {}},
+        correlation_id="old-rid",
     )
-    await eventually(
-        lambda: (
-            failed.is_set()
-            and channel.journal is not old_journal
-            and channel.status()["state"] == "running"
-        )
-    )
-    expected = "delivered" if phase == "before_delivery" else "uncertain"
-    await eventually(
-        lambda: channel.journal.data["events"][envelope.id]["delivery"] == expected
-    )
-    channel.runtime.sender.send_address_message.assert_awaited_once()
-    history = await channel.history.get_conversation("main")
-    assert history is not None and len(history["messages"]) == 1
-
-
-@pytest.mark.parametrize(
-    "phase",
-    [
-        "before_history",
-        "after_history",
-        "during_delivery",
-        "after_delivery",
-        "completed",
-    ],
-)
-async def test_reply_recovery_resumes_only_before_delivery_starts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
-) -> None:
-    runtime = SimpleNamespace(
-        onebot=SimpleNamespace(connection_status=lambda: {"connected": True})
-    )
-    service = ChiliarchService(runtime, state_path=tmp_path / "client.db")
-    await service.journal.open()
-    await service.journal.put(
-        "routes",
-        "request",
+    await channel.journal.put(
+        "events",
+        queued_env.id,
         {
-            "id": "request",
+            "seq": 0,
+            "envelope": queued_env.model_dump(mode="json"),
+            "state": "notify_queued",
             "origin": {"kind": "physical", "address": "qq:123"},
         },
     )
-    envelope = protocol.Envelope(
-        type="agent.message", payload={"message": "回信"}, correlation_id="request"
+    await channel.journal.put(
+        "events",
+        processing_env.id,
+        {
+            "seq": 0,
+            "envelope": processing_env.model_dump(mode="json"),
+            "state": "processing",
+            "origin": {"kind": "physical", "address": "qq:123"},
+        },
     )
-    notify = AsyncMock(
-        side_effect=asyncio.CancelledError if phase == "during_delivery" else None
+    await channel.journal.put(
+        "events",
+        legacy_resolved.id,
+        {
+            "seq": 0,
+            "envelope": legacy_resolved.model_dump(mode="json"),
+            "state": "received",
+            "delivery": "pending",
+            "origin": {"kind": "physical", "address": "qq:123"},
+        },
     )
-    monkeypatch.setattr(service, "_notify", notify)
-    put = service.journal.put
-    record_incoming = service._record_incoming
-
-    async def interrupted_record(incoming: Any, route: dict[str, Any] | None) -> None:
-        await record_incoming(incoming, route)
-        if phase == "after_history":
-            raise asyncio.CancelledError
-
-    async def interrupted_put(collection: str, key: str, event: dict[str, Any]) -> None:
-        if phase == "after_delivery" and event["state"] == "completed":
-            raise asyncio.CancelledError
-        await put(collection, key, event)
-        if (
-            phase == "before_history"
-            and event.get("delivery") == "pending"
-            or phase == "completed"
-            and event["state"] == "completed"
-        ):
-            raise asyncio.CancelledError
-
-    restarted = ChiliarchService(runtime, state_path=service.state_path)
-    monkeypatch.setattr(restarted, "_notify", notify)
-    try:
-        with monkeypatch.context() as scoped:
-            scoped.setattr(service.journal, "put", interrupted_put)
-            scoped.setattr(service, "_record_incoming", interrupted_record)
-            with pytest.raises(asyncio.CancelledError):
-                await service._receive(1, envelope)
-                await service._delivery_tasks[envelope.id]
-        assert service.journal.data["cursor"] == (
-            0 if phase in {"before_history", "after_history"} else 1
+    await channel.start()
+    await eventually(
+        lambda: channel.journal.data["events"][queued_env.id]["state"] == "completed"
+    )
+    assert channel.journal.data["events"][processing_env.id]["state"] == "interrupted"
+    assert channel.journal.data["events"][legacy_resolved.id]["state"] == "completed"
+    assert len(channel.runtime.ai.calls) == 1
+    assert "待恢复通知" in channel.runtime.ai.calls[0]["question"]
+    channel.runtime.sender.send_address_message.assert_not_awaited()
+    # 相同正文的新事件仍是独立消息，不能按内容去重。
+    duplicate_body = await deliver(
+        channel,
+        "agent.message",
+        {"message": "待恢复通知"},
+        correlation_id=req["message_id"],
+    )
+    await eventually(
+        lambda: (
+            channel.journal.data["events"].get(duplicate_body.id, {}).get("state")
+            == "completed"
         )
-        await service.history.stop()
-        await restarted.journal.open()
-        if phase in {"before_history", "after_history"}:
-            notify.assert_not_awaited()
-            assert restarted.journal.data["events"][envelope.id]["state"] == "received"
-        elif phase != "completed":
-            assert (
-                restarted.journal.data["events"][envelope.id]["delivery"] == "uncertain"
-            )
-        notify.side_effect = None
-        await restarted._receive(1, envelope)
-        if envelope.id in restarted._delivery_tasks:
-            await restarted._delivery_tasks[envelope.id]
-        assert restarted.journal.data["cursor"] == 1
-        notify.assert_awaited_once()
-        await restarted.journal.open()
-        await restarted._receive(1, envelope)
-        notify.assert_awaited_once()
-        conversation = await restarted.history.get_conversation("main")
-        assert conversation is not None
-        assert len(conversation["messages"]) == 1
-        assert conversation["messages"][0]["message"] == service._incoming_text(
-            envelope
-        )
-
-        # 相同正文的新事件仍是独立消息，不能按内容去重。
-        another = protocol.Envelope(
-            type="agent.message", payload={"message": "回信"}, correlation_id="request"
-        )
-        await restarted._receive(2, another)
-        await restarted._delivery_tasks[another.id]
-        assert notify.await_count == 2
-        conversation = await restarted.history.get_conversation("main")
-        assert conversation is not None
-        assert len(conversation["messages"]) == 2
-        assert len({item["message_id"] for item in conversation["messages"]}) == 2
-    finally:
-        tasks = [*service._delivery_tasks.values(), *restarted._delivery_tasks.values()]
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        await service.history.stop()
-        await restarted.history.stop()
+    )
+    assert len(channel.runtime.ai.calls) == 2
 
 
-async def test_webui_reply_targets_exact_conversation(
+async def test_webui_origin_notification_targets_exact_conversation_only_when_ai_replies(
     channel: ChiliarchService, tmp_path: Path
 ) -> None:
     store = WebChatConversationStore(
@@ -861,30 +759,56 @@ async def test_webui_reply_targets_exact_conversation(
     await store.ensure_ready()
     await store.create_conversation(conversation_id="source")
     await store.create_conversation(conversation_id="other")
-    response = await channel.invoke(
-        "contact",
-        {"message": "询问", "client_request_id": "webui"},
-        {"webui_session": True, "webchat_conversation_id": "source"},
-    )
-    await deliver(
-        channel,
-        "agent.message",
-        {"message": "回信"},
-        correlation_id=response["message_id"],
-    )
-    await eventually(
-        lambda: any(
-            e.get("delivery") == "delivered"
-            for e in channel.journal.data["events"].values()
+    try:
+        response = await channel.invoke(
+            "contact",
+            {"message": "询问", "client_request_id": "webui"},
+            {"webui_session": True, "webchat_conversation_id": "source"},
         )
-    )
-    source, other = (
-        await store.get_conversation("source"),
-        await store.get_conversation("other"),
-    )
-    assert source and len(source["messages"]) == 1
-    assert other and not other["messages"]
-    await store.stop()
+        # 1. AI 静默不调输出回调时，纯文本返回值不会泄漏到 WebUI。
+        silent_env = await deliver(
+            channel,
+            "agent.message",
+            {"message": "内部状态确认"},
+            correlation_id=response["message_id"],
+        )
+        await eventually(
+            lambda: (
+                channel.journal.data["events"].get(silent_env.id, {}).get("state")
+                == "completed"
+            )
+        )
+        source = await store.get_conversation("source")
+        assert source and not source["messages"]
+
+        # 2. AI 显式调用输出回调时，精确写入原 WebUI 会话。
+        async def reply_webui(question: str, kwargs: dict[str, Any]) -> str:
+            await kwargs["send_message_callback"]("已为您整理来自总管的回复")
+            return ""
+
+        channel.runtime.ai.handler = reply_webui
+        replied_env = await deliver(
+            channel,
+            "agent.message",
+            {"message": "需要转告用户的回信"},
+            correlation_id=response["message_id"],
+        )
+        await eventually(
+            lambda: (
+                channel.journal.data["events"].get(replied_env.id, {}).get("state")
+                == "completed"
+            )
+        )
+        source, other = (
+            await store.get_conversation("source"),
+            await store.get_conversation("other"),
+        )
+        assert source and [m["message"] for m in source["messages"]] == [
+            "已为您整理来自总管的回复"
+        ]
+        assert other and not other["messages"]
+    finally:
+        await store.stop()
 
 
 async def test_request_pending_keeps_id_and_origin_scope(

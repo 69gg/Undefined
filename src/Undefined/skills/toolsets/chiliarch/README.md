@@ -24,7 +24,7 @@
 
 平台请求可返回 pending/approved/rejected；只有批准且完成的结果才能视为成功。保留原 request_id 查询，不换 ID 重试副作用。同一 client_request_id 在同一聊天只接受同一内容。需要审批的业务由平台处理，Undefined 不伪造批准。
 
-出站请求发送前记录原聊天；回信按持久关联回原会话，重启也不猜最近聊天。同伴消息不自行启动 AI，wake 由平台任务控制。正式任务停止后禁止新协作操作。
+出站请求发送前记录原聊天；平台请求结果不再自动外发，请用 `get_result` / `read_messages` 查询。关联原聊天的回信按持久关联在程序内通知 AI 处理（不直接向真实用户会话透传原始前缀文本），重启也不猜最近聊天。未关联原聊天的同伴消息不自行启动 AI，wake 由平台任务控制。正式任务停止后禁止新协作操作。
 
 跨机器发送文件须经 upload_artifact，不能只发本地路径。download_artifact 复用官方校验，返回附件标签后再 send_message。当前 chiliarch 逻辑会话默认 send_message 回复当前会话；显式 QQ／微信／群地址继续沿用原投递和 ACL。
 

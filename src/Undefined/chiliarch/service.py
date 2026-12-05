@@ -99,8 +99,6 @@ class ChiliarchService:
         self._conversation_locks: dict[str, asyncio.Lock] = {}
         self._download_locks: dict[str, asyncio.Lock] = {}
         self._local_tasks: dict[str, asyncio.Task[None]] = {}
-        self._delivery_tasks: dict[str, asyncio.Task[None]] = {}
-        self._delivery_locks: dict[str, asyncio.Lock] = {}
         self._active: set[str] = set()
         self._progress: dict[str, Progress] = {}
         self._stopping = False
@@ -224,16 +222,34 @@ class ChiliarchService:
             ):
                 if event.get("state") == "queued":
                     self._start_local(event_id)
+                elif event.get("state") == "notify_queued":
+                    self._start_origin_notification(event_id)
                 elif (
                     event.get("state") == "received"
                     and event.get("delivery") == "pending"
                     and event["seq"] <= self.journal.data["cursor"]
                 ):
-                    # 游标已前进的回信不会再从收件箱读到，单独恢复未开始的投递。
-                    self._start_delivery(
-                        event_id,
-                        self._protocol.Envelope.model_validate(event["envelope"]),
-                    )
+                    envelope = self._protocol.Envelope.model_validate(event["envelope"])
+                    origin = event.get("origin")
+                    if envelope.type == "request.resolved":
+                        await self.journal.put(
+                            "events",
+                            event_id,
+                            {**event, "state": "completed"},
+                        )
+                    elif isinstance(origin, dict) and origin.get("kind") != "logical":
+                        await self.journal.put(
+                            "events",
+                            event_id,
+                            {**event, "state": "notify_queued"},
+                        )
+                        self._start_origin_notification(event_id)
+                    else:
+                        await self.journal.put(
+                            "events",
+                            event_id,
+                            {**event, "state": "completed"},
+                        )
             self._state = "running"
             self._reason = None
             self._started.set()
@@ -254,10 +270,7 @@ class ChiliarchService:
             self._started.set()
             if self.client is not None:
                 self.client.stop()
-            tasks: list[asyncio.Task[Any]] = [
-                *self._local_tasks.values(),
-                *self._delivery_tasks.values(),
-            ]
+            tasks: list[asyncio.Task[Any]] = [*self._local_tasks.values()]
             tasks.extend(
                 item
                 for item in (listener, ready, network, unpaired)
@@ -266,8 +279,6 @@ class ChiliarchService:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            self._delivery_tasks.clear()
-            self._delivery_locks.clear()
             await self.history.stop()
             try:
                 self.client = None
@@ -495,6 +506,44 @@ class ChiliarchService:
         finally:
             self._progress.pop(task_id, None)
 
+    async def _run_logical_turn(
+        self,
+        conversation_id: str,
+        text: str,
+        *,
+        send_output: Callable[[str], Awaitable[None]] | None,
+        active_id: str,
+        extra_context: dict[str, Any],
+        event_id: str | None = None,
+        location: str = "逻辑私聊",
+        instruction: str | None = None,
+        deliver_final_output: bool = True,
+    ) -> None:
+        lock = self._conversation_locks.setdefault(conversation_id, asyncio.Lock())
+        async with lock, self._capacity:
+            if self._stopping:
+                raise asyncio.CancelledError
+            if event_id is not None:
+                event = {**self.journal.data["events"][event_id], "state": "processing"}
+                await self.journal.put("events", event_id, event)
+            self._active.add(active_id)
+            try:
+                await run_logical_chat(
+                    self.runtime,
+                    store=self.history,
+                    identity=LOGICAL_IDENTITY,
+                    display_name=DISPLAY_NAME,
+                    conversation_id=conversation_id,
+                    text=text,
+                    send_output=send_output,
+                    extra_context=extra_context,
+                    location=location,
+                    instruction=instruction,
+                    deliver_final_output=deliver_final_output,
+                )
+            finally:
+                self._active.discard(active_id)
+
     async def _chat(
         self,
         conversation_id: str,
@@ -504,46 +553,32 @@ class ChiliarchService:
         correlation_id: str | None = None,
         event_id: str | None = None,
     ) -> str:
-        lock = self._conversation_locks.setdefault(conversation_id, asyncio.Lock())
-        async with lock, self._capacity:
-            if self._stopping:
-                raise asyncio.CancelledError
-            if event_id is not None:
-                event = {**self.journal.data["events"][event_id], "state": "processing"}
-                await self.journal.put("events", event_id, event)
-            active_id = task_id or "chat:" + str(uuid4())
-            self._active.add(active_id)
-            context = {
-                "logical_identity": LOGICAL_IDENTITY,
-                "logical_conversation_id": conversation_id,
-                "chiliarch_task_id": task_id,
-            }
-            delivered_outputs: list[str] = []
+        context = {
+            "logical_identity": LOGICAL_IDENTITY,
+            "logical_conversation_id": conversation_id,
+            "chiliarch_task_id": task_id,
+        }
+        delivered_outputs: list[str] = []
 
-            async def output(message: str) -> None:
-                rendered = await self._prepare_output(message, context)
-                await self.contact(
-                    rendered,
-                    origin=capture_origin(context),
-                    correlation_id=correlation_id,
-                    metadata={"task_id": task_id} if task_id else {},
-                )
-                delivered_outputs.append(rendered)
+        async def output(message: str) -> None:
+            rendered = await self._prepare_output(message, context)
+            await self.contact(
+                rendered,
+                origin=capture_origin(context),
+                correlation_id=correlation_id,
+                metadata={"task_id": task_id} if task_id else {},
+            )
+            delivered_outputs.append(rendered)
 
-            try:
-                await run_logical_chat(
-                    self.runtime,
-                    store=self.history,
-                    identity=LOGICAL_IDENTITY,
-                    display_name=DISPLAY_NAME,
-                    conversation_id=conversation_id,
-                    text=text,
-                    send_output=output,
-                    extra_context=context,
-                )
-                return "\n".join(delivered_outputs)
-            finally:
-                self._active.discard(active_id)
+        await self._run_logical_turn(
+            conversation_id,
+            text,
+            send_output=output,
+            active_id=task_id or "chat:" + str(uuid4()),
+            extra_context=context,
+            event_id=event_id,
+        )
+        return "\n".join(delivered_outputs)
 
     async def _prepare_output(self, message: str, context: dict[str, Any]) -> str:
         registry = getattr(self.runtime.ai, "attachment_registry", None)
@@ -580,11 +615,6 @@ class ChiliarchService:
 
     async def _listen(self) -> None:
         while not self._stopping:
-            for event_id, task in list(self._delivery_tasks.items()):
-                if task.done():
-                    # 将落盘等异常交回渠道生命周期处理，避免后台任务静默丢失。
-                    task.result()
-                    self._delivery_tasks.pop(event_id)
             messages = await self.client.store.messages(
                 int(self.journal.data["cursor"]), 100
             )
@@ -611,22 +641,33 @@ class ChiliarchService:
         event_id = str(envelope.id)
         route = self._route_for(envelope)
         event = self.journal.data["events"].get(event_id)
+        should_notify_origin = bool(
+            envelope.type in {"agent.message", "collaboration.message"}
+            and route is not None
+            and route.get("notify", True)
+            and route["origin"].get("kind") != "logical"
+        )
         if event is None:
-            event = {
-                "seq": seq,
-                "envelope": importlib.import_module(
-                    "chiliarch.adapters.artifacts"
-                ).public_result(envelope.model_dump(mode="json")),
-                "state": "received",
-                "origin": route["origin"] if route else None,
-            }
-            if (
+            state = "received"
+            if envelope.type == "request.resolved":
+                state = "completed"
+            elif (
                 envelope.type == "agent.message"
                 and route is None
                 and not envelope.correlation_id
                 and not envelope.payload.get("metadata", {}).get("task_id")
             ):
-                event["state"] = "queued"
+                state = "queued"
+            elif should_notify_origin:
+                state = "notify_queued"
+            event = {
+                "seq": seq,
+                "envelope": importlib.import_module(
+                    "chiliarch.adapters.artifacts"
+                ).public_result(envelope.model_dump(mode="json")),
+                "state": state,
+                "origin": route["origin"] if route else None,
+            }
             await self.journal.put("events", event_id, event)
         if envelope.type == "request.resolved" and route:
             result = envelope.payload.get("result")
@@ -643,51 +684,20 @@ class ChiliarchService:
                     )
         if event["state"] == "queued":
             self._start_local(event_id)
+        elif event["state"] == "notify_queued":
+            self._start_origin_notification(event_id)
         elif event["state"] == "received":
-            event = {**event, "state": "processing", "delivery": "pending"}
-            await self.journal.put("events", event_id, event)
-            if route is None or route.get("notify", True):
-                await self._record_incoming(envelope, route)
-            if (
-                route
-                and route.get("notify", True)
-                and route["origin"].get("kind") != "logical"
-            ):
-                self._start_delivery(event_id, envelope)
+            if envelope.type == "request.resolved":
+                event = {**event, "state": "completed"}
+                await self.journal.put("events", event_id, event)
             else:
+                event = {**event, "state": "processing"}
+                await self.journal.put("events", event_id, event)
+                if route is None or route.get("notify", True):
+                    await self._record_incoming(envelope, route)
                 event["state"] = "completed"
                 await self.journal.put("events", event_id, event)
         await self.journal.update(lambda data: data.__setitem__("cursor", seq))
-
-    def _start_delivery(self, event_id: str, envelope: Any) -> None:
-        if event_id not in self._delivery_tasks and not self._stopping:
-            self._delivery_tasks[event_id] = asyncio.create_task(
-                self._deliver(event_id, envelope), name="chiliarch.reply." + event_id
-            )
-
-    async def _deliver(self, event_id: str, envelope: Any) -> None:
-        origin = self.journal.data["events"][event_id]["origin"]
-        lock = self._delivery_locks.setdefault(_origin_key(origin), asyncio.Lock())
-        async with lock:
-            address, _ = parse_delivery_address(origin.get("address"))
-            if address is not None and address.channel in {"qq", "group"}:
-                # 等待只占用当前原会话的投递任务，收件与其他渠道继续推进。
-                while not self.runtime.onebot.connection_status()["connected"]:
-                    await asyncio.sleep(_INBOX_POLL_SECONDS)
-            event = {
-                **self.journal.data["events"][event_id],
-                "state": "processing",
-                "delivery": "processing",
-            }
-            await self.journal.put("events", event_id, event)
-            try:
-                await self._notify(origin, self._incoming_text(envelope))
-                event["delivery"] = "delivered"
-            except Exception as exc:
-                event["delivery"] = "uncertain"
-                event["delivery_error"] = type(exc).__name__
-            event["state"] = "completed"
-            await self.journal.put("events", event_id, event)
 
     def _start_local(self, event_id: str) -> None:
         if event_id not in self._local_tasks and not self._stopping:
@@ -697,35 +707,152 @@ class ChiliarchService:
             self._local_tasks[event_id] = task
             task.add_done_callback(lambda done: self._local_tasks.pop(event_id, None))
 
-    async def _local_chat(self, event_id: str) -> None:
+    def _start_origin_notification(self, event_id: str) -> None:
+        if event_id not in self._local_tasks and not self._stopping:
+            task = asyncio.create_task(
+                self._notify_origin_ai(event_id), name="chiliarch.notify." + event_id
+            )
+            self._local_tasks[event_id] = task
+            task.add_done_callback(lambda done: self._local_tasks.pop(event_id, None))
+
+    async def _run_event_task(
+        self,
+        event_id: str,
+        handler: Callable[[Any], Awaitable[Any]],
+        *,
+        error_label: str,
+    ) -> None:
         event = dict(self.journal.data["events"][event_id])
         try:
             envelope = self._protocol.Envelope.model_validate(event["envelope"])
-            await self._chat(
-                "main",
-                str(envelope.payload["message"]),
-                correlation_id=envelope.id,
-                event_id=event_id,
-            )
+            await handler(envelope)
             event["state"] = "completed"
         except asyncio.CancelledError:
-            # 尚未获得容量的消息仍为 queued，可在下次启动处理。
+            # 尚未获得容量的消息仍为排队态，可在下次启动处理。
             state = self.journal.data["events"][event_id]["state"]
             event["state"] = "interrupted" if state == "processing" else state
             raise
         except Exception as exc:
             event["state"] = "failed"
             event["error"] = type(exc).__name__
-            logger.warning("[chiliarch] 普通聊天失败: %s", type(exc).__name__)
+            logger.warning("[chiliarch] %s失败: %s", error_label, type(exc).__name__)
         finally:
             await self.journal.put("events", event_id, event)
 
+    async def _local_chat(self, event_id: str) -> None:
+        await self._run_event_task(
+            event_id,
+            lambda envelope: self._chat(
+                "main",
+                str(envelope.payload["message"]),
+                correlation_id=envelope.id,
+                event_id=event_id,
+            ),
+            error_label="普通聊天",
+        )
+
+    async def _notify_origin_ai(self, event_id: str) -> None:
+        async def run(envelope: Any) -> None:
+            origin = self.journal.data["events"][event_id].get("origin") or {}
+            text, instruction = self._build_origin_notification(envelope, origin)
+            send_output: Callable[[str], Awaitable[None]] | None = None
+            if origin.get("kind") == "webui":
+                conversation_id = str(origin.get("conversation_id") or "")
+
+                async def send_webui_output(message: str) -> None:
+                    store = getattr(self.runtime, "webchat_store", None)
+                    if store is None:
+                        raise RuntimeError("WebUI 会话存储暂不可用，回信已保留")
+                    if await store.get_conversation(conversation_id) is None:
+                        raise ValueError("原 WebUI 会话已删除")
+                    await store.append_message(
+                        conversation_id,
+                        role="bot",
+                        text_content=message,
+                        display_name="Bot",
+                        user_name="Bot",
+                    )
+
+                send_output = send_webui_output
+
+            context = {
+                "logical_identity": LOGICAL_IDENTITY,
+                "logical_conversation_id": "main",
+                "chiliarch_task_id": None,
+                "chiliarch_origin_notification": True,
+                "chiliarch_origin": dict(origin),
+            }
+            await self._run_logical_turn(
+                "main",
+                text,
+                send_output=send_output,
+                active_id="notify:" + event_id,
+                extra_context=context,
+                event_id=event_id,
+                location="程序内协作通知",
+                instruction=instruction,
+                deliver_final_output=False,
+            )
+
+        await self._run_event_task(
+            event_id,
+            run,
+            error_label="程序内回信通知",
+        )
+
+    @staticmethod
+    def _build_origin_notification(
+        envelope: Any, origin: dict[str, Any]
+    ) -> tuple[str, str]:
+        source = (
+            envelope.payload.get("sender_agent_id")
+            or envelope.payload.get("sender_role")
+            or "总管"
+        )
+        kind_label = (
+            "同伴协作消息"
+            if envelope.type == "collaboration.message"
+            else "总管协作回信"
+        )
+        meta_parts = [f"消息类型：{kind_label}", f"来源：{source}"]
+        if channel_id := envelope.payload.get("channel_id"):
+            meta_parts.append(f"频道ID：{channel_id}")
+        if message_id := envelope.payload.get("message_id"):
+            meta_parts.append(f"消息ID：{message_id}")
+        if reply_to := envelope.payload.get("reply_to"):
+            meta_parts.append(f"回复引用：{reply_to}")
+        if origin.get("kind") == "webui":
+            conv_id = str(origin.get("conversation_id") or "")
+            meta_parts.append(f"关联原会话：WebUI ({conv_id})")
+            reply_rule = (
+                f"若确需向原 WebUI 会话（{conv_id}）汇报结果，请调用不带 address 参数的 "
+                "send_message 用自然语言转达；"
+            )
+        else:
+            address = str(origin.get("address") or "")
+            meta_parts.append(f"关联原会话：{address}")
+            reply_rule = (
+                f"若确需向原会话（{address}）汇报结果，请显式调用 "
+                f'send_message(address="{address}", message="...") 用自然语言转达；'
+            )
+        body = str(envelope.payload.get("message", ""))
+        text = (
+            "[程序内 chiliarch 回信通知]\n"
+            + "\n".join(meta_parts)
+            + f"\n正文：\n{body}"
+        )
+        instruction = (
+            "这是一条程序内自动送达的 chiliarch 协作回信通知（并非总管直接面聊）。"
+            "禁止直接把原始通知模板或未加工的系统前缀转发给真实用户。"
+            "协作材料保留其真实来源；不要把其他 agent 的自述当成当前用户的经历。"
+            + reply_rule
+            + "若需继续在 chiliarch 与对端沟通，请显式调用 chiliarch.call；"
+            "若无需向原会话汇报，请直接调用 end(force=true) 静默结束，不要打扰原会话。"
+        )
+        return text, instruction
+
     @staticmethod
     def _incoming_text(envelope: Any) -> str:
-        if envelope.type == "request.resolved":
-            return "[chiliarch 请求结果]\n" + json.dumps(
-                envelope.payload, ensure_ascii=False
-            )
         source = (
             envelope.payload.get("sender_agent_id")
             or envelope.payload.get("sender_role")
@@ -756,33 +883,6 @@ class ChiliarchService:
             user_name="chiliarch 协作资料",
             message_id=f"msg_chiliarch_{_key(str(envelope.id))}",
         )
-
-    async def _notify(self, origin: dict[str, Any], message: str) -> None:
-        if origin["kind"] == "webui":
-            store = getattr(self.runtime, "webchat_store", None)
-            if store is None:
-                raise RuntimeError("WebUI 会话存储暂不可用，回信已保留")
-            if await store.get_conversation(origin["conversation_id"]) is None:
-                raise ValueError("原 WebUI 会话已删除")
-            await store.append_message(
-                origin["conversation_id"],
-                role="bot",
-                text_content=message,
-                display_name="Bot",
-                user_name="Bot",
-            )
-            return
-        address, error = parse_delivery_address(origin.get("address"))
-        if address is None or error:
-            raise ValueError("原会话地址无效")
-        cfg = self.runtime.config_getter()
-        if address.channel == "group":
-            allowed = cfg.is_group_allowed(address.target_id)
-        else:
-            allowed = cfg.is_private_allowed(address.target_id)
-        if not allowed:
-            raise PermissionError("原聊天当前被访问控制拦截，回信已保留")
-        await self.runtime.sender.send_address_message(address, message)
 
     async def invoke(
         self, action: str, arguments: dict[str, Any], context: dict[str, Any]
