@@ -230,14 +230,13 @@ class ChiliarchService:
                     and event["seq"] <= self.journal.data["cursor"]
                 ):
                     envelope = self._protocol.Envelope.model_validate(event["envelope"])
-                    origin = event.get("origin")
                     if envelope.type == "request.resolved":
                         await self.journal.put(
                             "events",
                             event_id,
                             {**event, "state": "completed"},
                         )
-                    elif isinstance(origin, dict) and origin.get("kind") != "logical":
+                    elif envelope.type in {"agent.message", "collaboration.message"}:
                         await self.journal.put(
                             "events",
                             event_id,
@@ -641,12 +640,6 @@ class ChiliarchService:
         event_id = str(envelope.id)
         route = self._route_for(envelope)
         event = self.journal.data["events"].get(event_id)
-        should_notify_origin = bool(
-            envelope.type in {"agent.message", "collaboration.message"}
-            and route is not None
-            and route.get("notify", True)
-            and route["origin"].get("kind") != "logical"
-        )
         if event is None:
             state = "received"
             if envelope.type == "request.resolved":
@@ -658,7 +651,9 @@ class ChiliarchService:
                 and not envelope.payload.get("metadata", {}).get("task_id")
             ):
                 state = "queued"
-            elif should_notify_origin:
+            elif envelope.type in {"agent.message", "collaboration.message"} and (
+                route is None or route.get("notify", True)
+            ):
                 state = "notify_queued"
             event = {
                 "seq": seq,
@@ -828,12 +823,18 @@ class ChiliarchService:
                 f"若确需向原 WebUI 会话（{conv_id}）汇报结果，请调用不带 address 参数的 "
                 "send_message 用自然语言转达；"
             )
-        else:
-            address = str(origin.get("address") or "")
+        elif origin.get("kind") == "physical" and origin.get("address"):
+            address = str(origin["address"])
             meta_parts.append(f"关联原会话：{address}")
             reply_rule = (
                 f"若确需向原会话（{address}）汇报结果，请显式调用 "
                 f'send_message(address="{address}", message="...") 用自然语言转达；'
+            )
+        else:
+            meta_parts.append("关联原会话：chiliarch 程序内协作")
+            reply_rule = (
+                "若需向特定 QQ/群聊用户转达，可显式调用 "
+                'send_message(address="...", message="...")；'
             )
         body = str(envelope.payload.get("message", ""))
         text = (
@@ -847,7 +848,7 @@ class ChiliarchService:
             "协作材料保留其真实来源；不要把其他 agent 的自述当成当前用户的经历。"
             + reply_rule
             + "若需继续在 chiliarch 与对端沟通，请显式调用 chiliarch.call；"
-            "若无需向原会话汇报，请直接调用 end(force=true) 静默结束，不要打扰原会话。"
+            "若无需回复或汇报，请直接调用 end(force=true) 静默结束，不要打扰原会话。"
         )
         return text, instruction
 

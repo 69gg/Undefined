@@ -835,8 +835,10 @@ async def test_request_pending_keeps_id_and_origin_scope(
     assert resolved["request_id"] == rid
 
 
-async def test_peer_message_does_not_wake_local_ai(channel: ChiliarchService) -> None:
-    await deliver(
+async def test_peer_message_always_notifies_ai_without_route_or_with_logical_origin(
+    channel: ChiliarchService,
+) -> None:
+    unrouted = await deliver(
         channel,
         "collaboration.message",
         {
@@ -844,16 +846,92 @@ async def test_peer_message_does_not_wake_local_ai(channel: ChiliarchService) ->
             "sender_agent_id": "peer",
             "sender_role": "agent",
             "recipient_agent_id": "agent-test",
-            "message": "我的情况",
-            "wake": True,
+            "message": "主动发来的协作消息",
+            "wake": False,
             "sequence": 1,
         },
     )
-    await eventually(lambda: bool(channel.journal.data["events"]))
-    await asyncio.sleep(0.05)
-    assert not channel.runtime.ai.calls
-    history = await channel.history.get_conversation("main")
-    assert history and "peer" in history["messages"][0]["message"]
+    await eventually(
+        lambda: (
+            channel.journal.data["events"].get(unrouted.id, {}).get("state")
+            == "completed"
+        )
+    )
+    assert len(channel.runtime.ai.calls) == 1
+    first_call = channel.runtime.ai.calls[0]
+    assert first_call["context"]["chiliarch_origin_notification"] is True
+    assert "peer" in first_call["question"]
+    assert "主动发来的协作消息" in first_call["question"]
+    assert 'address=""' not in first_call["question"]
+
+    logical_ctx = {
+        "logical_identity": "chiliarch_main",
+        "logical_conversation_id": "main",
+    }
+    sent = await channel.invoke(
+        "send_peer_message",
+        {
+            "recipient_agent_id": "peer",
+            "message": "回信确认",
+            "client_request_id": "logical-peer-msg",
+        },
+        logical_ctx,
+    )
+    await deliver(
+        channel,
+        "request.resolved",
+        {
+            "request_id": sent["request_id"],
+            "status": "approved",
+            "result": {"message": {"id": "logical-msg-1"}},
+        },
+        correlation_id=sent["request_id"],
+    )
+    routed_logical = await deliver(
+        channel,
+        "collaboration.message",
+        {
+            "message_id": "peer-reply-logical",
+            "sender_agent_id": "peer",
+            "sender_role": "agent",
+            "recipient_agent_id": "agent-test",
+            "message": "继续追问的问题",
+            "reply_to": "logical-msg-1",
+            "wake": False,
+            "sequence": 2,
+        },
+    )
+    await eventually(
+        lambda: (
+            channel.journal.data["events"].get(routed_logical.id, {}).get("state")
+            == "completed"
+        )
+    )
+    assert len(channel.runtime.ai.calls) == 2
+    second_call = channel.runtime.ai.calls[1]
+    assert second_call["context"]["chiliarch_origin"]["kind"] == "logical"
+    assert "继续追问的问题" in second_call["question"]
+    assert 'address=""' not in second_call["question"]
+
+    logical_contact = await channel.invoke(
+        "contact",
+        {"message": "逻辑会话问总管", "client_request_id": "logical-contact"},
+        logical_ctx,
+    )
+    supervisor_reply = await deliver(
+        channel,
+        "agent.message",
+        {"message": "总管在逻辑路由下的回信"},
+        correlation_id=logical_contact["message_id"],
+    )
+    await eventually(
+        lambda: (
+            channel.journal.data["events"].get(supervisor_reply.id, {}).get("state")
+            == "completed"
+        )
+    )
+    assert len(channel.runtime.ai.calls) == 3
+    assert "总管在逻辑路由下的回信" in channel.runtime.ai.calls[2]["question"]
 
 
 async def test_restart_marks_running_work_interrupted_and_owner_exclusive(
