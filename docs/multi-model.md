@@ -1,36 +1,42 @@
-# 多模型池功能
+<p align="center">
+  <a href="multi-model.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="multi-model.zh-CN.md">简体中文</a></sub>
+</p>
 
-## 功能概述
+# Multi-Model Pool
 
-- **Chat 模型池（私聊）**：轮询/随机自动切换，或在私聊中通过「选X」指定模型
-- **Agent 模型池**：按策略（轮询/随机）自动分配，无需用户干预
+## Overview
 
-> 仅私聊支持用户手动切换 Chat 模型；群聊始终使用主模型。
+- **Chat Model Pool (Private Chat)**: Automatically switches via round-robin/random, or lets users pick a specific model in private chat using `选X`
+- **Agent Model Pool**: Automatically assigns models by strategy (round-robin/random) without user intervention
 
-## 配置方式
+> Manual Chat model switching is supported only in private chat; group chats always use the primary model.
 
-### 方式一：WebUI
+## Configuration Methods
 
-启动 `uv run Undefined-webui`，登录后进入「配置修改」页：
+### Method 1: WebUI
 
-- **全局开关**：`features` → `pool_enabled` 设为 `true`
-- **Chat 模型池**：`models` → `chat` → `pool`，设置 `enabled`、`strategy`，在 `models` 列表中添加/移除条目
-- **Agent 模型池**：`models` → `agent` → `pool`，同上
+Start `uv run Undefined-webui`, log in, and go to the Configuration Editor page:
 
-每次修改自动保存并热更新，无需重启。
+- **Global Switch**: Set `features` → `pool_enabled` to `true`
+- **Chat Model Pool**: `models` → `chat` → `pool`, set `enabled` and `strategy`, and add/remove entries in the `models` list
+- **Agent Model Pool**: `models` → `agent` → `pool`, same as above
 
-### 方式二：直接编辑 config.toml
+Every edit auto-saves and hot-reloads without restarting.
 
-## 配置
+### Method 2: Edit `config.toml` Directly
 
-### 1. 全局开关
+## Configuration
+
+### 1. Global Switch
 
 ```toml
 [features]
-pool_enabled = true  # 默认 false，需显式开启
+pool_enabled = true  # Default false; must be enabled explicitly
 ```
 
-### 2. Chat 模型池
+### 2. Chat Model Pool
 
 ```toml
 [models.chat.pool]
@@ -46,8 +52,8 @@ thinking_param_enabled = true
 thinking_enabled = true
 thinking_include_budget = false  # adaptive thinking
 reasoning_content_replay = true
-# 其他字段（max_tokens、thinking_param_enabled、reasoning_*、stream_enabled 等）可选，缺省继承主模型
-# Anthropic Messages 要求 max_tokens 为正整数
+# Other fields (max_tokens, thinking_param_enabled, reasoning_*, stream_enabled, etc.) are optional and inherit from the primary model when omitted
+# Anthropic Messages requires max_tokens to be a positive integer
 
 [[models.chat.pool.models]]
 model_name = "deepseek-chat"
@@ -56,7 +62,7 @@ api_key = "sk-ds-xxx"
 api_mode = "openai.chat_completions"
 ```
 
-### 3. Agent 模型池
+### 3. Agent Model Pool
 
 ```toml
 [models.agent.pool]
@@ -71,29 +77,29 @@ api_mode = "anthropic.messages"
 reasoning_content_replay = true
 ```
 
-`thinking_param_enabled` 默认 `true`。将某个池条目设为 `false` 只会禁止该条目根据 `thinking_enabled` 自动发送顶层 `thinking`，不会关闭 `reasoning_effort`，也不会覆盖调用方显式提供的 `thinking`。
+`thinking_param_enabled` defaults to `true`. Setting it to `false` on a pool entry only suppresses automatically sending top-level `thinking` based on `thinking_enabled`; it does not disable `reasoning_effort`, nor does it override an explicit `thinking` parameter provided by the caller.
 
-### strategy 说明
+### `strategy` Options
 
-| 值 | 行为 |
-|----|------|
-| `default` | 只使用主模型，忽略池中模型 |
-| `round_robin` | 按顺序轮流使用池中模型 |
-| `random` | 每次随机选择池中模型 |
+| Value | Behavior |
+|-------|----------|
+| `default` | Uses only the primary model, ignoring models in the pool |
+| `round_robin` | Cycles through pool models sequentially |
+| `random` | Randomly picks a pool model on each request |
 
-> `pool.models` 中只有 `model_name` 必填，其余字段缺省时继承主模型配置。每个条目均可独立设置 `api_mode`、完整 `thinking_*` / `reasoning_*`、`reasoning_content_replay`、Responses 兼容开关、`stream_enabled` 与 `request_params`。
+> Only `model_name` is required in `pool.models`; all other fields inherit from the primary model configuration when omitted. Each entry can independently configure `api_mode`, full `thinking_*` / `reasoning_*`, `reasoning_content_replay`, Responses compatibility flags, `stream_enabled`, and `request_params`.
 
-`max_tokens` 也会按条目独立继承或覆盖。OpenAI 模式下，显式设为 `0` 或负数会保留该值，并在实际请求中省略 token 上限字段；Anthropic Messages 要求为正整数，非正数会在请求发出前报错。
+`max_tokens` is also inherited or overridden per entry. In OpenAI mode, explicitly setting `0` or a negative value preserves that value and omits the token limit field from actual requests; Anthropic Messages requires a positive integer and raises an error before sending if non-positive.
 
-## 私聊使用方法
+## Private Chat Usage
 
-### 自动轮换
+### Automatic Rotation
 
-配置 `strategy = "round_robin"` 或 `"random"` 后，私聊请求会自动在池中模型间切换，无需任何操作。
+Once `strategy = "round_robin"` or `"random"` is configured, private chat requests automatically rotate across pool models without any user action.
 
-### 手动指定模型（私聊）
+### Manual Model Selection (Private Chat)
 
-1. 私聊发送 `/compare <问题>` 或 `/pk <问题>`，bot 并发请求所有模型并编号返回：
+1. Send `/compare <question>` or `/pk <question>` in private chat, and the bot concurrently queries all models and returns numbered results:
 
 ```
 你: /compare 写一首关于春天的诗
@@ -115,35 +121,35 @@ bot:
 回复「选X」可切换到该模型并继续对话
 ```
 
-2. 5 分钟内回复 `选2`，后续私聊固定使用第 2 个模型继续对话。
+2. Reply `选2` within 5 minutes, and subsequent private chat turns stick to model #2.
 
-3. 偏好持久化保存在 `data/model_preferences.json`，重启后保留。
+3. Preferences are persisted in `data/model_preferences.json` and preserved across restarts.
 
-## 开关层级
+## Switch Hierarchy
 
 ```
-features.pool_enabled        ← 全局总开关（false 时完全不生效）
-  └─ models.chat.pool.enabled   ← Chat 模型池开关
-  └─ models.agent.pool.enabled  ← Agent 模型池开关
+features.pool_enabled        ← Global master switch (when false, completely inactive)
+  └─ models.chat.pool.enabled   ← Chat model pool switch
+  └─ models.agent.pool.enabled  ← Agent model pool switch
 ```
 
-## 注意事项
+## Notes
 
-- 不同模型使用独立队列，互不影响
-- 所有模型的 Token 使用均会被统计
-- 「选X」状态 5 分钟后过期
-- 群聊不受多模型池影响，始终使用主模型
-- 主模型和池内模型共用主 Chat 响应解析链；SDK、CoT 和服务商把工具调用写入普通 `content` 时的容错规则见 [模型 API 与兼容层](model-compatibility.md)。
+- Different models use separate queues and do not interfere with one another
+- Token usage is tracked across all models
+- The `选X` selection state expires after 5 minutes
+- Group chats are unaffected by the multi-model pool and always use the primary model
+- Both the primary model and pool models share the main Chat response parsing chain; for tolerance rules when SDKs, CoT, or providers place tool calls inside ordinary `content`, see [Model API & Compatibility Layer](model-compatibility.md).
 
-## 代码结构
+## Code Structure
 
-| 文件 | 职责 |
-|------|------|
-| `config/models.py` | `ModelPool`, `ModelPoolEntry` 数据类 |
-| `config/loader.py` | 解析 pool 配置，字段缺省继承主模型 |
-| `ai/model_selector.py` | 纯选择逻辑：策略、偏好存储、compare 状态 |
-| `services/model_pool.py` | 私聊交互服务：`/compare`、「选X」、`select_chat_config` |
-| `services/coordinator/` | 持有 `ModelPoolService`，私聊队列投递时选模型 |
-| `handlers.py` | 私聊消息委托给 `model_pool.handle_private_message()` |
-| `skills/agents/runner.py` | Agent 执行时调用 `model_selector.select_agent_config()` |
-| `utils/queue_intervals.py` | 注册 pool 模型的队列间隔 |
+| File | Responsibility |
+|------|----------------|
+| `config/models.py` | `ModelPool` and `ModelPoolEntry` dataclasses |
+| `config/loader.py` | Parses pool config, inheriting omitted fields from the primary model |
+| `ai/model_selector.py` | Pure selection logic: strategies, preference storage, compare state |
+| `services/model_pool.py` | Private chat interaction service: `/compare`, `选X`, `select_chat_config` |
+| `services/coordinator/` | Holds `ModelPoolService`, selects models during private queue dispatch |
+| `handlers.py` | Delegates private messages to `model_pool.handle_private_message()` |
+| `skills/agents/runner.py` | Calls `model_selector.select_agent_config()` during Agent execution |
+| `utils/queue_intervals.py` | Registers queue dispatch intervals for pool models |

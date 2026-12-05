@@ -1,32 +1,38 @@
-# Python 库 API 参考
+<p align="center">
+  <a href="python-api.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="python-api.zh-CN.md">简体中文</a></sub>
+</p>
 
-Undefined 可作为 Python 库嵌入到其他应用、脚本或测试环境中，复用配置系统、AI 客户端、Skills 注册表、认知记忆、知识库等组件，而无需启动完整的 QQ Bot CLI。
+# Python Library API Reference
 
-> CLI 入口（`Undefined` / `Undefined-webui`）行为不变；库嵌入路径与 CLI 启动链隔离。详见 [配置详解 — 库嵌入配置](configuration.md#2-库嵌入配置)。
+Undefined can be embedded as a Python library into other applications, scripts, or test environments to reuse the configuration system, AI client, Skills registries, cognitive memory, knowledge base, and other components without starting the full QQ Bot CLI.
+
+> CLI entrypoints (`Undefined` / `Undefined-webui`) remain unchanged; the library embedding path is isolated from the CLI startup chain. See [Configuration Reference — Library Embedding](configuration.md#2-library-embedded-configuration).
 
 ---
 
-## 安装
+## Installation
 
 ```bash
-# 源码开发
+# Source development
 uv sync
 
-# 或 PyPI 包
+# Or PyPI package
 pip install Undefined-bot
 ```
 
-Python 版本要求：`3.11` ~ `3.13`。
+Supported Python versions: `3.11` ~ `3.13`.
 
-包内附带 [`py.typed`](../src/Undefined/py.typed) 标记，mypy / Pyright / IDE 可直接消费类型信息。
+The package includes a [`py.typed`](../src/Undefined/py.typed) marker so mypy, Pyright, and IDEs consume type annotations directly.
 
 ---
 
-## 推荐 import 路径
+## Recommended Import Paths
 
-### 根包（`stable`，lazy re-export）
+### Root Package (`stable`, lazy re-export)
 
-以下符号承诺通过 `from Undefined import …` 长期稳定（完整清单见下文 [公共 API 符号表](#公共-api-符号表)）：
+The following symbols are guaranteed to remain stable via `from Undefined import …` (see the full list in [Public API Symbol Table](#public-api-symbol-table) below):
 
 ```python
 from Undefined import (
@@ -49,12 +55,12 @@ from Undefined import (
 )
 ```
 
-根包符号与 [公共 API 符号表](#公共-api-符号表) 一致；若需更细粒度导入，可使用下方子包路径，二者语义等价。
+Root-package symbols match the [Public API Symbol Table](#public-api-symbol-table); if you prefer more granular imports, you may use the subpackage paths below—both are semantically identical.
 
-### 子包（`stable` / `subpackage`）
+### Subpackages (`stable` / `subpackage`)
 
-| 稳定性 | 模块 | 常用符号 |
-|--------|------|----------|
+| Stability | Module | Common Symbols |
+|-----------|--------|----------------|
 | stable | `Undefined.config` | `Config`, `get_config`, `set_config`, `ConfigBuilder`, `ChatModelConfig`, `VisionModelConfig`, … |
 | stable | `Undefined.ai` | `AIClient` |
 | stable | `Undefined.skills` | `ToolRegistry`, `AgentRegistry`, `PipelineRegistry` |
@@ -67,9 +73,9 @@ from Undefined import (
 | subpackage | `Undefined.skills.anthropic_skills` | `AnthropicSkillRegistry` |
 | subpackage | `Undefined.mcp` | `MCPToolRegistry`, `MCPToolSetRegistry` |
 
-### 向后兼容 import 路径
+### Backward-Compatible Import Paths
 
-拆分后下列 import 路径仍可用（指向子包公开 API，而非并列的 `.py` 单文件）：
+After module splitting, the following import paths remain valid (pointing to the subpackage public API rather than sibling single `.py` files):
 
 ```python
 from Undefined.config.loader import Config          # → Undefined.config.Config
@@ -82,42 +88,42 @@ from Undefined.memes.service import MemeService
 from Undefined.api.app import RuntimeAPIServer
 ```
 
-> **注意**：请勿在同名包目录旁保留完整 `.py` 副本（如 `handlers.py` + `handlers/`）。Python 只会加载包目录，并列单文件会成为不可达死代码；仓库通过 `tests/test_package_layout.py` 回归检测。
+> **Note**: Do not keep full `.py` copies alongside a package directory of the same name (e.g., `handlers.py` + `handlers/`). Python will only load the package directory, turning the sibling `.py` file into unreachable dead code; the repository enforces this via `tests/test_package_layout.py`.
 
-### 内部模块（不承诺稳定）
+### Internal Modules (No Stability Guarantee)
 
-以下模块**不会**进入根包 re-export，也不保证跨版本兼容：
+The following modules are **not** re-exported from the root package and are not guaranteed to remain compatible across versions:
 
 - `Undefined.main`, `Undefined.webui`, `Undefined.handlers`, `Undefined.onebot`
-- `Undefined.services` 下的运行时编排模块；`AICoordinator` 的唯一内部导入路径是 `Undefined.services.coordinator`，旧路径 `Undefined.services.ai_coordinator` 已移除
-- `Undefined.config.coercers`, `Undefined.config.parsers`（`Undefined.config.model_parsers` 仅保留兼容 re-export）
+- Runtime orchestration modules under `Undefined.services`; the sole internal import path for `AICoordinator` is `Undefined.services.coordinator` (the old `Undefined.services.ai_coordinator` path has been removed)
+- `Undefined.config.coercers`, `Undefined.config.parsers` (`Undefined.config.model_parsers` is kept solely as a compatibility re-export)
 - `Undefined.utils.io`, `Undefined.utils.paths`
 
-OneBot 内部时间解析提供两种约定：`parse_message_time(message)` 在无效时间上保留当前时间回退，适用于既有展示调用；`try_parse_message_time(message)` 返回 `datetime | None`，用于历史统计等必须区分未知时间的场景。二者均支持秒级、毫秒级及数值字符串时间戳；统计调用必须先排除 `None`，不能将其补为当前时间后计数或排序。
+Internal OneBot timestamp parsing provides two conventions: `parse_message_time(message)` retains the current-time fallback on invalid timestamps for existing display callers; `try_parse_message_time(message)` returns `datetime | None` for scenarios such as history statistics where unknown timestamps must be distinguished. Both support seconds, milliseconds, and numeric string timestamps; statistical callers must filter out `None` before counting or sorting rather than substituting the current time.
 
 ---
 
-## 配置 API
+## Configuration API
 
-库嵌入场景的核心入口是 `Config.from_mapping()` 与 opt-in 的 `set_config()`。
+The core entrypoints for library embedding are `Config.from_mapping()` and the opt-in `set_config()`.
 
-### 加载优先级
+### Loading Precedence
 
 ```
-Python 显式 mapping / override  >  config.toml  >  环境变量  >  代码默认值
+Explicit Python mapping / override  >  config.toml  >  Environment Variables  >  Code Defaults
 ```
 
-- `Config.from_mapping()` / `Config.builder()`：**不读取** `config.toml`、`config.local.json` 或 `.env`，适合测试与无文件部署；`[webui]` 与其余字段一样使用传入 mapping，显式超级管理员仍自动加入管理员列表。
-- `Config.load()`：从指定或 CWD 下的 `config.toml` 加载（CLI 路径）。
-- 环境变量仅在 TOML / mapping **未提供**对应项时兜底；详见 [配置详解 — 环境变量兜底](configuration.md#8-环境变量兜底迁移建议)。
+- `Config.from_mapping()` / `Config.builder()`: **Does not read** `config.toml`, `config.local.json`, or `.env`, making it ideal for tests and fileless deployments; `[webui]` uses the provided mapping just like all other fields, and an explicit superadmin is still automatically added to the admin list.
+- `Config.load()`: Loads from a specified path or `config.toml` under CWD (CLI path).
+- Environment variables serve as a fallback only when the corresponding item is **not provided** in TOML / mapping; see [Configuration Reference — Environment Variable Fallback](configuration.md#8-environment-variable-fallbacks-migration-guide).
 
-`Config.load(strict=False)` 只放宽必填项校验，文件的 TOML 语法、编码或读取错误仍会抛出 `ValueError`。`ConfigManager.reload()` 加载失败时保留原配置；订阅者应用失败会记录日志并保留变更，下次重载相同内容也会再次通知。运行时热更新应用函数会在完成其余同步步骤后汇报失败，后台失败同样会进入重试。
+`Config.load(strict=False)` relaxes only required-field validation; TOML syntax, encoding, or file read errors still raise `ValueError`. On reload failure, `ConfigManager.reload()` retains the previous configuration; if a subscriber fails to apply changes, it logs the error while keeping the updated config and will notify again on a subsequent reload of the same content. Runtime hot-reload applicator functions report failures after completing remaining synchronous steps, and background failures also enter retry.
 
-`WebUISettings.from_config(config, config_exists=...)` 从已验证的 Config 构建设置，不读文件；运行中的 WebUI 使用该入口刷新同一次重载的快照。`config_exists` 表示这份快照是否来自现存配置；显式或隐式的 `changeme` 都会标记为默认密码模式，禁止登录。独立 `load_webui_settings()` 保留首次启动的宽松解析和初始化默认值，不应拿它替代已验证的运行时快照。
+`WebUISettings.from_config(config, config_exists=...)` builds settings from an already-validated `Config` without reading files; a running WebUI uses this entrypoint to refresh the snapshot for the same reload. `config_exists` indicates whether the snapshot came from an existing configuration; either an explicit or implicit `changeme` flags default-password mode and blocks login. The standalone `load_webui_settings()` retains lenient parsing and initial defaults for first-time startup and must not be used in place of a validated runtime snapshot.
 
 ### `Config.from_mapping`
 
-从内存 dict 构建配置，结构与 `config.toml` 一致：
+Constructs configuration from an in-memory `dict` matching the structure of `config.toml`:
 
 ```python
 from Undefined.config import Config
@@ -144,17 +150,17 @@ cfg = Config.from_mapping(
             },
         },
     },
-    strict=False,  # 库嵌入 / 测试可放宽；生产 Bot 建议 strict=True
+    strict=False,  # Relaxed for library embedding / tests; strict=True recommended for production bots
 )
 
 print(cfg.chat_model.model_name)  # gpt-4o-mini
 ```
 
-`strict=True` 时缺失必填项（如 `onebot.ws_url`、各模型 `api_url` 等）会抛出异常；行为与 CLI 严格模式一致。
+With `strict=True`, missing required fields (such as `onebot.ws_url`, each model's `api_url`, etc.) raise an exception, matching CLI strict-mode behavior.
 
-### `OneBotClient` 文件传输依赖
+### `OneBotClient` File Transport Dependencies
 
-`OneBotClient(ws_url, token="", *, config_getter=None, file_transport=None)` 保留原有位置参数和发送返回值。未注入配置时本地文件默认使用 `local`，保持旧的本地路径发送行为；库嵌入需要 Stream 上传时可通过 `config_getter` 显式返回 `FileSendSettings("stream")`，运行中需要热更新则注入返回当前 `Config` 的函数：
+`OneBotClient(ws_url, token="", *, config_getter=None, file_transport=None)` preserves the original positional arguments and send return values. When no configuration is injected, local files default to `local`, preserving legacy local-path sending behavior; when embedded usage needs Stream uploads, pass a `config_getter` explicitly returning `FileSendSettings("stream")`, or inject a callable returning the current `Config` if hot reload at runtime is needed:
 
 ```python
 from Undefined.onebot import OneBotClient
@@ -162,17 +168,17 @@ from Undefined.onebot import OneBotClient
 client = OneBotClient(cfg.onebot_ws_url, cfg.onebot_token, config_getter=lambda: cfg)
 ```
 
-`OneBotFileTransport` 的 `chunk_size`、`timeout` 和 `store` 可用于测试注入，不是额外业务配置。URL 模式需要将同一客户端传入 `RuntimeAPIContext.onebot`，并显式启动 `RuntimeAPIServer`；服务会绑定客户端的临时文件存储与实际监听端口，OneBot 发送方法不会自动启动 Runtime。准备错误为 `FileTransferError`，含 `mode`、`stage`、`user_message` 与 `file_transfer_error` 标记；投递发出后结果未确认仍为 `OneBotDeliveryUncertainError`。详细模式与部署要求见 [配置说明](configuration.md#43-onebot-协议端连接)。
+`OneBotFileTransport`'s `chunk_size`, `timeout`, and `store` are intended for test injection rather than additional business configuration. URL mode requires passing the same client into `RuntimeAPIContext.onebot` and explicitly starting `RuntimeAPIServer`; the server binds to the client's temporary file store and actual listening port, and OneBot send methods do not start Runtime automatically. Preparation errors raise `FileTransferError` with `mode`, `stage`, `user_message`, and the `file_transfer_error` flag; unconfirmed outcomes after dispatch still raise `OneBotDeliveryUncertainError`. See [Configuration Reference](configuration.md#43-onebot-protocol-client-connection) for detailed modes and deployment requirements.
 
-### `OneBotClient` 关闭与重连
+### `OneBotClient` Shutdown & Reconnect
 
-`stop_accepting_messages()` 关闭新消息与通知事件入口，但保留已有 API 响应的处理，供已接收任务收尾；随后可用 `drain_message_tasks()` 等待这些任务完成。`disconnect()` 会先关闭新事件入口，再关闭 WebSocket 并取消、回收剩余消息任务，直接调用它也不会在断开期间新建消息任务。
+`stop_accepting_messages()` closes ingestion for new messages and notice events while keeping handling of existing API responses active so already-accepted tasks can wind down; `drain_message_tasks()` can then be awaited until those tasks finish. `disconnect()` closes the new-event gate first, then closes the WebSocket and cancels and reaps remaining message tasks; calling it directly will not spawn new message tasks during teardown either.
 
-`disconnect()` 用于终止当前客户端，后续启动应创建新的 `OneBotClient`。网络断线时，`run_with_reconnect()` 的自动重连路径不会调用 `disconnect()`，也不会关闭新事件入口。
+`disconnect()` terminates the current client instance; subsequent startups should create a new `OneBotClient`. On network disconnection, `run_with_reconnect()`'s auto-reconnect path neither calls `disconnect()` nor closes the new-event gate.
 
 ### `Config.builder`
 
-链式构建器，适合在 base mapping 上覆盖少量字段：
+Fluent builder suited for overriding a few fields on top of a base mapping:
 
 ```python
 cfg = (
@@ -183,9 +189,9 @@ cfg = (
 )
 ```
 
-### `set_config`（opt-in 单例注入）
+### `set_config` (Opt-in Singleton Injection)
 
-将已构建的 `Config` 注入全局单例，供 `get_config()` 与 `get_config_manager().load()` 读取：
+Injects an already-constructed `Config` into the global singleton for `get_config()` and `get_config_manager().load()`:
 
 ```python
 from Undefined.config import Config, get_config, get_config_manager, set_config
@@ -197,33 +203,33 @@ assert get_config(strict=False) is cfg
 assert get_config_manager().load(strict=False) is cfg
 ```
 
-**约束**：
+**Constraints**:
 
-- `set_config()` 仅供库嵌入 opt-in 使用；**CLI / WebUI 启动链不得调用**。
-- 未调用 `set_config()` 时，`get_config()` 仍走 CWD 下 `./config.toml`（与 CLI 行为一致）。
-- 注入后会同步 `ConfigManager` 缓存，库嵌入代码不应再混用独立的 `Config.load()` 实例。
+- `set_config()` is strictly for opt-in library embedding; **CLI / WebUI startup chains must never call it**.
+- When `set_config()` has not been called, `get_config()` continues to read `./config.toml` under CWD (matching CLI behavior).
+- Injecting updates the `ConfigManager` cache, so embedded code should not mix it with separate `Config.load()` instances.
 
-### 纯环境变量构建
+### Environment-Only Construction
 
-mapping 为空时，已注册的环境变量仍可兜底填充配置：
+When the mapping is empty, registered environment variables still act as fallbacks to populate configuration:
 
 ```python
 import os
 
 os.environ["ONEBOT_WS_URL"] = "ws://127.0.0.1:3001"
 os.environ["CHAT_MODEL_API_URL"] = "https://api.example/v1"
-# ... 其他必填 env
+# ... other required env vars
 
 cfg = Config.from_mapping({}, strict=False)
 ```
 
-完整 env 注册表见 [配置详解 §8](configuration.md#8-环境变量兜底迁移建议)。
+See [Configuration Reference §8](configuration.md#8-environment-variable-fallbacks-migration-guide) for the complete environment variable registry.
 
 ---
 
-## 典型嵌入示例
+## Typical Embedding Examples
 
-### 单元测试
+### Unit Testing
 
 ```python
 from Undefined.config import Config, set_config
@@ -235,7 +241,7 @@ def app_config():
     yield cfg
 ```
 
-### 脚本中复用 AIClient
+### Reusing `AIClient` in a Script
 
 ```python
 from Undefined.config import Config
@@ -243,10 +249,10 @@ from Undefined.ai.client import AIClient
 
 cfg = Config.from_mapping({...}, strict=False)
 client = AIClient(cfg)
-# 使用 client 发起 LLM 请求 …
+# Use client to issue LLM requests …
 ```
 
-### 挂载 Runtime API
+### Mounting the Runtime API
 
 ```python
 from Undefined.config import Config, set_config
@@ -259,37 +265,37 @@ server = RuntimeAPIServer(RuntimeAPIContext(...))
 
 ---
 
-## 公共 API 符号表
+## Public API Symbol Table
 
-根包与子包 `__all__` 中列出的符号为稳定面；semver minor 内不 breaking。
+Symbols listed in the root package and subpackage `__all__` exports form the stable surface and will not break within a semver minor release.
 
-### 根包 re-export（`stable`）
+### Root Package Re-exports (`stable`)
 
-| 符号 | 定义模块 | 说明 |
-|------|----------|------|
-| `__version__` | `Undefined` | 包版本 |
-| `Config` | `Undefined.config` | 应用配置 dataclass |
-| `get_config` | `Undefined.config` | 获取全局配置单例 |
-| `set_config` | `Undefined.config` | opt-in 注入 Config（CLI 不调用） |
-| `Config.builder` | `Undefined.config` | 链式配置构建器 |
-| `Config.from_mapping` | `Undefined.config` | 从 dict 构建配置 |
-| `AIClient` | `Undefined.ai` | LLM 请求客户端 |
-| `ToolRegistry` | `Undefined.skills` | 工具注册表 |
-| `AgentRegistry` | `Undefined.skills` | Agent 注册表 |
-| `PipelineRegistry` | `Undefined.skills` | 自动处理管线注册表 |
-| `BaseRegistry` | `Undefined.skills.registry` | 注册表基类 |
-| `AnthropicSkillRegistry` | `Undefined.skills.anthropic_skills` | Anthropic Skills 注册表 |
-| `CognitiveService` | `Undefined.cognitive` | 认知记忆服务 |
-| `KnowledgeManager` | `Undefined.knowledge` | 本地知识库管理 |
-| `MemeService` | `Undefined.memes` | 表情包库服务 |
-| `AttachmentRegistry` | `Undefined.attachments` | 附件 UID 登记 |
-| `RuntimeAPIServer` | `Undefined.api` | 主进程 Runtime API 服务 |
-| `RuntimeAPIContext` | `Undefined.api` | Runtime API 运行时上下文 |
+| Symbol | Defining Module | Description |
+|--------|-----------------|-------------|
+| `__version__` | `Undefined` | Package version |
+| `Config` | `Undefined.config` | Application configuration dataclass |
+| `get_config` | `Undefined.config` | Retrieve the global config singleton |
+| `set_config` | `Undefined.config` | Opt-in Config injection (never called by CLI) |
+| `Config.builder` | `Undefined.config` | Fluent config builder |
+| `Config.from_mapping` | `Undefined.config` | Build config from a dict |
+| `AIClient` | `Undefined.ai` | LLM request client |
+| `ToolRegistry` | `Undefined.skills` | Tool registry |
+| `AgentRegistry` | `Undefined.skills` | Agent registry |
+| `PipelineRegistry` | `Undefined.skills` | Auto-processing pipeline registry |
+| `BaseRegistry` | `Undefined.skills.registry` | Base registry class |
+| `AnthropicSkillRegistry` | `Undefined.skills.anthropic_skills` | Anthropic Skills registry |
+| `CognitiveService` | `Undefined.cognitive` | Cognitive memory service |
+| `KnowledgeManager` | `Undefined.knowledge` | Local knowledge base manager |
+| `MemeService` | `Undefined.memes` | Meme library service |
+| `AttachmentRegistry` | `Undefined.attachments` | Attachment UID registry |
+| `RuntimeAPIServer` | `Undefined.api` | Main-process Runtime API server |
+| `RuntimeAPIContext` | `Undefined.api` | Runtime API execution context |
 
-### 子包公开面
+### Subpackage Public Surface
 
-| 包 | 稳定性 | 符号 |
-|----|--------|------|
+| Package | Stability | Symbols |
+|---------|-----------|---------|
 | `Undefined.config` | stable | `Config`, `get_config`, `get_config_manager`, `set_config`, `WebUISettings`, `load_webui_settings`, `ChatModelConfig`, `VisionModelConfig`, `SecurityModelConfig`, `APIConfig`, `AgentModelConfig`, `EmbeddingModelConfig`, `GrokModelConfig`, `RerankModelConfig`, `ModelPool`, `ModelPoolEntry`, `MemeConfig`, `MessageBatcherConfig`, `RenderCacheConfig` |
 | `Undefined.ai` | stable | `AIClient` |
 | `Undefined.skills` | stable | `ToolRegistry`, `AgentRegistry`, `PipelineRegistry` |
@@ -303,13 +309,13 @@ server = RuntimeAPIServer(RuntimeAPIContext(...))
 | `Undefined.api` | stable | `RuntimeAPIServer`, `RuntimeAPIContext` |
 | `Undefined.mcp` | subpackage | `MCPToolRegistry`, `MCPToolSetRegistry` |
 
-`ProfileStorage` 的所有读写、历史版本和合并锁操作只接受 `user` / `group` 实体类型，以及非空的单层实体 ID（不接受路径分隔符、`.` / `..` 或 Windows 盘符）。侧写文件与历史版本解析符号链接后必须仍位于 `base_path` 内，否则抛出 `ValueError`；路径解析与文件访问一起在线程中执行，避免阻塞事件循环。Runtime 的侧写查询接口将这类错误转换为 HTTP 400。
+All read, write, revision-history, and merge-lock operations on `ProfileStorage` accept only `user` / `group` entity types and non-empty single-segment entity IDs (rejecting path separators, `.` / `..`, or Windows drive letters). After resolving symlinks, profile files and revision history paths must remain inside `base_path`, otherwise `ValueError` is raised; path resolution and file I/O run together on worker threads so the event loop is not blocked. Runtime's profile query endpoint translates such errors into HTTP 400.
 
 ---
 
-## 相关文档
+## Related Documentation
 
-- [配置详解](configuration.md) — TOML 字段、热更新、库嵌入（§2）、环境变量全表（§8）
-- [安装与部署](deployment.md) — CLI 部署与库嵌入交叉引用
-- [Runtime API / OpenAPI](openapi.md) — HTTP 集成
-- [开发者与拓展中心](development.md) — 源码结构与自检命令
+- [Configuration Reference](configuration.md) — TOML fields, hot reload, library embedding (§2), full environment variable table (§8)
+- [Installation & Deployment](deployment.md) — CLI deployment and library embedding cross-reference
+- [Runtime API / OpenAPI](openapi.md) — HTTP integration
+- [Development & Extension Hub](development.md) — Source tree and self-check commands

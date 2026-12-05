@@ -1,68 +1,74 @@
-# 全局表情包库 (Memes)
+<p align="center">
+  <a href="memes.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="memes.zh-CN.md">简体中文</a></sub>
+</p>
 
-Undefined 平台自 3.3.0 版本起内置了强大的**全局表情包库**功能。该功能能够自动捕捉聊天中的图片、进行多模态模型判定与解析、并将其向量化归档，从而赋予 AI 在后续对话中“信手拈来”发送表情包的能力。
+# Global Meme Library (Memes)
 
-## 工作原理与两阶段处理管线
+Since version 3.3.0, the Undefined platform includes a built-in **Global Meme Library**. It automatically captures images from chats, judges and analyzes them via multimodal models, and archives them as vectors—giving the AI the ability to send fitting memes effortlessly in subsequent conversations.
 
-此功能核心是一个无阻塞的异步多模态处理管线（MemeWorker）：
+## How It Works & Two-Stage Processing Pipeline
 
-1. **自动提取与去重**：
-   收到图片消息时，系统后台自动将其投入去重队列，通过内容哈希判定该图是否已经入库。
+At its core is a non-blocking, asynchronous multimodal processing pipeline (`MemeWorker`):
 
-2. **第一阶段 - 属性判定 (Judge)**：
-   提交给视觉模型（通过 `judge_meme_image.txt` 提示词）分析图片本质。如果图片只是普通的自拍、系统截图或者无法表现梗（Meme）的内容，流程将在此终止。
-   对于 GIF 动图，系统可根据配置（网格拼接或多张多帧）进行抽帧重组以提供更连贯的视觉上下文。若在此交互期间遇到暂时的网络错误或接口报错，处理管线会自动重试，确保判定过程的高可用性。
+1. **Automatic Extraction & Deduplication**:
+   When an image message arrives, the system automatically places it into a deduplication queue in the background and checks via content hash whether the image is already stored.
 
-3. **第二阶段 - 语义解析 (Describe)**：
-   对于被判定为表情包的图片，模型会进一步（通过 `describe_meme_image.txt` 提示词）提取：
-   - 图片的关键视觉元素与构图。
-   - 隐喻、情感与适合的回复语境。
-   - 高质量的搜索标签（Tags）。
-   同样，该阶段依然享有自动重试逻辑保护，从而保障长流程分析和描述内容的成功入库。
+2. **Stage 1 - Classification (Judge)**:
+   Submits the image to a vision model (using the `judge_meme_image.txt` prompt) to evaluate its nature. If the image is just an ordinary selfie, a system screenshot, or something that cannot convey a meme, the pipeline stops here.
+   For animated GIFs, the system can extract and reassemble frames according to configuration (grid stitching or multiple individual frames) to provide more coherent visual context. If transient network or API errors occur during this interaction, the pipeline automatically retries to ensure high availability.
 
-4. **向量化与持久化**：
-   提取出的结构化文本与标签被存入 SQLite (`MemeStore`)，并通过嵌入模型向量化后存入 ChromaDB (`MemeVectorStore`)。原图及其生成的预览图（如 GIF 抽帧）持久化存放至数据目录。
+3. **Stage 2 - Semantic Description (Describe)**:
+   For images judged to be memes, the model further extracts (via the `describe_meme_image.txt` prompt):
+   - Key visual elements and composition of the image.
+   - Metaphors, emotions, and suitable reply contexts.
+   - High-quality search tags (`Tags`).
+   This stage is also protected by automatic retry logic to ensure long-running analysis and descriptions are reliably persisted.
 
-任务队列在启动和每次轮询时恢复超过 300 秒的遗留 `processing` 任务。异常退出后快速重启时，尚未过期的任务会在后续轮询中过期恢复；当前 worker 正在执行的任务始终排除，不会因分析耗时较长被重复调度。正常停止会等待在途任务结束。
+4. **Vectorization & Persistence**:
+   Extracted structured text and tags are saved to SQLite (`MemeStore`) and embedded into ChromaDB (`MemeVectorStore`). Original images and generated previews (such as extracted GIF frames) are persisted in the data directory.
 
-## AI 如何使用表情包？
+On startup and at each poll, the job queue recovers leftover `processing` jobs older than 300 seconds. When restarting quickly after an abnormal exit, jobs that have not yet expired will expire and recover in later polls; tasks currently being executed by the active worker are always excluded so long-running analyses are never double-scheduled. Graceful shutdown waits for in-flight tasks to finish.
 
-存储与索引完成后，AI Agent 会通过内置的 `memes.*` 系列工具使用表情包：
-- **`memes.search_memes`**：支持关键词检索（基于 SQLite）、语义检索（基于 ChromaDB 向量相似度）与混合检索（Hybrid）。AI 可借此根据当前对话的语境快速寻找最有梗的静态图或 GIF。
-- **发送机制**：使用统一的图片 `uid` 进行索引。系统不仅提供了 `memes.send_meme_by_uid` 让 AI 一键发送表情包，还支持 AI 输出 `<attachment uid="..."/>` 统一资源标签指令进行图文混排；用户发来的图片在 AI 上下文中也使用同一格式，旧 `<pic>` / `[图片 uid=...]` 仅作为兼容格式保留。
-- **投递结果与统计**：发送器确认完成后，使用次数或索引更新失败只记录日志，工具仍返回已发送，避免因统计故障重复投递。使用统计与编辑、停用、删除共用内容锁，索引写入会保留当前描述和启用状态；旧发送不会累计到同 UID 重新入库的记录。搜索结果以当前 SQLite 的启用状态为准，即使向量索引暂时未更新也不会返回已停用条目。
-- **回复顺序**：只有当本轮明确是纯表情包 / 纯反应图回复时，AI 才应先搜索并发送表情包。凡是需要文字承接、解释、答疑、推进任务或确认操作的场景，都必须先发送必要文字；轻松聊天、吐槽、附和、接梗、表达情绪、被拍一拍或被 @ 后的短回应等场景，文字发送成功后会更积极地在后续轮次补发一张独立表情包。严肃答疑、代码排查、长任务推进、隐私/安全拒绝或信息不足追问默认不补表情包，避免影响信息传递。
+## How Does the AI Use Memes?
 
-## 目录结构与配置
+Once stored and indexed, the AI Agent uses memes through the built-in `memes.*` toolset:
+- **`memes.search_memes`**: Supports keyword search (based on SQLite), semantic search (based on ChromaDB vector similarity), and hybrid search (`hybrid`). This allows the AI to quickly find the most fitting static image or GIF for the current conversation context.
+- **Sending Mechanism**: Uses unified image `uid` indexing. In addition to `memes.send_meme_by_uid` for one-step sending, the AI can output `<attachment uid="..."/>` unified resource tags for mixed text-and-image messages. Images sent by users also use this format in the AI context, while legacy `<pic>` / `[图片 uid=...]` syntaxes are kept only for backward compatibility.
+- **Delivery Results & Statistics**: Once the sender confirms delivery, failures when updating usage counts or vector indexes are only logged while the tool still returns sent, avoiding duplicate deliveries caused by telemetry faults. Usage statistics share the content lock with edit, disable, and delete operations; index writes preserve the current description and enabled state, and old sends do not accumulate onto re-ingested records with the same UID. Search results respect the current SQLite enabled status—even if the vector index has not updated yet, disabled entries are never returned.
+- **Reply Ordering**: Only when the current turn is explicitly a meme-only / reaction-image-only reply should the AI search for and send a meme first. Whenever a turn requires text follow-up, explanation, Q&A, task progress, or action confirmation, the necessary text must be sent first; in casual chat, banter, agreement, riffing on jokes, expressing emotion, or short replies after being poked or `@`-mentioned, the AI is encouraged to follow up in a subsequent turn with a standalone meme after the text is sent successfully. Serious Q&A, code debugging, long task execution, privacy/safety refusals, or follow-up questions due to missing info default to not appending memes to avoid disrupting communication.
 
-所有的持久化文件默认位于 `data/memes/` 下：
-- `blobs/`：表情包原图文件。
-- `previews/`：表情包预览图文件。
-- `memes.sqlite3`：元数据及标签库。
-- `chromadb/`：向量化知识库。
-- `queues/`：异步任务队列缓存。
+## Directory Structure & Configuration
 
-可通过 `config.toml` 的 `[memes]` 块开启、关闭及调整此功能：
+All persistent files reside under `data/memes/` by default:
+- `blobs/`: Original meme image files.
+- `previews/`: Meme preview image files.
+- `memes.sqlite3`: Metadata and tag database.
+- `chromadb/`: Vector knowledge store.
+- `queues/`: Asynchronous job queue cache.
+
+Enable, disable, and tune this feature in the `[memes]` section of `config.toml`:
 ```toml
 [memes]
-enabled = true                  # 是否启用
-query_default_mode = "hybrid"   # 默认搜索策略：keyword / semantic / hybrid
-gif_analysis_mode = "grid"      # GIF 的多帧识别模式：grid（网格拼接）、multi（多张散图）、first_frame（仅首帧）
-gif_analysis_frames = 6         # GIF 的抽帧数量
+enabled = true                  # Whether to enable
+query_default_mode = "hybrid"   # Default search strategy: keyword / semantic / hybrid
+gif_analysis_mode = "grid"      # Multi-frame GIF analysis mode: grid (stitched grid), multi (separate frames), first_frame (first frame only)
+gif_analysis_frames = 6         # Number of frames extracted from GIFs
 ```
-更多细节请查阅 [配置文档](configuration.md#425-memes-表情包库)。
+See [Configuration Guide](configuration.md#427-memes-meme-library) for more details.
 
-## 管理 API 集成
+## Management API Integration
 
-除了在聊天中自动捕获，你还可以通过前端 WebUI 或直接调用 Management API / Runtime API 对库内表情包进行增删改查。
-包括：列出分页表情包库、删除、触发 `reanalyze`（重新判定解析）、`reindex`（强制重建向量缓存）。
+Beyond automatic capture in chat, you can perform CRUD operations on library memes via the WebUI or by calling the Management API / Runtime API directly.
+Supported actions include listing paginated memes, deleting, triggering `reanalyze` (re-judging and re-describing), and `reindex` (forcing vector cache rebuild).
 
-重分析期间仍可编辑或删除条目。模型返回后会核对编辑修订和记录身份，过期结果会被丢弃，包括旧任务的删除判定；不会覆盖人工修改、恢复已删除条目或影响同 UID 重新入库的记录。使用次数单独累加，分析保留最新计数；GIF 多帧临时文件按分析任务独立清理。最终记录与索引写入开始后，取消等待该次写入收尾。
+Entries can still be edited or deleted while reanalysis is running. When the model returns, edit revisions and record identities are verified, and stale results—including deletion judgments from old jobs—are discarded; they will not overwrite manual edits, resurrect deleted entries, or affect newly re-ingested records with the same UID. Usage counts accumulate independently and analysis retains the latest count; temporary multi-frame GIF files are cleaned up per analysis job. Once final record and index writes start, cancellation waits for that write pass to wrap up.
 
-编辑、停用或删除会使全局 UID 附件缓存失效。正在读取旧记录的解析线程会重新核对失效代次，重新读取当前状态，不会把停用前的记录重新缓存。
+Editing, disabling, or deleting invalidates the global UID attachment cache. Resolver threads currently reading an old record re-check the invalidation generation and re-read current state, preventing pre-disable records from being re-cached.
 
-容量清理复用人工删除的内容锁和修订校验；候选列出后才置顶或编辑的条目会跳过，多个清理任务串行检查当前容量。删除会先完成向量、原图、预览与 GIF 临时帧清理，最后移除 SQLite 记录。索引或文件删除失败时，元数据仍保留并计入容量，可在故障恢复后重试删除；此前已清理的文件允许再次删除。
+Capacity cleanup reuses the same content lock and revision checks as manual deletion; entries pinned or edited after candidates were listed are skipped, and multiple cleanup tasks check current capacity serially. Deletion cleans up vectors, original blobs, previews, and temporary GIF frames before removing the SQLite record. If index or file deletion fails, metadata is kept and continues counting toward capacity so deletion can be retried after recovery; previously cleaned files are allowed to be deleted again.
 
-这不是跨 SQLite、向量库与文件系统的原子删除：失败时可能已移除向量或部分文件，语义检索可能暂时缺少该条目，管理记录仍保留以供重试。接口会报告失败，不会宣称已完成；不要提前删除这条元数据，否则后续按 UID 重试将失去资源清理入口。
+This is not an atomic deletion across SQLite, the vector store, and the filesystem: on failure, vectors or some files may already have been removed, semantic search may temporarily miss the entry, and the management record remains for retries. The API reports the failure and does not claim completion; do not delete that metadata prematurely, or subsequent retries by UID will lose the entry point for cleaning up remaining resources.
 
-* Management API 完整接口参阅 [Management API — Runtime 代理](management-api.md#6-runtime-代理)，Runtime API 直连接口参阅 [Runtime API — 表情包库](openapi.md#表情包库)。
+* For complete Management API endpoints, see [Management API — Runtime Proxy](management-api.md#6-runtime-proxy); for direct Runtime API endpoints, see [Runtime API — Meme Library](openapi.md#meme-library).

@@ -1,13 +1,19 @@
-# HTML 预览
+<p align="center">
+  <a href="html-preview.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="html-preview.zh-CN.md">简体中文</a></sub>
+</p>
 
-Undefined Chat 处理 HTML 的方式与 WebUI 基线对齐，分为两条互相独立的路径：
+# HTML Preview
 
-- **正文内联渲染**：消息正文里的原始 HTML 通过 `rehype-raw` 解析进 hast 树，再经 `rehype-sanitize` 按白名单清洗后内联渲染（见 `src/rendering/sanitize.ts`）。该路径**绝不执行脚本**——`script`、`on*` 事件属性、`style` 属性会被剥离，协议限制为 `http/https/mailto` 等安全协议，并以 `hast-util-sanitize` 的 `defaultSchema` 为安全基线，仅最小化放开 `className` 等纯展示属性。
-- **独立预览窗口**：HTML/HTM 代码块右上角显示“预览 HTML”。预览由 Tauri Rust command 创建独立 WebView 窗口或 Android Activity，主 React 应用只负责传入 `{ title, html }`。**预览窗口内可运行脚本**（详见下文 CSP）。
+Undefined Chat handles HTML in alignment with the WebUI baseline via two independent paths:
 
-下文主要描述独立预览窗口路径。
+- **Inline body rendering**: Raw HTML in message bodies is parsed into a hast tree via `rehype-raw`, then sanitized against an allowlist via `rehype-sanitize` before inline rendering (see `src/rendering/sanitize.ts`). This path **never executes scripts** — `script`, `on*` event attributes, and `style` attributes are stripped, protocols are restricted to safe schemes such as `http`/`https`/`mailto`, and `hast-util-sanitize`'s `defaultSchema` serves as the security baseline, opening only minimal purely presentational attributes such as `className`.
+- **Standalone preview window**: HTML/HTM code blocks display a "Preview HTML" action in the top-right corner. Previews are opened by a Tauri Rust command in a standalone WebView window or Android Activity, with the main React app passing only `{ title, html }`. **Scripts can run inside the preview window** (see the CSP section below).
 
-## 运行路径
+The rest of this document primarily describes the standalone preview window path.
+
+## Execution Path
 
 ```text
 MarkdownContent / CodeBlock
@@ -17,21 +23,21 @@ MarkdownContent / CodeBlock
   -> src-tauri/src/preview.rs
 ```
 
-Rust 侧流程：
+Rust-side flow:
 
-1. `preview_document_checked` 校验标题 + HTML 总长度不超过 1 MB。
-2. 生成带 CSP meta 的完整 HTML 文档。
-3. 写入系统临时目录下的 `html-preview-*.html`。
-4. 用 `Url::from_file_path` 生成初始 `file://` URL。
-5. 创建独立预览窗口；Android 指定 `HtmlPreviewActivity`。
-6. 导航守卫只允许初始 URL 和 `about:blank`。
-7. 窗口 close/destroy 时删除对应临时文件；每次打开前也会清理旧的 `html-preview-*.html` 残留。
+1. `preview_document_checked` validates that title + HTML total length does not exceed 1 MB.
+2. Generates a full HTML document with a CSP `<meta>` tag.
+3. Writes `html-preview-*.html` into the system temporary directory.
+4. Generates the initial `file://` URL using `Url::from_file_path`.
+5. Creates a standalone preview window; on Android, specifies `HtmlPreviewActivity`.
+6. The navigation guard allows only the initial URL and `about:blank`.
+7. Deletes the corresponding temporary file on window close/destroy; stale `html-preview-*.html` leftovers are also cleaned up before each open.
 
-`build_preview_data_url` 仍保留为测试/未来回退 helper，但不是当前运行路径。
+`build_preview_data_url` is retained as a test/future-fallback helper, but is not the current runtime path.
 
 ## CSP
 
-当前 CSP（见 `src-tauri/src/preview.rs` 的 `PREVIEW_CSP`）：
+Current CSP (see `PREVIEW_CSP` in `src-tauri/src/preview.rs`):
 
 ```text
 default-src 'none';
@@ -47,28 +53,28 @@ font-src data:;
 script-src 'unsafe-inline';
 ```
 
-这意味着：
+This means:
 
-- **允许内联脚本（`script-src 'unsafe-inline'`）**：与 WebUI HTML 预览基线对齐，放开内联脚本以支持图表/动画等工具产物。不放开 `unsafe-eval`。
-- 允许内联 CSS。
-- 图片和媒体只允许 `data:` / `blob:`。
-- `connect-src 'none'` 禁止一切外联请求，防止脚本把内容外泄。
-- 禁止表单提交（`form-action 'none'`）、插件对象（`object-src 'none'`）和 `base` 改写（`base-uri 'none'`）。
-- 预览是隔离容器，不是 HTML 净化器；传入内容会按原样渲染。
+- **Inline scripts allowed (`script-src 'unsafe-inline'`)**: Aligned with the WebUI HTML preview baseline, inline scripts are enabled to support tool artifacts such as charts and animations. `unsafe-eval` is not enabled.
+- Inline CSS is allowed.
+- Images and media allow only `data:` / `blob:`.
+- `connect-src 'none'` blocks all outbound network requests, preventing scripts from exfiltrating content.
+- Form submissions (`form-action 'none'`), plugin objects (`object-src 'none'`), and `<base>` rewriting (`base-uri 'none'`) are prohibited.
+- The preview is an isolated container, not an HTML sanitizer; passed content is rendered verbatim.
 
-### 放开脚本后如何维持隔离
+### How Isolation Is Maintained with Scripts Enabled
 
-放开 `script-src` 意味着预览窗口可执行任意脚本，但其无法访问 Tauri IPC/invoke，也无法外联或导航出去。多重边界共同生效：
+Enabling `script-src` means the preview window can execute arbitrary scripts, yet it cannot access Tauri IPC/invoke, make outbound network calls, or navigate away. Multiple boundaries operate together:
 
-- **IPC 隔离靠 capability 缺失（而非 `withGlobalTauri`）**：预览窗口 label 形如 `html-preview-{uuid}`，不匹配 `capabilities/default.json`（`main-capability`，仅授权 `windows: ["main"]`）。Tauri v2 ACL 模型下，未匹配任何 capability 的 webview 完全没有 IPC 访问权，因此即便脚本被放开，也无法回调 Rust 命令或读取主窗口数据。底层 `__TAURI_INTERNALS__` 无论 `withGlobalTauri` 取值都会注入，故隔离不能寄托于此；`preview.rs` 的 `test_preview_window_has_no_ipc_capability` 会在有人误把 capability 放宽到 `*` 或 `html-preview-*` 时失败。
-- **外联阻断**：`connect-src 'none'` 切断脚本的网络出口。
-- **导航防护不靠 CSP**：由 Rust 侧 `on_navigation` 守卫（`preview_navigation_allowed`）只允许初始 URL 和 `about:blank`。
-- **防嵌入靠窗口隔离**：预览是独立 OS 窗口而非 iframe，配合 `on_new_window` Deny 覆盖。`frame-ancestors 'none'` 通过 `<meta http-equiv>` 交付时被浏览器忽略（仅 HTTP 响应头有效），保留该指令仅为未来改用 header 交付时即可生效。
-- 曾用的 `navigate-to 'none'` 已移除——该指令已从 CSP 规范删除、浏览器从不实现，是零防护的死指令。
+- **IPC isolation relies on missing capabilities (not `withGlobalTauri`)**: Preview window labels take the form `html-preview-{uuid}`, which does not match `capabilities/default.json` (`main-capability`, authorizing only `windows: ["main"]`). Under the Tauri v2 ACL model, a webview matching no capability has zero IPC access, so even with scripts enabled it cannot call back into Rust commands or read main-window data. The underlying `__TAURI_INTERNALS__` is injected regardless of `withGlobalTauri`, so isolation must not rely on it; `test_preview_window_has_no_ipc_capability` in `preview.rs` fails if someone accidentally widens a capability to `*` or `html-preview-*`.
+- **Outbound network blocking**: `connect-src 'none'` cuts off script network egress.
+- **Navigation protection without relying on CSP**: The Rust-side `on_navigation` guard (`preview_navigation_allowed`) allows only the initial URL and `about:blank`.
+- **Embedding prevention via window isolation**: The preview is a standalone OS window rather than an iframe, paired with an `on_new_window` Deny override. `frame-ancestors 'none'` is ignored by browsers when delivered via `<meta http-equiv>` (effective only in HTTP response headers), and is retained solely so it takes effect automatically if delivery ever switches to headers.
+- The previously used `navigate-to 'none'` was removed — that directive has been dropped from the CSP spec and was never implemented by browsers, making it a dead directive with zero protection.
 
 ## Android
 
-`npm run tauri:android:init` 会在生成 Android 工程后运行 `scripts/prepare_tauri_android.py`，注册 `HtmlPreviewActivity`：
+`npm run tauri:android:init` runs `scripts/prepare_tauri_android.py` after generating the Android project to register `HtmlPreviewActivity`:
 
 ```kotlin
 package com.undefined.chat
@@ -76,24 +82,24 @@ package com.undefined.chat
 class HtmlPreviewActivity : TauriActivity()
 ```
 
-验证命令：
+Verification commands:
 
 ```bash
 npm run tauri:android:prepare:check
 npm run tauri:android:debug -- --apk
 ```
 
-真实设备需要确认 Activity 能打开、返回后主窗口仍可用，并且预览窗口不能导航到外部站点。
+On a real device, verify that the Activity opens, the main window remains usable after returning, and the preview window cannot navigate to external sites.
 
-## 限制
+## Limitations
 
-- 单次预览标题 + HTML 最大 1 MB。
-- 可运行内联脚本（`script-src 'unsafe-inline'`），但不放开 `unsafe-eval`。
-- 不加载外部 CSS、图片、字体或网络资源（`connect-src 'none'`）。
-- 不支持表单提交和 iframe 外部嵌入。
-- 临时文件位于系统 temp 目录，关闭窗口和下次打开前会清理 `html-preview-*.html`。
+- Maximum 1 MB for title + HTML per preview.
+- Inline scripts can run (`script-src 'unsafe-inline'`), while `unsafe-eval` remains disabled.
+- Does not load external CSS, images, fonts, or network resources (`connect-src 'none'`).
+- Does not support form submissions or external iframe embedding.
+- Temporary files reside in the system temp directory; `html-preview-*.html` files are cleaned up on window close and before the next open.
 
-## 测试
+## Testing
 
 ```bash
 cd apps/undefined-chat
@@ -101,13 +107,13 @@ npm run test:unit -- src/rendering/HtmlPreview.test.tsx src/rendering/CodeBlock.
 npm run tauri:test
 ```
 
-Rust 测试覆盖：
+Rust test coverage:
 
-- CSP 策略：放开内联脚本但禁止 `unsafe-eval`，保留 `default-src`/`connect-src`/`form-action`/`object-src`/`base-uri` 隔离指令，且不含已移除的 `navigate-to`。
-- IPC 隔离回归：预览窗口 label 不被任何 capability 的 `windows` 作用域命中（防止误放宽到 `*` / `html-preview-*`）。
-- 标题转义。
-- 1 MB 限制。
-- 初始 URL/`about:blank` 导航守卫。
-- 临时文件识别和残留清理 helper。
+- CSP policy: enables inline scripts while forbidding `unsafe-eval`, preserves `default-src`/`connect-src`/`form-action`/`object-src`/`base-uri` isolation directives, and excludes the removed `navigate-to`.
+- IPC isolation regression: preview window labels do not match any capability's `windows` scope (preventing accidental widening to `*` / `html-preview-*`).
+- Title escaping.
+- 1 MB limit.
+- Initial URL / `about:blank` navigation guard.
+- Temporary file identification and leftover cleanup helpers.
 
-真实 Tauri smoke 仍需要覆盖窗口打开、关闭清理、Windows/空格/非 ASCII 路径和 Android Activity。
+Real Tauri smoke tests are still required to cover window opening, close cleanup, Windows / spaces / non-ASCII paths, and the Android Activity.

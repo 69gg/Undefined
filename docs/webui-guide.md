@@ -1,270 +1,276 @@
-# WebUI 使用指南
+<p align="center">
+  <a href="webui-guide.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="webui-guide.zh-CN.md">简体中文</a></sub>
+</p>
 
-WebUI 是 Undefined 的主要管理入口，提供配置编辑、日志查看、认知记忆管理、表情包库、AI 对话和系统监控等一站式功能。即使 `config.toml` 尚未创建，也可以通过 WebUI 补全配置并启动 Bot。
+# WebUI Guide
+
+WebUI is the primary management entry point for Undefined, providing one-stop configuration editing, log viewing, cognitive memory management, meme library administration, AI chat, and system monitoring. Even if `config.toml` has not been created yet, you can complete the configuration and start the Bot through WebUI.
 
 ---
 
-## 快速开始
+## Quick Start
 
-### 启动
+### Launch
 
 ```bash
 uv run Undefined-webui
 ```
 
-默认监听 `http://127.0.0.1:8787`。相关配置位于 `config.toml` 的 `[webui]` 节：
+By default, it listens on `http://127.0.0.1:8787`. Related settings are located in the `[webui]` section of `config.toml`:
 
 ```toml
 [webui]
-url = "127.0.0.1"      # 监听地址
-port = 8787             # 端口
-password = "changeme"   # 密码（必须在首次登录时修改）
-autostart_bot = false   # 启动 WebUI 时是否自动启动 Bot（默认 false）
-check_updates = true    # 打开 WebUI 时后台检查正式 Release（默认 true）
+url = "127.0.0.1"      # Listen address
+port = 8787             # Port
+password = "changeme"   # Password (must be changed on first login)
+autostart_bot = false   # Whether to automatically start the Bot when launching WebUI (default false)
+check_updates = true    # Check official Releases in the background when opening WebUI (default true)
 ```
 
-> 如需远程访问，将 `url` 改为 `0.0.0.0` 或实际 IP。
+> For remote access, change `url` to `0.0.0.0` or your actual IP address.
 
-### 首次登录
+### First Login
 
-1. 浏览器打开 `http://127.0.0.1:8787`
-2. 输入初始密码 `changeme`
-3. 系统强制要求修改默认密码后才能进入管理界面
+1. Open `http://127.0.0.1:8787` in your browser
+2. Enter the initial password `changeme`
+3. The system requires changing the default password before entering the management console
 
-修改后的密码会写入 `config.toml`。桌面端 / Android 客户端也使用同一密码连接。
+The updated password is written to `config.toml`. Desktop / Android clients connect using the same password.
 
-登录成功后，登录态会同时保存在浏览器和 `data/cache/webui_sessions.json`：控制台进程重启、浏览器关闭重开都不需要重新登录。会话有效期 30 天，持续使用会自动续期；access token 每 15 分钟由前端自动刷新。修改密码会撤销全部登录态，退出登录只撤销当前令牌。
+After successful login, the session state is saved in both the browser and `data/cache/webui_sessions.json`: restarting the console process or closing and reopening the browser does not require logging in again. Sessions remain valid for 30 days and renew automatically with continued use; access tokens are refreshed automatically by the frontend every 15 minutes. Changing the password revokes all active login sessions, while logging out revokes only the current token.
 
 ---
 
-## 功能概览
+## Feature Overview
 
-WebUI 的主要页签如下。
+The main WebUI tabs are as follows.
 
-### 概览（Overview）
+### Overview
 
-仪表盘页面，展示系统运行状态：
+Dashboard page displaying system runtime status:
 
-| 指标 | 说明 |
+| Metric | Description |
 |------|------|
-| Bot 状态 | 运行中 / 已停止 |
-| 系统运行时间 | 自启动以来的持续时间 |
-| CPU 使用率 | 实时百分比 |
-| 内存占用 | 已用 / 总量 / 百分比 |
-| 运行环境 | CPU 型号、操作系统、Python 版本 |
-| 资源趋势图 | CPU / 内存随时间的变化曲线 |
+| Bot Status | Running / Stopped |
+| System Uptime | Duration since startup |
+| CPU Usage | Real-time percentage |
+| Memory Usage | Used / Total / Percentage |
+| Runtime Environment | CPU model, OS, Python version |
+| Resource Trend Chart | CPU / memory usage curves over time |
 
-页面会自动刷新，也可手动触发。
+The page refreshes automatically and can also be triggered manually.
 
-停止 Bot 时，WebUI 默认等待运行中的任务自然完成收尾；`[webui].stop_timeout_seconds` 默认为 `0`，设置为正整数后才会在对应秒数超时后强制终止。停止按钮、关闭 WebUI 与更新前停止共用此规则，取消请求也会等子进程清理完成。热更新后的值从下一次停止操作生效。
+When stopping the Bot, WebUI waits by default for running tasks to finish gracefully; `[webui].stop_timeout_seconds` defaults to `0`, and only when set to a positive integer will it force-terminate after that many seconds. The Stop button, WebUI shutdown, and pre-update stop share this rule, and canceled requests also wait for subprocess cleanup to complete. Hot-reloaded values take effect on the next stop operation.
 
-### 配置管理（Config）
+### Config Management (Config)
 
-提供两种编辑方式：
+Provides two editing modes:
 
-- **表单模式**：按固定纵向顺序展示配置分组，组内字段会根据可用宽度自动排布；浏览长分组时标题和折叠入口会保持可见，展开或折叠不会打乱其他分组的位置。自动保存按顺序提交，保存期间的连续修改会合并为最新表单快照；只有最新修改保存成功后才显示“已保存”。
-- **TOML 原始编辑器**：直接编辑 `config.toml` 文本，带语法高亮，适合批量变更。
+- **Form Mode**: Displays configuration groups in a fixed vertical order, with fields inside each group wrapping automatically based on available width; when scrolling through long groups, group headers and collapse toggles remain visible, and expanding or collapsing does not shift other groups' positions. Auto-save submits sequentially, coalescing consecutive edits during an in-flight save into the latest form snapshot; "Saved" is shown only after the latest edit succeeds.
+- **TOML Raw Editor**: Directly edits the `config.toml` text with syntax highlighting, suitable for bulk changes.
 
-其他能力：
+Additional capabilities:
 
-- **验证**：保存前自动进行 TOML 语法检查和严格配置校验，错误项会标红提示。
-- **搜索与折叠**：搜索会临时展开匹配分组并保留原折叠状态，清除搜索后自动恢复；也可使用“全部展开 / 全部折叠”快速整理页面。
-- **配置历史**：每次保存自动生成带时间戳和唯一后缀的备份（最多 50 版本），同一秒内保存也会分别保留；历史按备份生成时间列出，可随时回滚到任意历史版本，旧版备份仍可使用。
-- **模板同步**：一键将 `config.toml.example` 中新增的配置项合并到当前配置，不覆盖已有值。
+- **Validation**: Automatically performs TOML syntax checks and strict config validation before saving, highlighting invalid fields in red.
+- **Search & Collapse**: Searching temporarily expands matching groups while preserving their original collapse state, automatically restoring them when the search is cleared; you can also use "Expand All / Collapse All" to organize the page quickly.
+- **Config History**: Automatically creates a timestamped backup with a unique suffix on every save (up to 50 versions), retaining separate backups even for saves within the same second; history is listed by backup creation time so you can roll back to any historical version at any time, and legacy backups remain usable.
+- **Template Sync**: Merges newly added config keys from `config.toml.example` into the current configuration with one click without overwriting existing values.
 
-恢复历史、同步模板和重新加载会先清除旧的待保存快照与输入计时器，等正在保存的请求结束后再执行；期间表单暂停编辑，完成后展示服务器上的配置，避免旧自动保存覆盖恢复结果。
+History restore, template sync, and reload clear any pending unsaved snapshots and input debounce timers first, then wait for any in-flight save request to finish before executing; the form pauses editing during the operation and displays the server's configuration afterward so stale auto-saves cannot overwrite restored results.
 
-历史恢复须同时得到成功 HTTP 状态和 `success=true` 才显示“已恢复配置”并刷新表单。HTTP 错误、业务拒绝或网络失败会显示错误，保留当前表单与历史面板并恢复编辑，可直接重试恢复。
+History restore displays "Configuration restored" and refreshes the form only when both a successful HTTP status and `success=true` are received. HTTP errors, business rejections, or network failures display an error while preserving the current form and history panel and re-enabling editing so you can retry directly.
 
-> 配置支持热更新——大多数配置项修改后即时生效，无需重启 Bot。需要重启的项（如 `onebot_ws_url`、`webui_port`）会在保存时提示。
+> Configuration supports hot reload—most settings take effect immediately without restarting the Bot. Items that require a restart (such as `onebot_ws_url` and `webui_port`) will prompt upon saving.
 
-### 日志查看（Logs）
+### Log Viewer (Logs)
 
-- 支持 **Bot 日志** 和 **WebUI 日志** 切换。
-- 切换类别会关闭旧实时流；迟到的日志快照或文件列表不会覆盖当前类别与文件选择。
-- **实时流式推送**（SSE）：日志实时滚动到最新。
-- 可暂停 / 恢复流式推送，WebUI 默认显示最近 5000 行；接口支持 `lines` 参数，范围 1–10000（未传时默认 1000）。
-- 搜索、日志等级和时间范围均按完整日志记录过滤；关键词命中多行 JSON、参数或异常堆栈中的任意续行时，会保留并显示该记录的全部内容。
-- 左侧文件列表展示所有日志文件（含归档），可选择查看历史日志。
-- 支持下载日志文件。
+- Supports switching between **Bot Logs** and **WebUI Logs**.
+- Switching categories closes the old live stream; late-arriving log snapshots or file lists will not overwrite the currently selected category or file.
+- **Live Streaming** (SSE): Automatically scrolls to the newest log lines in real time.
+- Streaming can be paused / resumed; WebUI displays the latest 5,000 lines by default, and the API supports the `lines` parameter from 1 to 10,000 (defaulting to 1,000 when omitted).
+- Search, log level, and time range filters operate on complete log records; when a keyword matches any continuation line of a multi-line JSON payload, argument dump, or exception stack trace, the entire record is preserved and displayed.
+- The left file list shows all log files (including archives) for inspecting historical logs.
+- Supports downloading log files.
 
-### 探针与诊断（Probes）
+### Probes and Diagnostics (Probes)
 
-三类探针帮助排查问题：
+Three probe categories help diagnose issues:
 
-- **内部探针**：版本号、Python 版本、平台、运行时间、OneBot 连接状态及 WebSocket 地址；同时展示请求队列、消息合并器（含投机预发送状态、当前缓冲桶 phase 与 inflight 标记）、长期记忆 / 认知服务、技能统计（可调用工具、工具集、Agent、自动管线、斜杠命令、Anthropic Skills）等运行态指标。
-- **外部探针**：Runtime API 的可用端点和能力列表。
-- **引导探针**：检查 `config.toml` 是否存在、TOML 语法是否合法、配置值是否有效，并给出修复建议。
+- **Internal Probe**: Version, Python version, platform, uptime, OneBot connection status, and WebSocket URL; also reports runtime metrics including request queues, the message batcher (including speculative pre-send status, current buffer bucket phase, and inflight flags), long-term memory / cognitive services, and skill statistics (callable tools, toolsets, Agents, auto pipelines, slash commands, Anthropic Skills).
+- **External Probe**: Available endpoints and capabilities of the Runtime API.
+- **Bootstrap Probe**: Checks whether `config.toml` exists, whether its TOML syntax is valid, and whether configuration values pass validation, providing remediation suggestions.
 
-### 认知记忆（Memory）
+### Cognitive Memory (Memory)
 
-分为三个子面板，对应 [认知记忆系统](cognitive-memory.md) 的不同层次：
+Divided into three sub-panels corresponding to different layers of the [Cognitive Memory System](cognitive-memory.md):
 
-**认知事件搜索**
+**Cognitive Event Search**
 
-输入关键词进行语义搜索，查看 AI 提取并存储的用户 / 群聊事实记录。支持调整返回条数和排序方式。
+Enter keywords for semantic search to inspect user / group fact records extracted and stored by the AI. Supports adjusting result counts and sorting order.
 
-**认知侧写查看**
+**Cognitive Profile Viewer**
 
-- 按关键词搜索侧写。
-- 按 QQ 号或群号精确查看对应的完整侧写内容。
+- Search profiles by keyword.
+- Look up the full profile content for an exact QQ ID or group ID.
 
-**长期记忆管理**
+**Long-Term Memory Management**
 
-AI 的置顶备忘录（自我约束、待办事项等），支持完整 CRUD：
+The AI's pinned memos (self-constraints, to-do items, etc.), supporting full CRUD:
 
-- 新建记忆条目
-- 编辑现有内容
-- 删除条目
-- 关键词搜索
+- Create new memory entries
+- Edit existing content
+- Delete entries
+- Keyword search
 
-记忆修改在持久保存成功后才可见；写盘失败会显示失败并保留原记录，可以在故障解除后重试。并发修改按顺序提交，不会由旧快照覆盖后面的成功保存。
+Memory modifications become visible only after persistent saving succeeds; disk write failures display an error and keep the original record so you can retry after resolving the issue. Concurrent edits are submitted sequentially so older snapshots never overwrite later successful saves.
 
-### 表情包库（Memes）
+### Meme Library (Memes)
 
-管理 [全局表情包库](memes.md) 的 Web 界面：
+Web interface for managing the [Global Meme Library](memes.md):
 
-- **浏览与搜索**：分页列表展示，支持关键词搜索和语义搜索（以及混合模式）。输入时自动防抖搜索，Enter 立即触发。
-- **筛选与排序**：按启用 / 禁用、静态 / 动态、置顶等条件筛选，按创建或更新时间排序。
-- **详情与操作**：查看元数据（UID、描述、标签）和预览图；支持编辑描述 / 标签、启用 / 禁用、置顶 / 取消、删除。
-- 详情响应只更新当前选中条目；保存或同一筛选下的后台刷新会保留继续编辑的草稿，即使条目因停用或分页暂时移出列表。显式修改筛选或删除选中条目时才清除详情。
-- **重分析 / 重索引**：对单张表情包重新触发 AI 描述生成或搜索索引更新。分析期间可继续编辑或删除；旧结果不会覆盖人工修改、恢复已删除条目或删除新修订，使用次数仍会保留。
-- **统计概览**：总数、启用 / 禁用数、静态 / 动态数等。
+- **Browse & Search**: Paginated list supporting keyword search, semantic search, and hybrid mode. Debounced auto-search while typing, or press `Enter` to trigger immediately.
+- **Filter & Sort**: Filter by enabled / disabled, static / animated, pinned, etc., and sort by creation or update time.
+- **Details & Actions**: View metadata (UID, description, tags) and image preview; edit descriptions / tags, enable / disable, pin / unpin, or delete.
+- Detail responses only update the currently selected item; saves or background refreshes under the same filter preserve in-progress edits in the draft even if the item is temporarily moved out of the list due to disabling or pagination. Details are cleared only when the filter is explicitly changed or the selected item is deleted.
+- **Re-analyze / Re-index**: Re-trigger AI description generation or search index updates for an individual meme. You can continue editing or deleting during analysis; stale results will not overwrite manual edits, restore deleted items, or delete newer revisions, and usage counts are preserved.
+- **Statistics Overview**: Total count, enabled / disabled counts, static / animated counts, etc.
 
-### 自动化（Automations）
+### Automations
 
-在这里查看、创建和编辑自动化工作流，触发条件与节点类型的完整说明见 [自动化](automations.md)：
+View, create, and edit automation workflows here; see [Automations](automations.md) for complete documentation on trigger conditions and node types:
 
-- **任务列表**：按 ID、名称、触发类型、场景和上次运行状态搜索；卡片显示启停、上次结果和下次执行时间。列表与画布同页上下各占一屏，滚动切换，点选卡片会滚到画布而不是替换列表。
-- **预设起稿**：新建时从空白图或内置预设（每日主 AI、@ + 关键词、入群欢迎、热点 DAG）进入编辑器。
-- **全屏画布**：左侧节点盘，中间点选出点再点目标连线，右侧结构化检查器。空白 LLM 的工具 / 工具集 / Agent 用搜索点选。工具参数值按 JSON 编辑并保留数字、布尔值、数组、对象与字符串类型。工具与 LLM 节点可勾选「存储为变量」并填写名称，下游用 `{{名称}}` 引用输出。三种 LLM 节点还可配置变量提取（名称 + 说明），运行时注入 `extract_<名称>` 工具。分支带 case 锚点；检查器修改 case 的 ID / 文本时会保留高级 JSON 中的 mentions、text_match、sender_ids 与 clock 条件。循环以分组框表示；JSON 仅作为高级排障。
-- **Start 检查器**：场景多选（群 / QQ 私聊 / 微信）、群号与 QQ、@ 条款、剩余文本、`pass_text`、clock / 星期、冷却与时间类字段。新建默认关闭「拦截主 AI」和「自动发送终值」；关闭拦截时工作流后台执行，主 AI 立刻继续。
-- **深链接**：`/?tab=schedules&task=<id>` 直接打开一条自动化。
-- **编辑与保存**：保存期间可以继续编辑或切换任务。回包只更新发起保存的编辑器；后续修改保留为待保存草稿，编辑器显示“草稿”，不会被旧快照覆盖或跳回列表。只有当前修订保存成功后才显示“自动化已保存”。新稿首次保存后会接收服务端分配的任务 ID，后续保存更新该任务。迟到的验证结果也不会替换当前任务或当前修订的校验提示。
+- **Task List**: Search by ID, name, trigger type, scene, and last run status; cards show enable/disable toggle, last result, and next execution time. The list and canvas occupy separate full-height sections on the same page—scroll to switch, and clicking a card scrolls to the canvas rather than replacing the list.
+- **Preset Drafting**: When creating a new automation, start from a blank graph or built-in presets (Daily Main AI, @ + Keyword, Group Join Welcome, Trending DAG).
+- **Full-Screen Canvas**: Left node palette, center graph where you click an output port then a target node to connect edges, and right structured inspector. Tools / toolsets / Agents for blank LLM nodes are chosen via searchable pickers. Tool parameter values are edited as JSON while preserving numbers, booleans, arrays, objects, and strings. Tool and LLM nodes can check "Store as variable" with a variable name, referenced downstream via `{{name}}`. All three LLM node types can also configure variable extraction (name + description), injecting an `extract_<name>` tool at runtime. Branch nodes provide case anchors; editing a case's ID / text in the inspector preserves `mentions`, `text_match`, `sender_ids`, and `clock` conditions in advanced JSON. Loops are represented as group containers; raw JSON is available only for advanced troubleshooting.
+- **Start Inspector**: Multi-select scenes (Group / QQ Private / WeChat), group IDs and QQ IDs, @ conditions, remaining text, `pass_text`, clock / weekday, cooldown, and schedule fields. Newly created automations default to "Intercept Main AI" and "Auto-send Final Value" disabled; when interception is off, workflows execute in the background while the main AI continues immediately.
+- **Deep Linking**: `/?tab=schedules&task=<id>` opens a specific automation directly.
+- **Editing & Saving**: You can keep editing or switch tasks while a save is in flight. Responses only update the editor instance that initiated the save; subsequent edits stay as unsaved drafts with the editor showing "Draft", never overwritten by stale snapshots or jumping back to the list. "Automation saved" appears only after the current revision is saved successfully. A newly created draft receives a server-assigned task ID upon its first save, and subsequent saves update that task. Late validation responses likewise will not replace the current task or the current revision's validation hints.
 
-WebUI 会先验证登录态，再通过后端代理访问 Runtime API 的 `/api/v1/automations`。浏览器前端不会直接读取或暴露 `[api].auth_key`。
+WebUI verifies login state first and then accesses the Runtime API's `/api/v1/automations` through the backend proxy. The browser frontend never directly reads or exposes `[api].auth_key`.
 
-### 微信接入（WeChat）
+### WeChat Integration (WeChat)
 
-管理微信 ClawBot/iLink 私聊通道：
+Manage WeChat ClawBot/iLink private chat channels:
 
-可从首页的“微信接入”快捷入口直接打开，也可进入控制台后从侧栏切换到该页面。
+Accessible directly from the "WeChat Integration" quick-entry on the landing page, or from the sidebar inside the console.
 
-- **扫码绑定**：填写本地帐号别名与逻辑 QQ 号；页面会在二维码生成期间显示加载状态，并支持刷新二维码、查询扫码状态和提交验证码。
-- **登录弹窗隔离**：关闭或重新打开弹窗会停止旧会话轮询、释放旧二维码并取消旧登录会话。创建登录、二维码、刷新、验证码与扫码状态的迟到响应只作用于原弹窗；关闭前尚未返回的登录创建请求返回后也会取消其旧会话，不会覆盖新帐号别名或关闭新弹窗。
-- **帐号生命周期**：查看在线/离线/异常状态，启停、改绑或解绑帐号。
-- **权限确认**：绑定管理员或超级管理员逻辑 QQ 时，页面要求第二次明确确认。
-- **隔离来源**：只显示未匹配来源的元数据与计数；消息正文不会进入 WebUI、历史或 AI。
-- **审计记录**：查看登录、绑定、启停、改绑、解绑和高权限确认操作。
+- **QR Code Binding**: Enter a local account alias and logical QQ ID; the page shows a loading state while generating the QR code and supports refreshing the QR code, polling scan status, and submitting verification codes.
+- **Login Modal Isolation**: Closing or reopening the modal stops polling for the old session, releases the old QR code, and cancels the old login session. Late responses for login creation, QR code, refresh, verification code, and scan status apply only to the original modal; if an in-flight login creation request completes after the modal was closed, its old session is also canceled without overwriting a new alias or closing a new modal.
+- **Account Lifecycle**: View online / offline / abnormal status, enable/disable, rebind, or unbind accounts.
+- **Privilege Confirmation**: Binding an Admin or Superadmin logical QQ requires a second explicit confirmation in the UI.
+- **Isolated Sources**: Displays only metadata and counts for unmatched sources; message bodies never enter WebUI, history, or AI.
+- **Audit Logs**: View login, binding, enable/disable, rebind, unbind, and high-privilege confirmation actions.
 
-该页面要求 Bot 主进程正在运行且 `[weixin].enabled = true`。二维码和帐号管理请求由已鉴权的 Management 后端代理到 Runtime API，浏览器不会读取 Runtime API Key 或 iLink 凭据。完整安全边界与实机验证步骤见 [微信 iLink 接入](wechat-ilink.md)。
+This page requires the Bot main process to be running with `[weixin].enabled = true`. QR code and account management requests are proxied through the authenticated Management backend to the Runtime API; the browser never reads the Runtime API Key or iLink credentials. See [WeChat iLink Integration](wechat-ilink.md) for complete security boundaries and live verification steps.
 
-### AI 对话（Chat）
+### AI Chat (Chat)
 
-WebUI 内置的对话界面，直接与 Bot 的 AI 进行交互：
+Built-in chat interface in WebUI to interact directly with the Bot's AI:
 
-- WebUI WebChat 与 [Undefined Chat](undefined-chat.md) 共用 Runtime 的会话、历史、任务、事件和附件合同。区别在于 WebUI 通过 Management 后端代理 Runtime，并以 JSON polling 续接为主；Undefined Chat 是独立 Tauri 客户端，SSE 优先并在断线或 Android 生命周期恢复时使用 JSON fallback。
-- 右侧会话抽屉支持多对话管理：新建对话、切换对话、重命名对话和删除对话。桌面端默认折叠，鼠标移到右侧触发区会自动展开；移动端默认只显示“对话”按钮，点击后展开会话列表，切换会话后自动收起。新建成功后会显示提示，并短暂高亮新会话。多对话只作用于 WebChat，不影响 QQ 私聊 / 群聊历史。每个会话在后端保存为 `data/webchat/conversations/<conversation_id>.json`，删除对话会删除对应 JSON 文件；如果仍有 WebChat job 运行或正在收尾落盘，删除和清空会被拒绝。
-- WebChat 的 AI 视角始终是同一个虚拟私聊用户 `system#42`，权限仍为 `superadmin`。切换 WebUI 会话只切换后端提供给 AI 的当前 WebChat 历史，不改变 `user_id`、`sender_id` 或身份提示，因此 AI 不会把多个 WebUI 会话看成不同真实用户。
-- 发送目标在点击发送时确定；附件上传或创建任务的响应迟到时，仍使用原会话，不会清空其他会话的草稿、附件或引用，也不会接管后来建立的任务。上传期间在同一会话继续输入的草稿、新附件和新引用会保留。
-- 输入框开头输入 `/` 时会从后端 `/api/v1/commands?scope=webui` 获取当前可用斜杠命令并在输入框上方展开补全面板。面板按命令名、别名、说明和用法即时筛选，支持点击选择，也支持方向键选择、`Enter` / `Tab` 填入；直接手打 `/faq`、`/changelog` 或 alias `/cl` 这类复合命令后（命令末尾需带空格），会切换为子命令补全并显示具体用法。命令数据尚未返回时面板显示”正在加载可用命令”，不会提前显示”未找到匹配命令”；输入 `/h` 这类已命中 alias 但命令本身没有声明子命令的内容时（末尾带空格），会显示命令帮助块，包含说明、用法、示例和别名，例如 `/h [命令名] [-t]`，便于继续补参数；只有命令或子命令确实没有匹配项时才显示无匹配提示。命令清单按 WebChat 的虚拟私聊执行身份过滤，因此不会提示当前 WebUI 会话实际不可用的命令。
-- 旧版 WebChat 历史会在首次打开时自动迁移到默认会话。迁移完成后会写入标记文件，之后不会重复迁移；即使删除该默认会话，也不会再从旧历史文件恢复。未选择会话的旧接口调用会按需创建一个空的默认会话以保持向后兼容。
-- 会话标题先使用第一条用户消息的前若干字符作为临时标题；当会话已有首问和首答后，后端会使用 chat model 根据首问 + 首答生成正式标题。手动重命名的标题不会被自动生成覆盖；临时或生成失败的标题会在后续能处理时继续尝试。
-- 支持文本、图片和文件消息。图片或文件可通过 `+` 选择，也可直接粘贴到输入框；粘贴只会加入待发送附件条，不会立即发送，点击发送或按 Enter 时才随同当前文本进入同一条 WebChat 消息。无待发送附件时输入框会占满可用宽度；添加附件后右侧预览轨道随数量平滑展开，图片显示缩略图，附件较多时输入框保持最小可用宽度并压缩预览卡片，避免输入区跳动。移动端会把引用和附件预览轨道放到输入框上方，保证正文输入和发送按钮不被挤压。
-- AI 回复支持 Markdown 渲染，Markdown 内的常见 HTML 片段会经过 WebUI 白名单净化后自动渲染；完整 HTML 文档或独立块级 HTML 片段会先净化再直渲染，避免被 Markdown 缩进规则误判成代码块。脚本、事件属性、危险协议、危险样式以及 `head` / `style` 等文档元信息会被剥离。聊天中的图片可点击放大查看，支持点击遮罩、关闭按钮或按 `Esc` 退出；普通 Markdown 远端图片由浏览器直接加载 HTTP/HTTPS 来源，附件图片仍通过 Management 代理预览。代码块使用本地随包的 highlight.js 做多语言语法高亮，不依赖外部 CDN；显式语言优先，未知语言会自动检测，库不可用时回退为安全转义文本。较长代码块默认以固定高度折叠，代码区内部可滚动，可用常驻工具栏展开 / 折叠，复制和运行按钮始终可见。可运行的 HTML 代码块会额外显示“运行”，在前端沙箱 iframe 中本地预览完整 HTML/CSS/JS，不调用后端执行；预览环境允许 inline script 以支持完整 HTML 交互，但不允许 `unsafe-eval`，安全边界依赖 WebUI CSP 和 iframe sandbox。预览小窗可拖动位置并调整大小，窗口尺寸变化时会自动保持在可见区域。HTML 预览面板可关闭，也可进入选择模式：第一次点击 iframe 内元素只预览并锁定引用范围，第二次点击确认后才把对应 HTML 片段加入待引用区。
-- WebUI 场景下，代码优先直接作为聊天回复输出，不要默认转成文件附件；只有用户明确要求文件交付、代码过长不适合聊天展示，或确需附件工作流时才使用文件。所有代码块都应显式标注语言，例如 ` ```python `、` ```javascript `、` ```html `、` ```bash `，不确定语言时用 ` ```text `。
-- AI 消息支持引用：可引用整条 AI 消息、选中的某段文字，或 HTML 预览中点选的元素。引用会显示在输入框右侧的待发送引用条中，可在发送前移除；实际发送时不会新增接口或附件，而是自动在用户消息前拼接为 Markdown `>` 引用块，例如 `> 引用 AI:`，随后和文本、图片、文件一起进入同一条 WebChat job 消息。发送后的引用块会像代码块一样折叠显示，展开后内部固定高度并可滚动。发送失败时待引用内容会保留，发送成功后清空。
-- 默认加载最新 50 条消息并滚动到底部；向上滚动到顶部会按后端返回的 `next_before` 游标懒加载更早历史，并保持原视口偏移，避免一次性恢复大量工具块造成卡顿。“自动滚动到底部”开关默认开启并保存在浏览器本地，关闭后 AI 回复、工具 / Agent 状态和 AI 阶段刷新不会打断当前位置；首次加载和主动发送新消息仍会定位到底部。系统开启减少动态效果时，聊天滚动会改为即时跳转。
-- 切换会话或离开后重新进入同一会话时，上一页面的迟到历史响应会被忽略，不会混入当前历史、覆盖分页游标或清除当前正在加载的状态；旧请求的网络失败也不会给当前会话显示错误或打断其加载。后续分页继续使用当前会话返回的游标。
-- 对话由 WebChat job 执行。刷新页面、关闭页面、网络短暂中断或换另一个客户端重新访问 WebUI 时，后端任务继续运行，前端会从后端查询会话列表、当前运行 job，并用 `conversation_id + job_id + seq` 每 0.5 秒轮询增量事件、当前阶段快照和运行中工具 / Agent 快照自动续接；前端不会把关键任务状态只存放在浏览器本地，历史、会话、运行中 job 和事件游标都以 Runtime API 返回值为准。如果刷新后首次查询运行中 job 失败，WebUI 会退避重试并在网络恢复时再次尝试；`done` / `error` / `cancelled` 终态先到时仍保留 job 和发送锁，并继续轮询等待 `history_finalized=true`；确认后端收尾完成后刷新权威历史，刷新成功才解除发送锁；历史慢响应或刷新失败期间继续保留锁，并通过原轮询重试恢复。SSE 仅作为兼容方式保留，WebUI 不依赖长连接。
-- 切换对话后再发起新任务时，迟到的旧任务轮询响应不会覆盖新回复、改变新任务的发送锁和取消按钮，或打断新任务续接；旧请求的失败提示也不会影响当前任务。
-- 查询运行中任务的恢复请求同样绑定发起时的会话和任务身份；切换会话、返回原会话或建立新任务后，旧恢复请求的迟到回包与失败重试不会改变当前会话正文、任务状态或发送锁。
-- 运行中的 WebChat job 可从正在生成的 AI 气泡中取消。取消会调用 Runtime 的 job cancel 接口，等待历史收尾完成后解除当前会话的发送锁；如果取消发生在 AI 尚未产生任何回复内容前，前端会移除空 AI 气泡，并在最后一条用户消息上显示“重试”。点击重试会带 `reuse_previous_user_message=true` 用同一条纯文本重新发起 WebChat job，前端不再追加一条相同用户气泡，后端也会校验并复用最后一条可见用户历史，避免把同一条输入重复写入会话。
-- 运行中的 AI 气泡会在 `AI` 标签后实时显示当前阶段和后端计算的总已用时，例如构建上下文、查长期记忆、查认知记忆、等待模型、等待工具、发送消息；任务完成后该位置显示本轮回复总用时。工具 / Agent 摘要行会在名称旁显示调用耗时，运行中先显示后端快照时间，轮询间隙用本地时间临时递增，下一次查询后自动校准；结束后固定显示后端结束事件的总耗时。轮询刷新只更新已有状态和计时节点，结构未变化时不会重建工具 / Agent 块，避免运行中闪烁。状态条区分运行中、成功和失败；整轮回复总耗时会写入 WebChat 历史 metadata。
-- WebChat job 事件会更新同一个 AI 气泡；AI 正文和主对话工具 / Agent 调用按事件时序显示，例如工具调用、正文回复、结束工具会依次出现在同一气泡内。
-- 工具 / Agent 调用块展开后会分区展示由后端脱敏截断后的输入和输出预览；Agent 内部工具、子 Agent 和发送出的正文会按后端提供的 timeline 嵌套显示，并保留各自状态、输出和耗时。Agent 内部阶段只作为对应 Agent 摘要行的当前状态展示，不单独占用一行。并发工具结束事件按实际完成时间发布，结构化预览会渲染为带颜色的键值字段。输出内容继续支持 Markdown、安全 HTML、图片和文件卡片渲染，并保留适合移动端的单行工具摘要。
-- WebChat 内由 `send_message` / `send_private_message` 发送给当前虚拟私聊的正文会作为 AI 消息展示，工具块只显示紧凑发送状态，避免重复展示参数和“已发送”结果；`end` 成功结束时同样只显示紧凑状态。
-- WebChat 的工具 / Agent 展示块、嵌套调用树、权威展示 timeline 和正文事件会随 Bot 回复一起写入虚拟私聊历史，用于刷新页面后恢复同一个聊天块的时序；若任务失败或取消，后端会在落盘时补齐未闭合工具的错误 / 取消状态。这部分展示元数据不会注入给 AI 作为后续上下文。
-- 清空历史接口保留为兼容能力，只删除当前 WebChat 会话的虚拟私聊 `system#42` 聊天历史，不影响其他 WebChat 会话、长期记忆、认知记忆或 profile。WebUI 主界面不提供清空按钮，推荐通过新建对话开始新的上下文；若仍有运行中或正在收尾落盘的 WebChat job，清空会被拒绝。
-- 发出的消息会经过与 QQ 侧相同的处理流程（安全检查、工具调用等）。
+- WebUI WebChat and [Undefined Chat](undefined-chat.md) share the Runtime's session, history, job, event, and attachment contracts. The difference is that WebUI proxies Runtime through the Management backend and relies primarily on JSON polling for resumption, whereas Undefined Chat is a standalone Tauri client that prefers SSE and falls back to JSON on disconnects or Android lifecycle resumption.
+- The right-hand conversation drawer supports multi-conversation management: create, switch, rename, and delete conversations. Collapsed by default on desktop and automatically expands when hovering over the right trigger zone; on mobile, only a "Conversations" button is shown by default, expanding the list on tap and auto-collapsing after switching. Creating a new conversation shows a notice and briefly highlights the new entry. Multi-conversation applies only to WebChat and does not affect QQ private/group chat history. Each conversation is stored on the backend as `data/webchat/conversations/<conversation_id>.json`, and deleting a conversation deletes its JSON file; deletion and clearing are rejected if a WebChat job is still running or finalizing to disk.
+- From the AI's perspective, WebChat is always the same virtual private-chat user `system#42` with `superadmin` privileges. Switching WebUI conversations only switches the current WebChat history supplied to the AI by the backend—it does not change `user_id`, `sender_id`, or identity prompts, so the AI will not treat multiple WebUI conversations as different real users.
+- The target conversation is locked when Send is clicked; if an attachment upload or job creation response arrives late, it still targets the original conversation without clearing drafts, attachments, or quotes in other conversations or hijacking subsequently created jobs. Drafts, new attachments, and new quotes typed in the same conversation while uploading are preserved.
+- Typing `/` at the start of the input box fetches currently available slash commands from the backend `/api/v1/commands?scope=webui` and opens an autocomplete panel above the input box. The panel filters in real time by command name, alias, description, and usage, supporting click selection as well as arrow keys + `Enter` / `Tab` insertion; after typing a composite command such as `/faq`, `/changelog`, or alias `/cl` followed by a trailing space, it switches to subcommand completion and displays detailed usage. Before command data returns, the panel shows "Loading available commands" instead of prematurely showing "No matching commands"; typing an alias like `/h` (with a trailing space) that matches a command without declared subcommands displays a command help block with description, usage, examples, and aliases—e.g., `/h [command] [-t]`—to assist with entering arguments; the no-match message appears only when no command or subcommand matches. The command list is filtered by WebChat's virtual private-chat identity, so commands unusable in the current WebUI session are not suggested.
+- Legacy WebChat history is automatically migrated into the default conversation on first open. Once migration completes, a marker file is written so it is not migrated again; even if that default conversation is deleted, it will not be restored from the legacy history file. Legacy API calls that omit a conversation ID create an empty default conversation on demand for backward compatibility.
+- Conversation titles initially use the first several characters of the first user message as a temporary title; once the conversation has both its first question and first answer, the backend uses the chat model to generate a formal title from the first Q&A pair. Manually renamed titles are never overwritten by auto-generation; temporary or failed titles continue to retry when later conditions permit.
+- Supports text, image, and file messages. Images or files can be chosen via `+` or pasted directly into the input box; pasting only adds items to the pending attachments bar without sending immediately, and only clicking Send or pressing `Enter` submits them together with the current text in a single WebChat message. When there are no pending attachments, the input box fills the available width; when attachments are added, a preview rail on the right expands smoothly showing image thumbnails, and when many attachments are present the input box maintains a minimum usable width while compacting preview cards to prevent layout jump. On mobile, quote and attachment preview rails are placed above the input box so text entry and the Send button are never squeezed.
+- AI replies support Markdown rendering: common HTML snippets inside Markdown are sanitized via the WebUI allowlist and rendered automatically, while complete HTML documents or standalone block-level HTML snippets are sanitized and rendered directly to avoid being misparsed as indented code blocks by Markdown rules. Scripts, event attributes, dangerous protocols, dangerous styles, and document metadata such as `head` / `style` are stripped. Images in chat can be clicked to zoom in and dismissed via backdrop click, close button, or `Esc`; standard Markdown remote images load HTTP/HTTPS sources directly in the browser, while attachment images still preview through the Management proxy. Code blocks use the locally bundled `highlight.js` for multi-language syntax highlighting without external CDN dependencies; explicit language tags take priority, unknown languages are auto-detected, and if the library is unavailable it falls back to safely escaped text. Longer code blocks collapse to a fixed height by default with internal scrolling and can be expanded/collapsed via a persistent toolbar where Copy and Run buttons remain visible. Runnable HTML code blocks additionally display a "Run" button for local preview of complete HTML/CSS/JS inside a frontend sandboxed iframe without calling the backend; the preview environment permits inline scripts for full HTML interactivity while disallowing `unsafe-eval`, relying on WebUI CSP and iframe `sandbox` for security boundaries. The preview floating window can be dragged and resized and automatically stays within the visible area on viewport resize. The HTML preview panel can be closed or switched into selection mode: the first click on an element inside the iframe previews and locks the quote range, and a second click confirms adding the corresponding HTML snippet to the pending quote bar.
+- In WebUI scenarios, code should preferentially be output directly in the chat reply rather than converted into file attachments by default; use files only when the user explicitly requests file delivery, the code is too long for chat display, or an attachment workflow is genuinely needed. All code blocks should explicitly specify a language tag such as ```` ```python ````, ```` ```javascript ````, ```` ```html ````, or ```` ```bash ````, using ```` ```text ```` when the language is uncertain.
+- AI messages support quoting: you can quote an entire AI message, selected text, or an element picked from the HTML preview. Quotes appear in the pending quote bar to the right of the input box and can be removed before sending; when sent, no new endpoint or attachment is used—instead, they are prepended to the user message as Markdown `>` quote blocks (e.g., `> 引用 AI:`) and submitted together with text, images, and files in the same WebChat job message. Sent quote blocks collapse like code blocks, with a fixed scrollable height when expanded. Pending quotes are preserved if sending fails and cleared once sending succeeds.
+- Loads the latest 50 messages by default and scrolls to the bottom; scrolling up to the top lazily loads older history using the backend-returned `next_before` cursor while preserving the viewport scroll offset, avoiding UI lag from restoring many tool blocks at once. The "Auto-scroll to bottom" toggle is enabled by default and saved locally in the browser; when turned off, AI replies, tool/Agent status updates, and AI phase refreshes will not interrupt your current scroll position, while initial load and actively sending a new message still scroll to the bottom. When the OS has reduced motion enabled, chat scrolling switches to instant jumps.
+- When switching conversations or leaving and re-entering the same conversation, late history responses from the previous view are ignored—never mixing into current history, overwriting pagination cursors, or clearing active loading indicators; network failures from stale requests also do not display errors or interrupt loading for the current conversation. Subsequent pagination continues using the cursor returned for the current conversation.
+- Chats execute via WebChat jobs. When refreshing the page, closing the tab, experiencing brief network interruptions, or opening WebUI from another client, the backend job keeps running; the frontend queries the conversation list and currently running job from the backend and resumes automatically by polling incremental events, current phase snapshots, and running tool/Agent snapshots every 0.5 seconds using `conversation_id + job_id + seq`. Critical job state is never stored solely in browser local storage—history, conversations, running jobs, and event cursors all treat the Runtime API as authoritative. If the initial query for a running job after refresh fails, WebUI retries with backoff and tries again when network connectivity recovers; when a terminal state (`done` / `error` / `cancelled`) arrives first, the job and send lock remain active while continuing to poll for `history_finalized=true`; once backend finalization is confirmed, authoritative history is refreshed and the send lock is released only after that refresh succeeds; during slow history responses or refresh failures, the lock stays held and recovers through continued polling retries. SSE is retained only for compatibility; WebUI does not depend on persistent connections.
+- When starting a new job after switching conversations, late poll responses from an old job will not overwrite the new reply, alter the new job's send lock or Cancel button, or interrupt resumption of the new job; error notices from old requests also do not affect the current task.
+- Recovery queries for running jobs are likewise bound to the originating conversation and job identity; after switching conversations, returning to the original conversation, or starting a new job, late responses and failed retries from stale recovery queries do not modify the current conversation body, job state, or send lock.
+- Running WebChat jobs can be canceled from the actively streaming AI bubble. Canceling calls the Runtime job cancel endpoint and waits for history finalization before releasing the current conversation's send lock; if cancellation occurs before the AI produces any reply content, the frontend removes the empty AI bubble and displays a "Retry" action on the last user message. Clicking Retry restarts the WebChat job with the same plain text and `reuse_previous_user_message=true`; the frontend does not append a duplicate user bubble, and the backend verifies and reuses the last visible user history entry to avoid writing the same input twice.
+- Active AI bubbles display the current phase and backend-computed total elapsed time right after the `AI` badge—such as building context, querying long-term memory, querying cognitive memory, waiting for model, waiting for tools, or sending message; once finished, that spot shows total turn duration. Tool/Agent summary rows display call duration beside their names: while running, they start from the backend snapshot duration and increment locally between polls before recalibrating on the next query; once finished, they lock to the backend completion event's total duration. Poll refreshes update existing status and timer nodes in place without rebuilding tool/Agent blocks when structure hasn't changed, preventing flicker during execution. Status bars distinguish running, succeeded, and failed states; total turn duration is persisted into WebChat history metadata.
+- WebChat job events update the same AI bubble; AI message bodies and main-conversation tool/Agent calls appear in chronological event order—for example, tool calls, reply text, and the `end` tool appear sequentially inside the same bubble.
+- Expanding a tool/Agent call block displays backend-sanitized and truncated input/output previews in separate sections; inner Agent tools, sub-Agents, and sent text messages are nested according to the backend-provided timeline, preserving each item's status, output, and duration. Inner Agent phases are shown as the current status on that Agent's summary row rather than taking up separate rows. Concurrent tool completion events are emitted at actual completion time, and structured previews render as color-coded key-value fields. Output blocks continue to support Markdown, safe HTML, images, and file cards, while retaining a mobile-friendly single-line tool summary.
+- Text sent to the current virtual private chat by `send_message` / `send_private_message` inside WebChat is displayed as AI message content, while the tool block shows only a compact delivery status to avoid duplicating parameters and `"已发送"` results; successful `end` calls likewise show only a compact status.
+- WebChat tool/Agent display blocks, nested call trees, authoritative display timelines, and body text events are persisted to virtual private chat history alongside the Bot reply so page refreshes restore the exact timeline of the same chat block; if a job fails or is canceled, the backend fills in error/canceled states for any unclosed tools when persisting. This display metadata is never injected into AI context on future turns.
+- The clear-history endpoint remains for compatibility and deletes only the virtual private chat `system#42` history of the current WebChat conversation, without affecting other WebChat conversations, long-term memory, cognitive memory, or profiles. The main WebUI interface does not expose a Clear button—starting a new conversation is recommended for a fresh context; clearing is rejected if a WebChat job is still running or finalizing to disk.
+- Sent messages go through the same processing pipeline as QQ messages (security checks, tool calls, etc.).
 
-### 关于（About）
+### About
 
-显示当前版本号、版本更新记录和 MIT 许可证文本。版本更新默认展示当前运行版本，可通过下拉框切换查看其他 `CHANGELOG.md` 版本条目。
+Displays the current version number, release changelog, and MIT license text. The changelog defaults to the currently running version and lets you switch to other `CHANGELOG.md` version entries via a dropdown.
 
 ---
 
-## Bot 控制
+## Bot Control
 
-WebUI 首页（Landing Page）提供 Bot 的启停控制：
+The WebUI home screen (Landing Page) provides Bot start/stop controls:
 
-- **启动 Bot**：点击启动按钮，Bot 进程在后台运行。
-- **停止 Bot**：安全停止当前 Bot 进程。
-- **状态指示**：实时显示 Bot 运行状态。
+- **Start Bot**: Click Start to run the Bot process in the background.
+- **Stop Bot**: Safely stops the currently running Bot process.
+- **Status Indicator**: Displays Bot running status in real time.
 
-概览页提供手动 Release 更新检查；默认也会在鉴权成功后执行一次静默后台检查。
+The Overview tab provides a manual Release update check; by default, a silent background check also runs once after authentication succeeds.
 
-### Release 更新检查
+### Release Update Check
 
-- 更新来源为 `69gg/Undefined` 的最新正式 GitHub Release。检查通过异步 HTTP 完成，不阻塞页面或 WebUI 事件循环。
-- 每次打开并登录 WebUI 都会请求本机检查接口；后端对 GitHub 结果缓存 15 分钟，并让成功或失败的并发检查共享同一个在途任务，以避免重复重试和触发未认证 API 限流。
-- 检测到新版本后会显示当前版本、目标版本、Release 链接，以及“稍后”和“拉取并重启”操作。对话框位于全局页面层级，在 Landing 与 App 视图均可见；关闭提示只对当前页面有效，下次打开仍会检查。
-- `[webui].check_updates = false` 只关闭页面打开时的自动检查，概览页“检查更新”仍可手动使用。配置支持热更新。
-- 自动更新要求源码部署处于官方 `origin`、本地 `main` 分支且工作区干净。不满足条件时仍展示新版本和 Release 链接，但不会允许自动拉取。
-- 确认更新后，WebUI 会获取官方 `main` 与目标 Release 标签，验证标签属于官方 `main`，再仅快进到该标签；随后同步子模块，并在依赖清单变化时执行 `uv sync`。更新请求总等待上限为 30 分钟，失败或超时会尝试恢复原 Bot；成功后使用仓库根目录下的恢复标记重启 WebUI 并恢复原 Bot 运行状态。Release 外链仅在 HTTPS 地址有效时显示。
-- 直接运行 `uv run Undefined` 不再自动检查、拉取或重启；更新交互只由 WebUI 发起。
+- Updates are sourced from the latest official GitHub Release of `69gg/Undefined`. Checks run via asynchronous HTTP without blocking the page or WebUI event loop.
+- Each time you open and log into WebUI, the local check endpoint is queried; the backend caches GitHub results for 15 minutes and shares a single in-flight task across concurrent checks (whether succeeding or failing) to avoid duplicate retries and unauthenticated API rate limits.
+- When a new version is detected, a dialog shows the current version, target version, Release link, and "Later" / "Pull & Restart" actions. The dialog lives at the global page layer and is visible in both Landing and App views; dismissing it applies only to the current page load and will check again on next open.
+- `[webui].check_updates = false` disables only the automatic check on page open; the manual "Check for Updates" button on Overview remains available. This setting supports hot reload.
+- Automatic updates require a source deployment on the official `origin`, local `main` branch, and a clean working tree. When those conditions are not met, the new version and Release link are still shown, but automatic pulling is disabled.
+- Upon confirming an update, WebUI fetches official `main` and the target Release tag, verifies that the tag belongs to official `main`, and fast-forwards strictly to that tag; it then syncs submodules and runs `uv sync` if dependency manifests changed. The update request has a total wait limit of 30 minutes and attempts to restore the original Bot on failure or timeout; upon success, it writes a recovery marker at the repository root, restarts WebUI, and restores the previous Bot running state. External Release links are displayed only when the HTTPS URL is valid.
+- Running `uv run Undefined` directly no longer automatically checks, pulls, or restarts; update interactions are initiated exclusively by WebUI.
 
-### 自动启动 Bot
+### Auto-Start Bot
 
-若希望 WebUI 启动后自动拉起 bot 进程，可在 `config.toml` 中配置：
+To automatically launch the Bot process when WebUI starts, configure `config.toml`:
 
 ```toml
 [webui]
 autostart_bot = true
 ```
 
-启用后，`uv run Undefined-webui` 会自动启动机器人，无需手动点击"启动 Bot"按钮。默认为 `false`。
+When enabled, `uv run Undefined-webui` automatically starts the Bot without needing to click the "Start Bot" button manually. Defaults to `false`.
 
-**注意**：
-- 该配置仅在 WebUI 启动时生效，运行时修改需重启 WebUI 才能应用。
-- 与 WebUI 更新重启后的自动恢复机制（`pending_bot_autostart` marker）互不冲突，自动恢复优先级更高。
+**Notes**:
+- This setting takes effect only when WebUI starts; modifying it at runtime requires restarting WebUI.
+- It does not conflict with the post-update automatic recovery mechanism (`pending_bot_autostart` marker), where automatic recovery takes higher priority.
 
 ---
 
-## 键盘快捷键
+## Keyboard Shortcuts
 
-| 快捷键 | 功能 |
+| Shortcut | Action |
 |--------|------|
-| `Cmd/Ctrl + K` | 打开命令面板，可快速跳转到任意页签或执行操作 |
+| `Cmd/Ctrl + K` | Opens the command palette to quickly jump to any tab or execute actions |
 
 ---
 
-## 远程访问
+## Remote Access
 
-WebUI 和桌面端 / Android 客户端共享同一 Management API：
+WebUI and Desktop / Android clients share the same Management API:
 
-1. 将 `[webui].url` 设为 `0.0.0.0`（或你的 LAN/公网 IP）。
-2. 确保防火墙放行 `[webui].port`（默认 8787）。
-3. 桌面端 / Android 客户端输入 `http://<IP>:8787` 和密码即可连接。
+1. Set `[webui].url` to `0.0.0.0` (or your LAN/public IP).
+2. Ensure your firewall allows `[webui].port` (default `8787`).
+3. Enter `http://<IP>:8787` and your password in the Desktop / Android client to connect.
 
-如果启用了 Runtime API（`[api].enabled = true`），WebUI 会自动代理 Runtime API 的功能（探针、记忆查询、自动化、AI Chat 等），无需单独暴露 Runtime API 端口。
+If the Runtime API is enabled (`[api].enabled = true`), WebUI automatically proxies Runtime API features (Probes, Memory Queries, Automations, AI Chat, etc.) without needing to expose the Runtime API port separately.
 
 ---
 
-## 常见问题
+## FAQ
 
-**Q: 忘记密码怎么办？**
+**Q: What if I forget the password?**
 
-直接编辑 `config.toml` 中的 `[webui].password` 字段，重启 WebUI 即可。密码变更后旧的登录态会自动失效，需要用新密码重新登录。
+Edit the `[webui].password` field directly in `config.toml` and restart WebUI. Changing the password automatically invalidates old login sessions, requiring you to log in again with the new password.
 
-**Q: 配置保存后 Bot 没反应？**
+**Q: Why didn't the Bot react after saving config?**
 
-大多数配置项支持热更新。但少数关键配置（如 WebSocket 地址、WebUI 端口、API 端口）需要重启才能生效，保存时会有提示。
+Most settings support hot reload. However, a few critical settings (such as WebSocket address, WebUI port, and API port) require a restart to take effect, and a prompt will appear upon saving.
 
-**Q: 日志不滚动了？**
+**Q: Why did logs stop scrolling?**
 
-检查是否意外暂停了日志流。点击日志页面的播放按钮恢复实时推送。
+Check whether log streaming was accidentally paused. Click the Play button on the Logs page to resume live streaming.
 
-**Q: 探针显示 Runtime API 不可达？**
+**Q: Why does the probe say Runtime API is unreachable?**
 
-确认 `[api].enabled = true` 且 Bot 正在运行。Runtime API 由 Bot 主进程提供，Bot 未启动时自然不可达。
+Confirm that `[api].enabled = true` and the Bot is currently running. The Runtime API is served by the Bot main process and is naturally unreachable when the Bot is stopped.

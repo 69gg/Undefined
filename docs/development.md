@@ -1,93 +1,99 @@
-# 扩展与开发
+<p align="center">
+  <a href="development.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="development.zh-CN.md">简体中文</a></sub>
+</p>
 
-Undefined 欢迎开发者参与共建和进行二次开发！
+# Extensions and Development
 
-由于项目核心架构使用了全新的 Skills 系统、Onebot 协议适配层以及多队列并发模型，本篇文档旨在为你提供全面的扩展指导与开发准则。
+Undefined welcomes developer contributions and secondary development!
 
-## 核心目录结构
+Because the core architecture uses a dedicated Skills system, an OneBot protocol adapter layer, and a multi-queue concurrency model, this document provides comprehensive extension guidance and development standards.
 
-整体的源码挂载在 `src/Undefined/` 下：
+## Core Directory Structure
+
+The main source code lives under `src/Undefined/`:
 
 ```text
 src/Undefined/
-├── changelog.py   # CHANGELOG.md 解析与版本查询公共层
-├── ai/            # AI 运行时核心
-│   ├── client/    # AIClient 组合：setup / queue / ask_loop
-│   ├── llm/       # ModelRequester、streaming、thinking、sanitize
-│   ├── prompts/   # PromptBuilder、system_context、文件插槽与 cognitive 片段
-│   └── multimodal/# 多模态检测、解析与分析
-├── attachments/   # 附件注册、渲染、作用域隔离；remote.py 校验出站目标并固定下载 IP
-├── arxiv/         # arXiv 论文解析、元信息获取、PDF 下载与发送
-├── bilibili/      # B站视频流解析、分段下载、异步发送；图文（opus）解析与合并转发
-├── cognitive/     # 认知记忆系统（service/ 门面 + historian/ 史官后台）
-│   ├── historian/ # worker.py 阶段执行；scheduling.py 持久化进度与逐实体就绪选择
-│   └── job_queue.py # 有序文件队列、阶段回队、检查点与遗留任务恢复（梗库共用）
-├── config/        # 配置系统（parsers/ 域解析 + load_sections/ 分段加载 + loader shim）
-├── handlers/      # OneBot 消息分流（message_flow / poke / repeat / auto_extract）
-├── jm/            # 禁漫（JM / 18comic）车号解析、关键词搜索、逐章 PDF 下载合成与 zip 打包
-├── onebot/        # OneBot WebSocket 客户端
-├── weixin/        # 微信 iLink：service 账号生命周期、store 凭据/映射、audio 语音准备、transport 投递状态适配
-├── channels/      # 普通逻辑会话执行器，复用聊天历史、AI、end 与认知流水线
-├── chiliarch/     # 原生渠道：service 配对文件自动启停/路由，store 持久关联，mailbox 文件适配，pair 原生配对
-├── skills/        # 技能插件核心目录 (存放所有的工具与智能体)
-│   ├── tools/           # 基础原子的工具 (独立的功能单元，如读写文件、网络请求等)
-│   ├── toolsets/        # 聚合工具集 (分组后的工具组)
-│   │   └── cognitive/   # 认知记忆主动暴露工具 (search_events, get_profile 等)
-│   │                   # chiliarch/call 提供跨平台原生协作工具（依赖从 context 注入）
-│   ├── agents/          # 智能体 (含 runner/ 通用循环子包)
-│   ├── commands/        # 中心化斜杠指令系统 (实现如 /help, /stats, /admin 等平台功能)
-│   ├── pipelines/     # 自动提取管线 (bilibili / bilibili_opus / arxiv / github / jm 等)
-│   └── anthropic_skills/# Anthropic 协议集成的外部 Skills (兼容 SKILL.md 格式)
+├── changelog.py   # Shared layer for CHANGELOG.md parsing and version queries
+├── ai/            # AI runtime core
+│   ├── client/    # AIClient composition: setup / queue / ask_loop
+│   ├── llm/       # ModelRequester, streaming, thinking, sanitize
+│   ├── prompts/   # PromptBuilder, system_context, file includes, and cognitive snippets
+│   └── multimodal/# Multimodal detection, parsing, and analysis
+├── attachments/   # Attachment registration, rendering, scope isolation; remote.py validates outbound targets and pins download IPs
+├── arxiv/         # arXiv paper parsing, metadata fetching, PDF download and sending
+├── bilibili/      # Bilibili video stream parsing, chunked download, async send; opus parsing and merged-forward delivery
+├── cognitive/     # Cognitive memory system (service/ facade + historian/ background worker)
+│   ├── historian/ # worker.py stage execution; scheduling.py persistent progress and per-entity readiness selection
+│   └── job_queue.py # Ordered file queue, stage requeue, checkpoints, and legacy job recovery (shared with memes)
+├── config/        # Configuration system (parsers/ domain parsers + load_sections/ sectioned loading + loader shim)
+├── handlers/      # OneBot message routing (message_flow / poke / repeat / auto_extract)
+├── jm/            # JM (18comic) ID parsing, keyword search, chapter PDF download/merge, and zip packaging
+├── onebot/        # OneBot WebSocket client
+├── weixin/        # WeChat iLink: service account lifecycle, store credentials/mappings, audio voice prep, transport delivery status adapter
+├── channels/      # Generic logical session executor reusing chat history, AI, end, and cognitive pipelines
+├── chiliarch/     # Native channel: service auto start/stop & routing by pair file, store persistent association, mailbox file adapter, pair native pairing
+├── skills/        # Core skills plugin directory (holds all tools and agents)
+│   ├── tools/           # Atomic base tools (standalone capability units such as file I/O, network requests, etc.)
+│   ├── toolsets/        # Aggregated toolsets (grouped tool collections)
+│   │   └── cognitive/   # Proactively exposed cognitive memory tools (search_events, get_profile, etc.)
+│   │                   # chiliarch/call provides cross-platform native collaboration tools (dependencies injected via context)
+│   ├── agents/          # Agents (including runner/ generic loop subpackage)
+│   ├── commands/        # Centralized slash-command system (implements platform commands like /help, /stats, /admin)
+│   ├── pipelines/     # Auto-extraction pipelines (bilibili / bilibili_opus / arxiv / github / jm, etc.)
+│   └── anthropic_skills/# External Skills integrated via Anthropic protocol (compatible with SKILL.md format)
 ├── api/           # Management API + Runtime API
-│   ├── routes/    # 路由子模块 (chat, tools, naga/, system, memes, memory, cognitive, health, chiliarch)
-│   ├── app.py     # aiohttp 服务主入口 (薄包装委派到 routes/)
-│   └── _openapi.py # OpenAPI 文档生成
-├── memes/         # 表情包库 (service + ingest/ + search/ + store + vector_store)
-├── services/      # 核心运行服务
-│   ├── coordinator/     # AICoordinator 唯一实现（群聊 / 私聊 / 批处理 / 后台任务 mixins）
-│   ├── commands/          # 命令注册表、命令元数据与目录（catalog / registry / context）
-│   ├── message_batcher/   # 同 sender 短时合并
-│   ├── command.py         # 命令分发主体（斜杠指令解析、权限与限流）
-│   ├── queue_manager.py   # 车站-列车队列
-│   └── security.py        # 注入检测与速率限制
-├── utils/         # 通用支持工具组 (__init__.py 聚合 io/paths/resources；io.py 异步原子读写, history.py, coerce.py 类型强转)
-├── deploy/        # 容器化一键部署（`uv run deploy`，不参与运行时）：
-│   │              #   catalog.py 服务/端口/默认值唯一事实来源, generate.py compose 与配置渲染,
-│   │              #   config_patch.py config.toml 最小差异写入与备份, state.py deploy/ 运行态目录与 STATE.json,
-│   │              #   images.py 上游镜像与 pin, nagaagent.py 子模块与开关, docker_cli.py 唯一进程外调用边界,
-│   │              #   runner.py up/down/status/logs, cli.py 参数与向导, commands.py 子命令分发, templates/ 模板资源
-└── py.typed       # PEP 561 类型标记（wheel 通过 pyproject force-include 打包）
+│   ├── routes/    # Route submodules (chat, tools, naga/, system, memes, memory, cognitive, health, chiliarch)
+│   ├── app.py     # Main aiohttp service entrypoint (thin wrapper delegating to routes/)
+│   └── _openapi.py # OpenAPI schema generation
+├── memes/         # Meme library (service + ingest/ + search/ + store + vector_store)
+├── services/      # Core runtime services
+│   ├── coordinator/     # Single AICoordinator implementation (group / private / batch / background-task mixins)
+│   ├── commands/          # Command registry, metadata, and catalog (catalog / registry / context)
+│   ├── message_batcher/   # Short-window same-sender batching
+│   ├── command.py         # Command dispatcher (slash command parsing, permissions, and rate limiting)
+│   ├── queue_manager.py   # Station-train queue
+│   └── security.py        # Injection detection and rate limiting
+├── utils/         # Shared utility helpers (__init__.py aggregates io/paths/resources; io.py async atomic I/O, history.py, coerce.py type coercion)
+├── deploy/        # Containerized one-click deployment (`uv run deploy`, not part of runtime):
+│   │              #   catalog.py single source of truth for services/ports/defaults, generate.py compose and config rendering,
+│   │              #   config_patch.py minimal diff writes and backups for config.toml, state.py deploy/ runtime dir and STATE.json,
+│   │              #   images.py upstream images and pins, nagaagent.py submodule and toggle, docker_cli.py sole external process boundary,
+│   │              #   runner.py up/down/status/logs, cli.py flags and wizard, commands.py subcommand dispatch, templates/ template assets
+└── py.typed       # PEP 561 type marker (packaged into wheel via pyproject force-include)
 ```
 
-## 开发指南
+## Development Guides
 
-- **添加新 Agent 与工具**：请参考项目内的详细指南 [src/Undefined/skills/README.md](../src/Undefined/skills/README.md) 了解如何编写新的功能单元、注册工具和打包一个新的专业 Agent。
-- **Agents 开发专版**：[agents/README.md](../src/Undefined/skills/agents/README.md)
-- **Tools 开发专版**：[tools/README.md](../src/Undefined/skills/tools/README.md)
-- **Toolsets 开发专版**：[toolsets/README.md](../src/Undefined/skills/toolsets/README.md)
-- **Commands 开发专版**：[详细斜杠指令开发指南](slash-commands.md)
+- **Adding New Agents & Tools**: Refer to the detailed in-repo guide [src/Undefined/skills/README.md](../src/Undefined/skills/README.md) to learn how to write new capability units, register tools, and package a specialized Agent.
+- **Agents Development Guide**: [agents/README.md](../src/Undefined/skills/agents/README.md)
+- **Tools Development Guide**: [tools/README.md](../src/Undefined/skills/tools/README.md)
+- **Toolsets Development Guide**: [toolsets/README.md](../src/Undefined/skills/toolsets/README.md)
+- **Commands Development Guide**: [Detailed Slash Command Development Guide](slash-commands.md)
 
-Runtime API 和 WebUI 向 aiohttp `Application` 存储上下文等共享对象时，使用模块级 `web.AppKey` 常量并在所有读写处复用，保持类型安全并避免 `NotAppKeyWarning`。Runtime API 的应用构造回归测试会将该警告视为错误。
+When Runtime API and WebUI store shared objects such as context in an aiohttp `Application`, use module-level `web.AppKey` constants and reuse them across all reads and writes to preserve type safety and avoid `NotAppKeyWarning`. The Runtime API application construction regression test treats that warning as an error.
 
-普通群聊 lane 超过 10 项时，只对尚未发车的外围请求保留最新 2 项；已启动 AI 调用的 `queued_llm_call` 子请求及其重试始终保留原相对顺序。调用方取消和超时仍通过共享取消状态阻止后续模型执行，队列裁剪不能丢弃内部等待者。
+When an ordinary group-chat lane exceeds 10 items, only the latest 2 outer requests that have not yet departed are kept; `queued_llm_call` sub-requests and retries for already-started AI calls always keep their original relative order. Caller cancellation and timeouts still block subsequent model execution via shared cancellation state, so queue trimming must never drop internal waiters.
 
-### CHANGELOG 维护约定
+### CHANGELOG Maintenance Convention
 
-- 仓库根目录的 `CHANGELOG.md` 是正式版本历史的唯一事实来源。
-- `src/Undefined/changelog.py` 负责解析和校验这份文档，供 `/changelog` 命令和 `changelog_query` tool 共用。
-- 新增或调整版本条目时，不要只改 tag 注释；应同步维护 `CHANGELOG.md`，确保运行时查询、仓库文档和 GitHub Release 说明一致。
-- 发布流水线会校验构建版本、tag 版本和 `CHANGELOG.md` 最新版本一致，并从最新 changelog 条目生成 Release notes。
+- `CHANGELOG.md` at the repository root is the single source of truth for official version history.
+- `src/Undefined/changelog.py` parses and validates this document, shared by the `/changelog` command and `changelog_query` tool.
+- When adding or adjusting version entries, do not edit only tag annotations; update `CHANGELOG.md` in sync so runtime queries, repository docs, and GitHub Release notes remain consistent.
+- The release pipeline verifies that the build version, tag version, and latest version in `CHANGELOG.md` match, and generates Release notes from the latest changelog entry.
 
-### callable.json 共享授权机制
+### `callable.json` Shared Authorization Mechanism
 
-在开发过程中，如何让你的 Agent 具备特定工具的访问权限，或让多个 Agent 进行合作调用？
-查看 [callable.md](callable.md) 了解如何通过维护 `callable.json` 来实现：
-- 细粒度的工具白名单权限配置。
-- 允许特定 Agent 相互调用的灵活授权。
+During development, how do you grant your Agent access to specific tools, or allow multiple Agents to collaborate and invoke each other?
+See [callable.md](callable.md) to learn how maintaining `callable.json` enables:
+- Fine-grained tool allowlist permissions.
+- Flexible authorization allowing designated Agents to invoke one another.
 
-## 开发自检 (代码规范、类型检查与 Git Hook)
+## Development Self-Check (Linting, Type Checking & Git Hooks)
 
-修改完代码提交之前，请始终进行以下命令确认代码符合质量标准并拦截潜在的类型隐患：
+Before committing code changes, always run the following commands to confirm code quality and catch potential type issues:
 
 ```bash
 uv run ruff format .
@@ -96,7 +102,7 @@ uv run mypy .
 uv run pytest tests/
 ```
 
-如果你改动了跨平台控制台 `apps/undefined-console/`，或改动了 `src/Undefined/webui/static/js/` 里的前端脚本，建议额外执行：
+If you modified the cross-platform console `apps/undefined-console/` or frontend scripts under `src/Undefined/webui/static/js/`, also run:
 
 ```bash
 cd apps/undefined-console
@@ -104,37 +110,37 @@ npm install
 npm run check
 ```
 
-### Git Hook
+### Git Hooks
 
-仓库内已经提供可维护的 git hook：
+The repository provides maintainable git hooks at:
 
 ```text
 .githooks/pre-commit
 ```
 
-> Git 没有 `pre-tag` 钩子事件，打 tag 前的版本校验由 Release workflow 调用
-> `uv run python scripts/release_notes.py validate --tag <tag>` 完成。
+> Git has no `pre-tag` hook event; pre-tag version validation is performed by the Release workflow via
+> `uv run python scripts/release_notes.py validate --tag <tag>`.
 
-启用方式：
+Enable with:
 
 ```bash
 bash scripts/install_git_hooks.sh
 ```
 
-启用后：
+Once enabled:
 
-- `pre-commit` 会执行 Python 的 `ruff + mypy`
-- 当提交包含 JS / Tauri / WebUI 前端相关改动时，还会自动执行 `Biome + TypeScript + cargo fmt/check`
+- `pre-commit` runs Python `ruff + mypy`
+- When commits include changes to JS / Tauri / WebUI frontend files, it also automatically runs `Biome + TypeScript + cargo fmt/check`
 
-> **注意**：项目严格遵守类型注释规范，`mypy .` 通过是代码入库的前提条件；跨平台控制台相关改动则以 `npm run check` 通过为准。
+> **Note**: The project strictly enforces type annotation standards—passing `mypy .` is a prerequisite for merging code; changes involving the cross-platform console require `npm run check` to pass.
 
-## 注释规范
+## Commenting Conventions
 
-库化重构期间，各 Track 在拆分与注释 Wave 中须遵守以下 docstring 与行内注释约定。目标：提升可读性、支撑 `fuck-u-code` 注释比例达标（<30%），且**不改变运行时行为**。
+During the library refactoring, each track must follow these docstring and inline-comment conventions during split and commenting waves. Goal: improve readability and keep the `fuck-u-code` comment ratio compliant (`<30%`) **without changing runtime behavior**.
 
-### 模块 docstring
+### Module Docstrings
 
-每个 `.py` 文件（shim 除外）顶部须有**一行摘要** + 可选段落说明职责边界：
+Every `.py` file (except shims) must have a **one-line summary** at the top plus an optional paragraph explaining responsibility boundaries:
 
 ```python
 """OneBot WebSocket 客户端连接管理。
@@ -143,12 +149,12 @@ bash scripts/install_git_hooks.sh
 """
 ```
 
-- 使用中文或英文均可，与同目录现有风格保持一致。
-- Shim 文件仅保留一行：`# <path>.py — compatibility shim; do not add logic here.`
+- Either Chinese or English is acceptable; match the existing style in the same directory.
+- Shim files keep only a single line: `# <path>.py — compatibility shim; do not add logic here.`
 
-### 类 docstring
+### Class Docstrings
 
-公开类（`class X` 无 leading `_`）须有 docstring，说明**职责**与**主要协作对象**：
+Public classes (`class X` without a leading `_`) must have a docstring explaining their **responsibility** and **primary collaborators**:
 
 ```python
 class CognitiveService:
@@ -158,12 +164,12 @@ class CognitiveService:
     """
 ```
 
-- 内部辅助类（`_Foo`、`SkillStats` 等 dataclass）鼓励简短一行说明。
-- 禁止复制类型签名（mypy 已覆盖）；重点写「为什么存在」。
+- Internal helper classes (`_Foo`, dataclasses like `SkillStats`, etc.) are encouraged to have a brief one-line description.
+- Do not duplicate type signatures (already covered by mypy); focus on "why it exists".
 
-### 公开方法 / 函数 docstring
+### Public Method / Function Docstrings
 
-模块级公开函数与类公开方法（无 leading `_`）须有 docstring，推荐 Google 风格精简版：
+Module-level public functions and public class methods (without a leading `_`) must have docstrings; a concise Google style is recommended:
 
 ```python
 def get_config(strict: bool = True) -> Config:
@@ -177,59 +183,59 @@ def get_config(strict: bool = True) -> Config:
     """
 ```
 
-- `@property` 公开 getter 视同方法。
-- 异步公开方法同样适用；注明可能抛出的业务异常（若有）。
-- 复杂算法或非 obvious 分支：**行内注释**说明意图，而非复述代码。
+- Public `@property` getters follow the same rule as methods.
+- Public async methods follow the same rule; note any business exceptions that may be raised (if applicable).
+- Complex algorithms or non-obvious branches: use **inline comments** to explain intent rather than restating the code.
 
-### 行内注释
+### Inline Comments
 
-- 仅用于解释**非 obvious 的业务规则**、兼容分支、性能/并发考量。
-- 禁止「递增 i」「返回结果」类冗余注释。
-- 魔法数字须命名常量或注释来源（配置项名 / 协议字段）。
+- Use only to explain **non-obvious business rules**, compatibility branches, or performance/concurrency considerations.
+- Never write redundant comments like "increment i" or "return result".
+- Magic numbers must be named constants or have a comment noting their source (config key name / protocol field).
 
-### Skills handler 统一模板
+### Unified Template for Skills Handlers
 
-技能注册表的 `base_dir` 支持绝对路径和相对于当前工作目录的路径。随包技能会先解析真实路径，再按 `Undefined.skills.*` 的真实包名加载（包括 Agent 私有工具），保证 handler 的相对导入可用；外部目录仍使用独立的合成模块前缀。
+`base_dir` in the skills registry supports both absolute paths and paths relative to the current working directory. Bundled skills resolve their real path first and load under their real `Undefined.skills.*` package name (including Agent private tools), ensuring relative imports in handlers work; external directories continue using isolated synthetic module prefixes.
 
-`skills/tools/**/handler.py`、`skills/toolsets/**/handler.py`、`skills/agents/**/handler.py`、`skills/commands/**/handler.py`、`skills/pipelines/**/handler.py` 在注释 Wave 中统一采用：
+`skills/tools/**/handler.py`, `skills/toolsets/**/handler.py`, `skills/agents/**/handler.py`, `skills/commands/**/handler.py`, and `skills/pipelines/**/handler.py` uniformly adopt the following in commenting waves:
 
 ```python
-"""<工具/Agent/命令/管线的人类可读名称>。
+"""<Human-readable name of the tool / Agent / command / pipeline>.
 
-<一句话说明能力边界与主要输入输出；可列 1~3 条 bullet 行为要点。>
+<One-sentence description of capability boundaries and primary inputs/outputs; optionally list 1–3 behavioral bullets.>
 
-config.json 关键字段：<field> — <含义>（若非 obvious）。
+Key config.json fields: <field> — <meaning> (if non-obvious).
 """
 
 from __future__ import annotations
 
-# ... 实现 ...
+# ... implementation ...
 
 
 async def execute(args: dict[str, Any], context: dict[str, Any]) -> Any:
-    """执行入口（由 Registry 调用）。
+    """Execution entrypoint (invoked by Registry).
 
     Args:
-        args: LLM tool call 解析后的参数字典。
-        context: 运行时注入上下文（sender、session、registry 等）。
+        args: Parsed argument dict from the LLM tool call.
+        context: Runtime-injected context (sender, session, registry, etc.).
 
     Returns:
-        工具结果字符串或结构化 payload；异常由 Registry 捕获并记录。
+        Tool result string or structured payload; exceptions are caught and logged by Registry.
     """
 ```
 
-- **禁止**在 handler 注释 Wave 中修改 `config.json`、目录结构或 handler 签名。
-- handler 内私有函数 `_foo` 可选一行 docstring；复杂解析逻辑建议补充。
+- **Do not** modify `config.json`, directory structure, or handler signatures during handler commenting waves.
+- Private helper functions `_foo` inside handlers may optionally have a one-line docstring; recommended for complex parsing logic.
 
-### 注释 Track 自检
+### Commenting Track Self-Check
 
-注释-only PR 合并前：
+Before merging a comment-only PR:
 
 ```bash
 uv run ruff format .
 uv run ruff check .
 uv run mypy src/Undefined/<changed-path>/
-uv run pytest tests/  # 全量由 Phase 3 Integrator 执行
+uv run pytest tests/  # Full suite run by Phase 3 Integrator
 ```
 
-公共 API 说明见 [`docs/python-api.md`](python-api.md)。
+For public API documentation, see [`docs/python-api.md`](python-api.md).

@@ -1,35 +1,41 @@
-# 斜杠指令 (Commands)
+<p align="center">
+  <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="README.zh-CN.md">简体中文</a></sub>
+</p>
 
-> 👈 **[返回技能中心主页](../README.md)** | **[阅读详细斜杠指令开发指南](../../../../docs/slash-commands.md)**
+# Slash Commands
 
-这里包含 Undefined 系统所有的运行时业务斜杠命令实现。该底层引擎架构支持动态自动发现与注册。
+> 👈 **[Back to Skills Center](../README.md)** | **[Read Detailed Slash Commands Development Guide](../../../../docs/slash-commands.md)**
 
-## 目录结构
-每一个具体的指令功能均表现为一个独立的文件夹。例如：
+This directory contains all runtime business slash command implementations for the Undefined system. The underlying engine architecture supports dynamic auto-discovery and registration.
+
+## Directory Structure
+Each specific command feature is represented as a separate folder. For example:
 
 ```text
 commands/
-├── admin/          # 管理员管理：列表/添加/移除（支持子命令，自动推断）
-├── bugfix/         # 一键读取群上下文帮你诊断并回复 bug 发作原因的娱乐工具
-├── changelog/      # 版本历史与单版本变更摘要（支持子命令与自动推断）
-├── copyright/      # 输出版权信息、开源协议与风险免责声明
-├── faq/            # FAQ 管理：列表/查看/搜索/删除（支持自动推断子命令）
-├── feedback/       # 意见反馈：提交/查看/删除公开反馈（支持自动推断子命令）
-├── help/           # 打印基础指令集列表或单个命令的详细帮助
-├── naga/           # Naga 集成状态与策略查询（支持子命令）
-├── profile/        # 认知记忆侧写查询（/me）
-├── stats/          # Token 使用统计和图表
-├── summary/        # 消息总结（/sum）
-├── version/        # 当前版本号与最新版本变更标题（/v）
-└── my_cmd/         # 开发你的新指令所放置的位置
+├── admin/          # Admin management: list/add/remove (supports subcommands, auto-inference)
+├── bugfix/         # Fun tool that reads group context in one click to diagnose and reply with bug causes
+├── changelog/      # Version history and single-version changelog summary (supports subcommands and auto-inference)
+├── copyright/      # Outputs copyright info, open-source license, and risk disclaimer
+├── faq/            # FAQ management: list/view/search/delete (supports auto-inferred subcommands)
+├── feedback/       # Feedback: submit/view/delete public feedback (supports auto-inferred subcommands)
+├── help/           # Prints basic command list or detailed help for a single command
+├── naga/           # Naga integration status and policy query (supports subcommands)
+├── profile/        # Cognitive memory profile query (/me)
+├── stats/          # Token usage statistics and charts
+├── summary/        # Message summarization (/sum)
+├── version/        # Current version and latest version change title (/v)
+└── my_cmd/         # Location to place your new custom command
 ```
 
-## 创建与接入示例
+## Creation & Integration Example
 
-要在系统里跑通一个斜杠指令，你需要新建目录并放入：
+To get a slash command running in the system, create a new directory and place the following inside:
 
-- `config.json`：命令元信息（名称、权限、限流、子命令、自动推断、帮助摘要等）
-- `handler.py`：命令执行逻辑
-- `README.md`：详细帮助文档（会被 `/help <command>` 自动读取并作为 Markdown 渲染到帮助图片中；需要纯文本时使用 `/help <command> -t`）
+- `config.json`: Command metadata (name, permissions, rate limiting, subcommands, auto-inference, help summary, etc.)
+- `handler.py`: Command execution logic
+- `README.md`: Detailed help documentation (automatically read by `/help <command>` and rendered as Markdown into a help image; use `/help <command> -t` when plain text is needed)
 
-关于 `config.json` 的具体参数格式（包括子命令声明、自动推断配置、限流规则）以及 `handler.py` 的执行上下文和逻辑编写，请前往 **[斜杠指令开发指南](../../../../docs/slash-commands.md#🛠️-第二部分如何自定义扩展新的斜杠命令)** 查阅最新的开发说明。
+For the exact parameter format of `config.json` (including subcommand declarations, auto-inference configuration, and rate-limiting rules) as well as the execution context and logic writing for `handler.py`, please visit the **[Slash Commands Development Guide](../../../../docs/slash-commands.md#-part-2-how-to-customize--extend-new-slash-commands)** for the latest developer instructions.

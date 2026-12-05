@@ -1,37 +1,43 @@
-# 微信 ClawBot / iLink 私聊接入
+<p align="center">
+  <a href="wechat-ilink.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="wechat-ilink.zh-CN.md">简体中文</a></sub>
+</p>
 
-Undefined 可以通过微信 ClawBot 的 iLink 接口接收和发送微信私聊消息。该接入不依赖 OneBot 在线状态，也不需要安装 OpenClaw 或微信插件；Undefined 主进程直接管理 iLink 帐号的登录、长轮询和发送生命周期。
+# WeChat ClawBot / iLink Private Chat Integration
 
-> 这是基于公开可获取包体与网络协议行为实现的非官方兼容层，不是腾讯提供的稳定 SDK。上游协议、风控或可用范围可能变化。首次启用前请自行确认帐号和服务条款风险，并先使用非关键帐号验证。
+Undefined can receive and send WeChat private messages via the WeChat ClawBot iLink interface. This integration does not depend on OneBot online status and does not require installing OpenClaw or a WeChat plugin; the Undefined main process directly manages iLink account login, long polling, and outbound delivery lifecycles.
 
-## 身份与路由
+> This is an unofficial compatibility layer implemented from publicly observable payloads and network protocol behavior, not an official stable SDK provided by Tencent. Upstream protocols, anti-abuse controls, or availability may change. Before enabling it for the first time, review account and Terms-of-Service risks on your own and validate with a non-critical account first.
 
-每个微信帐号绑定一个“逻辑 QQ 号”。逻辑身份决定权限、私聊历史、认知记忆和模型偏好；物理通道只决定回复从 QQ 还是微信发出。
+## Identity and Routing
 
-例如，微信帐号绑定逻辑 QQ `12345678` 后：
+Each WeChat account is bound to a "logical QQ ID". The logical identity governs permissions, private chat history, cognitive memory, and model preferences; the physical channel determines only whether replies are delivered over QQ or WeChat.
 
-- AI 输入中的 `sender_id` 仍为 `12345678`。
-- 微信入站消息带有 `channel="wechat"`、`address="wechat:12345678"` 和“微信私聊”位置。
-- 历史与 QQ 私聊 `12345678` 共用逻辑会话，但每条记录保留 transport 元数据。
-- QQ 与微信的短窗口消息合并桶分开，避免两个物理通道互相抢占回复。
-- arXiv 自动提取的在途合并和一小时去重按物理投递地址隔离；在 QQ 收到论文后，微信仍可独立获取同一篇论文。
-- 用户侧写按 `user:<逻辑QQ号>` 统一排序：QQ 私聊、该用户在群聊中的观察和 iLink 私聊共用同一条侧写更新顺序。事件改写仍可并发；侧写合并按史官入队顺序执行，后一次模型调用读取前一次提交后的完整侧写。不同逻辑用户的侧写可以并发更新。
+For example, once a WeChat account is bound to logical QQ `12345678`:
 
-已入队的史官任务使用入队时保存的逻辑身份；后续改绑不改变旧任务目标。微信帐号别名、微信原生 ID、投递地址和消息合并桶均不作为侧写排序键。`group:<群号>` 与 `user:<QQ号>` 是不同实体，即使数字相同也互不阻塞。
+- `sender_id` in AI inputs remains `12345678`.
+- Inbound WeChat messages carry `channel="wechat"`, `address="wechat:12345678"`, and the "WeChat private chat" location label.
+- History shares the logical session with QQ private chat `12345678`, while each record retains transport metadata.
+- Short-window message batching buckets for QQ and WeChat are kept separate so the two physical channels do not preempt each other's replies.
+- In-flight coalescing and 1-hour deduplication for automatic arXiv extraction are isolated per physical delivery address; receiving a paper on QQ does not prevent fetching the same paper independently on WeChat.
+- User profiles are serialized uniformly by `user:<logical_QQ_ID>`: QQ private chats, observations of that user in group chats, and iLink private chats share the same profile update ordering. Event rewriting can still run concurrently; profile merging executes in historian enqueue order so each subsequent model call reads the full profile committed by the previous one. Profiles for different logical users can update concurrently.
 
-显式投递统一使用规范地址：
+Enqueued historian tasks use the logical identity captured when enqueued; subsequent rebinding does not alter older tasks' targets. WeChat account aliases, native WeChat IDs, delivery addresses, and message batching buckets are never used as profile serialization keys. `group:<group_ID>` and `user:<QQ_ID>` are distinct entities and do not block each other even if their numeric IDs match.
 
-| 地址 | 含义 |
+Explicit deliveries uniformly use canonical addresses:
+
+| Address | Meaning |
 |---|---|
-| `qq:12345678` | QQ 私聊 |
-| `wechat:12345678` | 绑定到该逻辑 QQ 的微信私聊 |
-| `group:87654321` | QQ 群聊 |
+| `qq:12345678` | QQ private chat |
+| `wechat:12345678` | WeChat private chat bound to this logical QQ |
+| `group:87654321` | QQ group chat |
 
-`messages.send_message`、`messages.send_private_message` 和自动化均支持 `address`。旧的 `target_type + target_id`、`user_id`、`group_id` 参数继续兼容，但无法表达微信物理通道，新增配置应优先使用规范地址。`messages.send_message` 的 `address` 与 `target_type` / `target_id` 互斥；新建自动化同时携带规范地址和旧目标时必须指向同一规范会话，更新自动化显式提交 `address` 时则以该地址为准，并重新计算兼容目标字段。
+`messages.send_message`, `messages.send_private_message`, and automations all support `address`. Legacy `target_type + target_id`, `user_id`, and `group_id` parameters remain backward-compatible, but they cannot express the WeChat physical channel, so new configurations should prefer canonical addresses. In `messages.send_message`, `address` is mutually exclusive with `target_type` / `target_id`; when creating an automation with both a canonical address and legacy targets, they must refer to the same canonical session, whereas updating an automation with an explicit `address` treats that address as authoritative and recomputes the compatibility target fields.
 
-## 配置
+## Configuration
 
-先在 `config.toml` 中启用接入，再重启 Bot 主进程：
+Enable the integration in `config.toml` first, then restart the Bot main process:
 
 ```toml
 [weixin]
@@ -53,123 +59,123 @@ pending_max_records = 100
 audit_max_records = 1000
 ```
 
-| 字段 | 作用 |
+| Field | Purpose |
 |---|---|
-| `enabled` | 总开关；为 `false` 时不建立 iLink 网络连接 |
-| `state_dir` | 帐号凭据、游标、隔离记录和审计记录目录 |
-| `long_poll_timeout_seconds` | 单次消息长轮询超时 |
-| `stale_token_pause_seconds` | 上游提示 token 过期时的暂停时间 |
-| `retry_delay_seconds` | 普通失败后的重试间隔 |
-| `failure_backoff_seconds` | 连续失败达到阈值后的退避时间 |
-| `failures_before_backoff` | 进入长退避前允许的连续失败次数 |
-| `media_max_size_mb` | 单个入站或出站媒体的大小上限 |
-| `media_upload_attempts` | 媒体上传遇到临时网络或服务端错误时的最大尝试次数，范围 1..10 |
-| `media_upload_concurrency` | 单条多项目消息并发上传媒体的上限，范围 1..8 |
-| `multi_item_messages_enabled` | 是否优先用 iLink 多项目消息模拟微信合并转发 |
-| `multi_item_max_items` | 单次多项目消息的项目上限，范围 1..20；超出时保持顺序分批 |
-| `login_session_ttl_seconds` | 二维码登录会话有效期 |
-| `privileged_confirmation_ttl_seconds` | 管理员身份二次确认 token 有效期 |
-| `pending_max_records` | 未知来源隔离记录上限 |
-| `audit_max_records` | 帐号管理审计记录上限 |
+| `enabled` | Master switch; when `false`, no iLink network connections are established |
+| `state_dir` | Directory for account credentials, cursors, isolated records, and audit logs |
+| `long_poll_timeout_seconds` | Timeout for a single message long-poll request |
+| `stale_token_pause_seconds` | Pause duration when upstream reports an expired token |
+| `retry_delay_seconds` | Retry interval after ordinary failures |
+| `failure_backoff_seconds` | Backoff duration after consecutive failures reach the threshold |
+| `failures_before_backoff` | Allowed consecutive failures before entering long backoff |
+| `media_max_size_mb` | Maximum size per inbound or outbound media item |
+| `media_upload_attempts` | Maximum attempts for media upload on transient network or server errors, range `1..10` |
+| `media_upload_concurrency` | Maximum concurrent media uploads for a single multi-item message, range `1..8` |
+| `multi_item_messages_enabled` | Whether to prefer iLink multi-item messages to simulate WeChat merged forwards |
+| `multi_item_max_items` | Maximum items per multi-item message, range `1..20`; excess items are chunked in order |
+| `login_session_ttl_seconds` | Lifetime of a QR login session |
+| `privileged_confirmation_ttl_seconds` | Lifetime of the secondary confirmation token for Admin/Superadmin identities |
+| `pending_max_records` | Maximum isolated records for unknown sources |
+| `audit_max_records` | Maximum account management audit records |
 
-`state_dir/bindings.json` 和 `state_dir/runtime.json` 包含敏感登录状态，在 POSIX 系统上会设置为 `0600`。不要提交、共享或放入 Web 静态目录；备份时按凭据文件处理。
+`state_dir/bindings.json` and `state_dir/runtime.json` contain sensitive login state and are chmodded to `0600` on POSIX systems. Do not commit, share, or place them under web static directories; treat them as credential files when backing up.
 
-## 管理页绑定
+## Binding via Management UI
 
-1. 启动 `Undefined-webui`，并从 WebUI 启动 Bot。
-2. 打开“微信接入”页，确认 Runtime 显示运行中。
-3. 点击“绑定帐号”，填写本地别名和要继承的逻辑 QQ 号。
-4. 使用微信扫描页面生成的二维码；上游要求验证码时在同一对话框提交。
-5. 绑定成功后确认帐号显示在线，再发送一条测试私聊。
+1. Start `Undefined-webui` and launch the Bot from WebUI.
+2. Open the "WeChat Integration" tab and confirm Runtime shows as running.
+3. Click "Bind Account", then enter a local alias and the logical QQ ID to inherit.
+4. Scan the generated QR code with WeChat; if upstream requests a verification code, submit it in the same dialog.
+5. Once bound, verify the account shows online and send a test private message.
 
-别名只用于本机管理和日志，不会发送给微信。一个逻辑 QQ 在全局最多绑定一个微信帐号，同一 ClawBot 帐号也不能重复绑定。
+The alias is used only for local management and logging and is never sent to WeChat. Globally, a single logical QQ can bind to at most one WeChat account, and the same ClawBot account cannot be bound twice.
 
-若目标 QQ 是管理员或超级管理员，第一次提交只返回权限继承警告和短时确认 token；必须再次明确确认才会创建二维码登录。确认、登录、启停、改绑和解绑都会写入审计记录。
+If the target QQ is an Admin or Superadmin, the first submission returns only a privilege-inheritance warning and a short-lived confirmation token; you must explicitly confirm a second time before a QR login session is created. Confirmations, logins, enable/disable toggles, rebinds, and unbinds are all written to audit logs.
 
-帐号启停、改绑、扫码绑定完成和解绑共用生命周期串行边界。解绑先完成时，排队中的启用或改绑请求会返回帐号不存在，不会重新建立已删除帐号的连接；同别名重新绑定使用新扫码凭据。服务关闭后不会再接受启用、改绑或绑定完成操作。
+Account enable/disable, rebinding, QR bind completion, and unbinding share a serialized lifecycle boundary. If an unbind completes first, any queued enable or rebind request returns account-not-found without re-establishing a connection for the deleted account; rebinding under the same alias uses newly scanned credentials. Once the service shuts down, no further enable, rebind, or bind-completion operations are accepted.
 
-## 隔离与访问控制
+## Isolation and Access Control
 
-iLink 帐号只接受登录结果声明的那个私聊来源。若收到帐号 ID 或来源 ID 不匹配的消息，Undefined 会在 AI、命令、管线和历史处理之前隔离：
+An iLink account accepts only the single private-chat source declared in its login result. If a message arrives with a mismatched account ID or source ID, Undefined isolates it before AI, command, pipeline, or history processing:
 
-- 不保存消息正文或附件。
-- 不调用 AI 或命令。
-- 不发送自动回复。
-- 只保存帐号别名、来源 ID、原因、首次/最后出现时间和计数。
+- Does not save message text or attachments.
+- Does not invoke AI or commands.
+- Does not send any automatic reply.
+- Saves only the account alias, source ID, reason, first/last seen timestamps, and hit count.
 
-管理页可以查看并忽略隔离记录。已绑定消息仍遵循 `[access]` 的私聊名单；绑定微信不会绕过访问控制。绑定管理员逻辑 QQ 会完整继承其权限，因此必须保护 WebUI 和 Runtime API 鉴权密钥。
+The management page lets you inspect and dismiss isolated records. Bound messages still obey `[access]` private-chat lists; binding WeChat does not bypass access control. Binding an Admin logical QQ inherits its full privileges, so WebUI and Runtime API auth keys must be protected.
 
-## 媒体与限制
+## Media and Limitations
 
-当前支持：
+Currently supported:
 
-- 入站：文本、图片、文件、视频、语音转写；原始 SILK 语音作为附件保留。
-- 引用入站：微信引用的旧文本或媒体会作为独立的只读 `reply_context` 保存并提供给 AI，不会与用户当前正文混在一起，也不会单独触发命令或自动管线。若 iLink 只返回引用 `message_id` 而省略摘要，Undefined 会先按同一 `wechat:<逻辑QQ号>` 路由精确查询历史。机器人出站消息在本地只拥有 `client_id`、而微信引用返回服务端数字 `msg_id` 时，会再利用引用 item 的创建时间和同路由发送时间恢复；旧历史中同一秒存在多个机器人片段时，会明确作为同一发送时刻的候选上下文提供，不冒充精确片段。目标不在当前路由、时间无法可靠匹配或已超出历史保留范围时不会跨会话查找。
-- 出站：支持 Markdown 渲染的文本、图片、文件、视频、原生语音、同一物理微信会话内的 `reply_to` 引用和输入中状态；超过 4000 字符的文本会自动分片，文本与媒体混合消息会在全量本地预检后按原始片段顺序投递。
-- 明确不支持：跨微信帐号或跨 QQ/微信通道引用、群聊。
+- **Inbound**: Text, images, files, videos, and voice transcription; raw SILK voice is preserved as an attachment.
+- **Inbound Quotes**: Old text or media quoted on WeChat is stored and provided to the AI as an isolated read-only `reply_context` without mixing into the user's current body text or triggering commands/auto-pipelines on its own. If iLink returns only the quoted `message_id` while omitting its summary, Undefined first performs an exact history lookup along the same `wechat:<logical_QQ_ID>` route. When an outbound Bot message has only a local `client_id` while the WeChat quote returns a server-side numeric `msg_id`, it recovers the match using the quoted item's creation time and same-route send timestamps; if legacy history contains multiple Bot segments in the same second, they are explicitly provided as candidate context from that send timestamp rather than pretending to be an exact single segment. No cross-session lookup is performed if the target is outside the current route, cannot be reliably time-matched, or falls beyond history retention.
+- **Outbound**: Markdown-rendered text, images, files, videos, native voice, `reply_to` quotes within the same physical WeChat session, and typing status; text exceeding 4,000 characters is automatically split into chunks, and mixed text-and-media messages undergo full local preflight validation before delivering segments in their original order.
+- **Explicitly Unsupported**: Cross-WeChat-account or cross-QQ/WeChat-channel quoting, and group chats.
 
-发送引用时，`reply_to` 必须是当前 `wechat:<逻辑QQ号>` 历史中可见的 `message_id`。Undefined 会先验证物理路由，再把经过清理的旧消息摘要作为 iLink 原生引用发送；若上游明确拒绝原生引用，则自动改为 Markdown 引用。读写中断等投递不确定错误不会触发降级重发；令牌失效或会话暂停也不能靠去掉引用解决，保留原错误。
+When sending a quote, `reply_to` must be a `message_id` visible in the current `wechat:<logical_QQ_ID>` history. Undefined verifies the physical route first, then sends the sanitized old message summary as a native iLink quote; if upstream explicitly rejects native quoting, it automatically falls back to a Markdown quote. Delivery-uncertain errors such as read/write interruptions never trigger fallback resends; invalid tokens or paused sessions cannot be fixed by stripping the quote either, so the original error is preserved.
 
-微信文本中的 `<`、`>`、`&` 等特殊符号和 `<attachment uid="..."/>` 附件标签应原样发送，不使用 HTML/XML 实体。微信没有 QQ 合并转发卡片的等价合同。默认情况下，Undefined 会把当前微信私聊的转发节点展开为保留原顺序的文本与媒体项目，再优先通过一个或多个 iLink `sendmessage.item_list` 请求投递；这是一种实验性多项目消息，不会生成可展开的 QQ 式转发卡片。单次项目数由 `multi_item_max_items` 限制，媒体合计仍受 `media_max_size_mb` 约束。若上游明确拒绝多项目结构，会从当前批次起自动回退为逐段发送；读写中断或服务端错误等投递不确定的失败不会降级重发，令牌失效或会话暂停也不触发拆分消息的结构降级。设置 `multi_item_messages_enabled=false` 可直接使用逐段模式。包含本地 CQ 图片、文件、视频或音频的消息会走统一附件发送层，媒体本地路径不会作为正文发给用户。
+Special characters such as `<`, `>`, `&`, and attachment tags like `<attachment uid="..."/>` in WeChat text should be sent verbatim without HTML/XML entities. WeChat has no equivalent contract to QQ merged-forward cards. By default, Undefined expands forward nodes for the current WeChat private chat into ordered text and media items and delivers them preferentially via one or more iLink `sendmessage.item_list` requests; this is an experimental multi-item message and does not produce an expandable QQ-style forward card. Item count per request is capped by `multi_item_max_items`, and total media size remains constrained by `media_max_size_mb`. If upstream explicitly rejects the multi-item structure, delivery automatically falls back to item-by-item sending starting from the current batch; delivery-uncertain failures such as read/write interruptions or server errors never trigger fallback resends, and invalid tokens or paused sessions do not trigger structural downgrade to split messages. Setting `multi_item_messages_enabled=false` uses item-by-item mode directly. Messages containing local CQ images, files, videos, or audio go through the unified attachment delivery layer so local media paths are never sent to users as plain text.
 
-转发节点中的嵌套节点会递归展开，保留每层的发送者标题、正文以及文本和媒体的先后顺序；Bilibili 长正文分段和嵌套卡片也按这一规则发送。逐段模式与多项目模式都会在首个项目发出前校验所有层级的本地媒体，并完成全部语音准备。任一层媒体不存在、超限、使用当前不支持的远程来源或语音准备失败时，整个转发在投递前失败。
+Nested nodes inside a forward node are expanded recursively, preserving each layer's sender header, body text, and the relative order of text and media; Bilibili long-post segments and nested cards follow the same rule. Both item-by-item mode and multi-item mode validate all local media across every nesting level and complete all voice encoding before sending the first item. If any layer has missing media, oversized media, an unsupported remote source, or failed voice preparation, the entire forward fails before any delivery occurs.
 
-每次文本、文件、语音或多项目批次收到发送确认后，都会立即标记当前轮已经输出；这个标记不依赖历史记录开关。后续批次失败时，前面已经确认发送的事实仍会保留，`end` 不会将整轮误判为没有输出。
+After each text, file, voice, or multi-item batch receives a send confirmation, the current turn is immediately marked as having produced output; this flag does not depend on whether history recording is enabled. If a subsequent batch fails, the fact that earlier batches were already confirmed sent is preserved so `end` does not misjudge the entire turn as having produced no output.
 
-已收到成功 ACK 后，历史写入或发送后附件登记失败会记录 ERROR 级日志及异常堆栈，明确提示“消息已送达，但发送后历史或附件记录失败（不重发）”，并保留实际发送结果，避免业务层把它当作投递失败而补发。这类日志表示本地记录需要排查，不能据此重发消息；任务取消仍正常传播。
+Once a success ACK is received, failures in history persistence or post-send attachment registration are logged at `ERROR` level with full exception tracebacks, clearly stating "message delivered, but post-send history or attachment recording failed (not resending)", while preserving the actual send result so business layers do not mistake it for a delivery failure and resend. Such logs indicate local persistence issues to investigate rather than triggers to resend; task cancellation still propagates normally.
 
-长文本分片、转发分批或顺序降级中，当前批次被明确拒绝时仍可对该批次降级；如果本条消息已有分片成功，后续失败会保留部分送达状态，禁止业务层把整条消息重新发送。尚无分片成功时，仍保留明确拒绝后的正常降级。
+During long-text chunking, forward batching, or sequential fallback, if the current batch is explicitly rejected, fallback can still proceed for that batch; however, once any chunk of the message has succeeded, subsequent failures preserve partial-delivery state and prohibit business layers from resending the whole message. When no chunk has succeeded yet, normal fallback after explicit rejection remains intact.
 
-消息请求进入 SDK 的 `sendmessage` 派发阶段后，读写中断、远端协议异常或无法确认的服务端错误会转换为仓库共享的“投递结果未确认”错误，JM、Bilibili 和消息工具也会据此阻止降级重发，保留原始异常供诊断。配置错误、令牌失效、会话暂停，以及 HTTPX 明确发生在连接或连接池阶段的失败保留原异常，不会被误报为可能送达；其中认证与暂停仍不属于可更换消息结构解决的拒绝。连接前失败且没有任何分片成功时，业务层可按既有规则降级；一旦本条已有分片成功，仍禁止整条重发。媒体预检、`getuploadurl` 与 CDN 上传尚未派发消息，失败也不会被误标为已投递。
+Once a message request enters the SDK's `sendmessage` dispatch stage, read/write interruptions, remote protocol exceptions, or unconfirmable server errors are translated into the repository's shared "delivery result unconfirmed" error, preventing JM, Bilibili, and messaging tools from falling back or resending while preserving the original exception for diagnostics. Configuration errors, expired tokens, paused sessions, and HTTPX failures definitively occurring during connection or pool acquisition preserve the original exception and are not misreported as possibly delivered; authentication and pause errors are likewise not rejections solvable by changing message structure. Pre-connection failures with zero succeeded chunks allow business-layer fallback rules as before; once any chunk has succeeded, whole-message resend remains prohibited. Media preflight, `getuploadurl`, and CDN uploads have not yet dispatched the message, so failures there are never misclassified as delivered.
 
-HTTP 408、425、429 明确拒绝当前请求，保留 SDK 的 `HttpError`，不标记为投递结果不确定；这些错误不触发移除引用或拆分消息的结构降级。尚无分片成功时，调用方可以按自己的重试策略重新投递；传输适配层本身不会自动重试。一旦已有分片成功，后续即使收到上述状态码也继续禁止整条重发。HTTP 503 仍按投递结果不确定处理。
+HTTP 408, 425, and 429 explicitly reject the current request, preserve the SDK's `HttpError`, and are not marked as delivery-uncertain; these errors do not trigger structural downgrades such as stripping quotes or splitting messages. When no chunk has succeeded yet, callers may re-deliver according to their own retry policies; the transport adapter itself does not auto-retry. Once any chunk has succeeded, receiving those status codes subsequently continues to forbid whole-message resending. HTTP 503 is still treated as delivery-uncertain.
 
-媒体上传由 SDK 在 `getuploadurl` 和 CDN 上传阶段处理临时错误重试；`media_upload_attempts` 控制总尝试次数。多项目消息会先按 `media_upload_concurrency` 有界并发上传媒体，再严格按原始项目顺序组装发送请求，因此并发只缩短准备时间，不改变用户看到的顺序。
+Media uploads handle transient retries in the SDK during `getuploadurl` and CDN upload stages; `media_upload_attempts` controls total attempts. Multi-item messages first upload media with bounded concurrency (`media_upload_concurrency`) and then assemble outbound requests strictly in original item order, so concurrency only shortens preparation time without altering the order seen by the user.
 
-Bot 层通过 `messages.send_voice(uid, address?)` 显式选择“作为语音发送”。普通 `<attachment uid="file_xxx"/>` 始终保留原始文件语义，即使扩展名是 `.wav`；`CQ:record`、`CQ:audio` 和内部明确标记为 voice 的媒体回调则发送原生语音。QQ 侧继续转换为 `CQ:record`，微信侧先用 FFmpeg 归一化为 24 kHz、16-bit、单声道 PCM，再由 `silk-python` 编码为 Tencent SILK。部署机必须能从 `PATH` 找到 `ffmpeg`；缺失、音频无效或超出 `[weixin].media_max_size_mb` 时会在任何消息段发出前失败，不会自动改成文件。
+At the Bot layer, `messages.send_voice(uid, address?)` explicitly opts into "send as voice". Regular `<attachment uid="file_xxx"/>` always preserves original file semantics even if the extension is `.wav`; `CQ:record`, `CQ:audio`, and media callbacks explicitly flagged internally as voice send native voice instead. On the QQ side this continues converting to `CQ:record`; on the WeChat side FFmpeg first normalizes audio to 24 kHz, 16-bit, mono PCM, and `silk-python` encodes it into Tencent SILK. `ffmpeg` must be discoverable on `PATH` on the deployment host; if missing, if audio is invalid, or if size exceeds `[weixin].media_max_size_mb`, the call fails before sending any segment and never silently downgrades to a file.
 
-AI 接收到的当前微信消息、微信历史消息、历史查询工具结果和引用正文仍使用 XML 外层结构，但正文放在标准 CDATA 字面量中；因此 `<`、`>`、`&` 等字符会以用户原始输入直接出现，用户输入中的 `]]>` 也会拆成连续 CDATA 段后无损还原。CDATA 内容是只读的用户文本，不做实体编码或解码：若用户实际输入 `&lt;tag&gt;`，AI 看到的仍是这串字面字符，而不是 `<tag>`。运行时还会在每个微信输入批次前注入投递约束，并要求 AI 在调用发送工具前检查 `message`；工具参数是 JSON 字符串，必须使用原始字符，不能把模型自行产生的 `&lt;`、`&gt;`、`&amp;` 或错误的 `&it;` 发给用户。只有用户明确要求讨论或展示实体拼写本身时才保留实体文本。
+Current WeChat messages, WeChat history messages, history query tool results, and quoted text received by the AI still use an outer XML wrapper, but body text is placed inside standard CDATA literals; thus characters such as `<`, `>`, and `&` appear directly as the user typed them, and any `]]>` in user input is split across consecutive CDATA sections and losslessly reconstructed. CDATA content is read-only user text without entity encoding or decoding: if the user literally typed `&lt;tag&gt;`, the AI sees those literal characters rather than `<tag>`. The runtime also injects delivery constraints before each WeChat input batch and instructs the AI to verify `message` before calling send tools; tool arguments are JSON strings and must use raw characters—never sending model-invented `&lt;`, `&gt;`, `&amp;`, or malformed `&it;` to users. Keep entity text only when the user explicitly asks to discuss or display entity spelling itself.
 
-帐号连接在 SDK 已覆盖的长轮询网络重试之外，还会在启动失败、入站回调异常或轮询意外退出时按 `[weixin]` 的 `retry_delay_seconds`、`failures_before_backoff` 和 `failure_backoff_seconds` 重建客户端。二维码过期后原会话继续保留，可直接刷新或取消；开始同一别名或逻辑 QQ 的新登录时会先清理已过期会话，避免遗留冲突。
+Beyond the long-poll network retries already handled by the SDK, account connections recreate the client on startup failures, inbound callback exceptions, or unexpected poll exits according to `[weixin]`'s `retry_delay_seconds`, `failures_before_backoff`, and `failure_backoff_seconds`. After a QR code expires, the original session remains available for direct refresh or cancellation; starting a new login for the same alias or logical QQ cleans up expired sessions first to avoid leftover conflicts.
 
 ## Runtime API
 
-所有端点使用 Runtime API 的 `X-Undefined-API-Key` 鉴权。WebUI 通过 Management 后端代理调用，不把 API Key 暴露给浏览器。
+All endpoints authenticate using the Runtime API's `X-Undefined-API-Key`. WebUI calls them via the Management backend proxy without exposing the API Key to the browser.
 
-| 方法 | 路径 | 作用 |
+| Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/api/v1/weixin` | 服务和帐号状态 |
-| `POST` | `/api/v1/weixin/login` | 创建二维码登录会话 |
-| `GET` | `/api/v1/weixin/login/{session_id}` | 查询扫码状态 |
-| `GET` | `/api/v1/weixin/login/{session_id}/qr.png` | 获取无缓存二维码 PNG |
-| `POST` | `/api/v1/weixin/login/{session_id}/refresh` | 刷新二维码 |
-| `POST` | `/api/v1/weixin/login/{session_id}/verify` | 提交验证码 |
-| `DELETE` | `/api/v1/weixin/login/{session_id}` | 取消登录会话 |
-| `PATCH` | `/api/v1/weixin/accounts/{alias}` | 启停帐号或改绑逻辑 QQ |
-| `DELETE` | `/api/v1/weixin/accounts/{alias}` | 解绑并删除本地凭据 |
-| `GET` | `/api/v1/weixin/pending` | 查看隔离来源 |
-| `DELETE` | `/api/v1/weixin/pending/{record_id}` | 忽略隔离记录 |
-| `GET` | `/api/v1/weixin/audit` | 查看帐号管理审计 |
+| `GET` | `/api/v1/weixin` | Service and account status |
+| `POST` | `/api/v1/weixin/login` | Create QR login session |
+| `GET` | `/api/v1/weixin/login/{session_id}` | Poll scan status |
+| `GET` | `/api/v1/weixin/login/{session_id}/qr.png` | Fetch uncached QR code PNG |
+| `POST` | `/api/v1/weixin/login/{session_id}/refresh` | Refresh QR code |
+| `POST` | `/api/v1/weixin/login/{session_id}/verify` | Submit verification code |
+| `DELETE` | `/api/v1/weixin/login/{session_id}` | Cancel login session |
+| `PATCH` | `/api/v1/weixin/accounts/{alias}` | Enable/disable account or rebind logical QQ |
+| `DELETE` | `/api/v1/weixin/accounts/{alias}` | Unbind and delete local credentials |
+| `GET` | `/api/v1/weixin/pending` | View isolated sources |
+| `DELETE` | `/api/v1/weixin/pending/{record_id}` | Dismiss isolated record |
+| `GET` | `/api/v1/weixin/audit` | View account management audit logs |
 
-二维码响应使用 `Cache-Control: no-store`。API 状态和公开帐号结构不会返回 bot token、account ID、peer ID 或二维码原始登录载荷。
+QR code responses use `Cache-Control: no-store`. API status and public account structures never return bot tokens, account IDs, peer IDs, or raw QR login payloads.
 
-## 可复用 Python SDK
+## Reusable Python SDK
 
-底层协议客户端已独立为 MIT 项目 [weixin-ilink-client](https://github.com/69gg/weixin-ilink-client)，包名同为 `weixin-ilink-client`。Undefined 仅负责身份绑定、访问控制、历史、附件、调度和管理 API；二维码登录、协议传输、长轮询、媒体传输和状态存储接口由 SDK 提供。
+The underlying protocol client has been separated into the MIT-licensed project [weixin-ilink-client](https://github.com/69gg/weixin-ilink-client), published under the same package name `weixin-ilink-client`. Undefined handles only identity binding, access control, history, attachments, scheduling, and management APIs; QR login, protocol transport, long polling, media transfer, and state storage interfaces are provided by the SDK.
 
-SDK 作者信息为 Null `<pylindex@qq.com>`，支持 Python 3.11 及以上。引用消息从 `0.1.1` 开始受支持，Tencent SILK 出站语音从 `0.1.2` 开始受支持；Undefined 固定使用兼容的 `0.1.x` 版本范围，避免未经验证的协议破坏性升级自动进入运行环境。
+The SDK author is Null `<pylindex@qq.com>` and supports Python 3.11 and above. Quoted messages are supported starting in `0.1.1`, and Tencent SILK outbound voice starting in `0.1.2`; Undefined pins a compatible `0.1.x` version range so unverified breaking protocol upgrades do not enter the runtime environment automatically.
 
-## 实机验证清单
+## Live Verification Checklist
 
-仓库测试不会发起真实二维码登录或连接微信。首次实机验证建议逐项确认：
+Repository tests do not initiate real QR logins or connect to WeChat. On initial live verification, check each item below:
 
-1. 二维码刷新、取消、过期和验证码状态均能收敛。
-2. 文本入站只回复到 `wechat:<逻辑QQ号>`，不会误发到 QQ。
-3. 同一逻辑 QQ 的历史和认知记忆可见，但微信与 QQ 的并发回复路由不串线。
-4. 未知来源只增加隔离计数，历史中没有正文。
-5. 图片、文件、视频、语音转写和 WAV 原生语音分别测试大小上限、FFmpeg 缺失及失败提示；确认普通 WAV 附件仍可作为文件下载。
-6. 引用一条文本和一条媒体消息，确认 AI 能看到只读引用；再让 AI 使用当前外层 `message_id` 原生引用回复。
-7. 停用、重启、改绑和解绑后的客户端任务与凭据状态符合预期。
-8. 管理员身份必须出现二次确认，审计记录包含对应操作。
+1. QR refresh, cancellation, expiration, and verification-code states all converge properly.
+2. Text inbound messages reply only to `wechat:<logical_QQ_ID>` and never misroute to QQ.
+3. History and cognitive memory for the same logical QQ are shared and visible, while concurrent reply routing between WeChat and QQ does not cross wires.
+4. Unknown sources only increment isolation counts, with no message body persisted in history.
+5. Test size limits, missing FFmpeg, and error notices separately for images, files, videos, voice transcription, and native WAV voice; confirm regular WAV attachments can still be downloaded as files.
+6. Quote one text message and one media message, verify the AI sees the read-only quote, then ask the AI to reply natively quoting the current outer `message_id`.
+7. Confirm client task and credential states behave as expected after disabling, restarting, rebinding, and unbinding.
+8. Admin identities must trigger secondary confirmation, and audit records must include the corresponding operations.
 
-若上游协议返回未知状态或字段，先停用该帐号并保留脱敏日志；不要反复扫码或高频重试，以免放大帐号风控风险。
+If the upstream protocol returns unknown states or fields, disable that account first and preserve redacted logs; do not repeatedly scan QR codes or retry aggressively, as doing so may amplify account risk-control penalties.

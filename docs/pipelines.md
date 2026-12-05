@@ -1,77 +1,83 @@
-# 自动处理管线开发指南
+<p align="center">
+  <a href="pipelines.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="pipelines.zh-CN.md">简体中文</a></sub>
+</p>
 
-自动处理管线位于 `src/Undefined/skills/pipelines/`，用于在普通消息进入 AI 自动回复前执行自动提取，例如 Bilibili 视频、Bilibili 图文（opus）、抖音视频、arXiv 论文、GitHub 仓库卡片和禁漫（JM）本子。斜杠命令优先级高于自动处理管线，命中命令后不会继续触发自动提取或 AI 回复。
+# Auto Processing Pipelines Development Guide
 
-`MessageHandler` 启动时会通过异步初始化在线程中加载管线配置和 handler 模块，避免目录扫描、`config.json` 读取和模块导入阻塞事件循环；注册 OneBot 消息回调前会等待首次加载完成，后续热重载也在线程中执行。
+Auto processing pipelines live under `src/Undefined/skills/pipelines/` and run automatic extraction before normal messages enter AI auto-reply—for example Bilibili videos, Bilibili opus posts, Douyin videos, arXiv papers, GitHub repository cards, and JM (禁漫) comics. Slash commands take precedence over auto processing pipelines; once a command matches, neither auto extraction nor AI reply runs.
 
-## 运行顺序
+At startup, `MessageHandler` initializes asynchronously and loads pipeline configurations and handler modules on worker threads so directory scanning, `config.json` reading, and module imports do not block the event loop. It awaits completion of the initial load before registering the OneBot message callback, and subsequent hot reloads also execute on worker threads.
 
-1. `MessageHandler` 先并行执行消息预处理：附件收集、历史文本解析、昵称或群信息读取等。图片、文件等媒体会登记为附件 UID，并在 AI 可见正文中统一写作 `<attachment uid="..."/>`；合并转发会登记为 `<forward uid="forward_xxx"/>`，同时递归保存当前可访问的转发树快照，不在实时 AI 输入中自动展开。
-2. 用户消息先写入历史。历史记录仍会递归展开合并转发文本，保持历史检索和旧行为兼容；同一轮 prompt 会剔除当前消息的历史副本，实时 AI 输入只保留 forward UID，AI 需要查看第一层或内层内容时调用 `messages.get_forward_msg` 按层读取。
-3. 若消息命中斜杠命令，立即分发命令并结束本轮后续流程；命令输入和命令输出会写入历史，供后续 AI 轮次读取。
-4. 未命中命令时，`PipelineRegistry` 并行调用所有已注册管线的 `detect(context)`。
-5. 对所有命中的管线，并行调用对应的 `process(detection, context)`。
-6. 管线发送出的信息、图片、文件或视频摘要通过统一发送器写入历史；本地图片、文件和视频会自动登记为当前会话可见的统一附件 UID，历史正文同样使用 `<attachment uid="..."/>` 作为可复用引用。需要“只获取 UID 不发送”或“只获取元信息”的 arXiv/Bilibili/Douyin 分析场景由 `file_analysis_agent` 调用共享主工具处理，不改变自动管线的发送行为。
-7. 自动处理完成后，当前消息和管线输出一起进入 AI 自动回复/Agent 循环。
+## Execution Order
 
-命中自动处理管线的消息会继续进入 AI 自动回复，让 AI 基于用户消息和刚写入的自动处理结果判断后续行为。
+1. `MessageHandler` first runs message preprocessing in parallel: attachment collection, history text resolution, nickname or group info lookup, etc. Media such as images and files are registered as attachment UIDs and written uniformly as `<attachment uid="..."/>` in the AI-visible body; merged forwards are registered as `<forward uid="forward_xxx"/>`, with the currently accessible forward-tree snapshot saved recursively rather than expanded automatically in live AI input.
+2. The user message is written to history first. History records still expand merged-forward text recursively to preserve history search and legacy behavior compatibility; on the same turn's prompt, the duplicate history copy of the current message is stripped, live AI input retains only the forward UID, and the AI calls `messages.get_forward_msg` to read first-level or inner contents layer by layer when needed.
+3. If the message matches a slash command, the command is dispatched immediately and the rest of the pipeline for this turn ends; both the command input and command output are written to history so subsequent AI turns can read them.
+4. If no command matched, `PipelineRegistry` calls `detect(context)` on all registered pipelines in parallel.
+5. For every matched pipeline, `process(detection, context)` is invoked in parallel.
+6. Information, images, files, or video summaries sent by pipelines are written to history through the unified sender; local images, files, and videos are automatically registered as unified attachment UIDs visible in the current session, and the history body likewise uses `<attachment uid="..."/>` as a reusable reference. arXiv/Bilibili/Douyin analysis scenarios that need "UID-only without sending" or "metadata-only" are handled by `file_analysis_agent` calling the shared primary tools, without changing auto-pipeline sending behavior.
+7. After auto processing finishes, the current message and pipeline outputs enter the AI auto-reply / Agent loop together.
 
-合并转发里的图片仍会在后台递归扫描并进入表情包入库队列；该扫描不把转发文本或图片列表追加到实时 AI 上下文，避免大型转发树撑爆上下文。
+Messages that match an auto processing pipeline still proceed to AI auto-reply so the AI can decide follow-up actions based on the user message and the newly recorded auto-extraction result.
 
-## 内置 Bilibili 管线
+Images inside merged forwards are still scanned recursively in the background and queued into the meme ingestion queue; this scan does not append forwarded text or image lists to the live AI context, preventing huge forward trees from overflowing context.
 
-Bilibili 自动提取管线命中 B 站链接、BV 号或 AV 号后，会发送一次外层合并转发，外层固定包含三个节点：视频信息、视频文件或视频状态、弹幕列表。
+## Built-in Bilibili Pipeline
 
-弹幕使用 Bilibili protobuf 接口分段拉取，解码逻辑随项目代码提供；部署和开发时无需安装 `protoc`，也不需要手动生成 protobuf 文件。弹幕列表节点会继续拆成内层合并转发，每 100 条弹幕一个内层合并转发；每条弹幕作为内层合并转发中的独立节点发送。
+When the Bilibili auto-extraction pipeline matches a Bilibili URL, BV ID, or AV ID, it sends one outer merged-forward message containing three fixed nodes: video info, video file or video status, and danmaku list.
 
-## 内置 Douyin 管线
+Danmaku are fetched in segments via Bilibili's protobuf API using decoding logic shipped with the codebase; neither `protoc` installation nor manual protobuf codegen is needed for deployment or development. The danmaku list node is further split into inner merged-forward messages, one per 100 danmaku items, with each danmaku sent as an individual node inside its inner merged forward.
 
-Douyin 自动提取管线命中 `v.douyin.com/...`、`douyin.com/video/<id>` 或裸 aweme_id 后，会发送一次两节点合并转发：视频信息、视频文件或视频状态。裸数字只匹配不落在任何链接内的 16–25 位数字：链接里的 ID（如 `bilibili.com/opus/933099353259638816`）不会被当成 aweme_id，否则同一张图文链接会同时触发图文与抖音两条管线。排除范围包含可选端口、路径、查询参数和片段，即使 `?` 或 `#` 紧跟域名、没有 `/`，其中的数字也不会触发抖音提取。
+## Built-in Douyin Pipeline
 
-下载链路读取抖音 SSR share 页中的 `window._ROUTER_DATA`，从 `video.play_addr` 提取 token，再按 `[douyin].prefer_ratios` 探测 `aweme/v1/play/`。探测使用 2 字节 Range GET，并优先按 `Content-Range` 中的总长度对重复文件去重，缺失时回退 `Content-Length`。
+When the Douyin auto-extraction pipeline matches `v.douyin.com/...`, `douyin.com/video/<id>`, or a bare `aweme_id`, it sends one two-node merged-forward message: video info, and video file or video status. Bare numbers only match 16–25 digit numbers that do not fall inside any URL: IDs embedded in URLs (such as `bilibili.com/opus/933099353259638816`) are not treated as an `aweme_id`, preventing an opus link from triggering both the opus and Douyin pipelines. The exclusion span covers optional ports, paths, query parameters, and fragments, so numbers do not trigger Douyin extraction even when `?` or `#` immediately follows a domain without a `/`.
 
-## 内置 Bilibili 图文（opus）管线
+The download path reads `window._ROUTER_DATA` from the Douyin SSR share page, extracts the token from `video.play_addr`, and probes `aweme/v1/play/` according to `[douyin].prefer_ratios`. Probing uses a 2-byte Range GET and deduplicates identical files primarily by total length from `Content-Range`, falling back to `Content-Length` when absent.
 
-Bilibili 图文管线命中 `bilibili.com/opus/<id>`、`t.bilibili.com/<id>`、`b23.tv` 短链或 QQ 小程序分享卡片后，发送一次外层合并转发，节点顺序固定：
+## Built-in Bilibili Opus Pipeline
 
-1. `图文信息`：封面 + 标题 / UP主 / 时间 / 阅读点赞评论转发 / 原文链接；
-2. `正文 …`：正文文本与图片按原始顺序混排，按单节点 1200 字（`format.NODE_TEXT_BUDGET`）与 9 张图切分（`正文 1/12` 这类节点名），不截断、不丢内容；正文超过一个节点时整体收进顶层 `正文` 节点的嵌套内容——NapCat packet 模式会把**顶层节点**的全部文本写进转发卡片的 `news` 预览，顶层塞满整篇正文会让卡片膨胀到几十 KB 并被 QQ 拒收（`发送转发消息（res_id：… 失败`，retcode=1200），下沉一层后卡片体积与正文长度解耦；
-3. 嵌套节点：正文里的图文卡片与视频卡片各自成为独立嵌套合并转发（`嵌套图文: …` / `嵌套视频: …`），其它卡片类型渲染为单个 `链接卡片` 节点。
+When the Bilibili opus pipeline matches `bilibili.com/opus/<id>`, `t.bilibili.com/<id>`, a `b23.tv` short link, or a QQ mini-program share card, it sends one outer merged-forward message with nodes in a fixed order:
 
-嵌套展开受 `[bilibili].opus_nested_depth`（默认 5 层）与 `opus_nested_max_cards`（默认 8 张）约束，超出边界时卡片降级为一行 `标题 — 链接` 文本节点。嵌套视频会真实下载视频文件并复用视频侧的清晰度/时长/体积限制，超限或失败时只发信息节点。
+1. `图文信息` (Opus info): cover + title / uploader / timestamp / views, likes, comments, shares / original link;
+2. `正文 …` (Body …): body text and images interleaved in original order, split at 1,200 characters (`format.NODE_TEXT_BUDGET`) and 9 images per node (with node names like `正文 1/12`), without truncation or dropped content; when the body spans more than one node, all chunks are nested under the top-level `正文` node—NapCat's packet mode writes all text of **top-level nodes** into the forward card's `news` preview, so stuffing an entire article at the top level bloats the card to tens of KB and causes QQ to reject it (`发送转发消息（res_id：… 失败`, retcode=1200), whereas nesting one level down decouples card size from article length;
+3. Nested nodes: opus cards and video cards referenced inside the body each become independent nested merged-forward nodes (`嵌套图文: …` / `嵌套视频: …`), while other card types render as individual `链接卡片` nodes.
 
-数据来源与解析：
+Nested expansion is bounded by `[bilibili].opus_nested_depth` (default 5 levels) and `opus_nested_max_cards` (default 8 cards); beyond those bounds, cards degrade to a single-line `title — url` text node. Nested videos actually download the video file and reuse the video pipeline's resolution/duration/size limits, sending only the info node if limits are exceeded or download fails.
 
-- 优先 `https://api.bilibili.com/x/polymer/web-dynamic/v1/opus/detail`（`modules` 为列表，按 `module_type` 分组）；
-- 失败时回退 `https://api.bilibili.com/x/polymer/web-dynamic/v1/detail`（`modules` 为字典，正文在 `module_dynamic.desc.text`，图片在 `module_dynamic.major.draw`）；
-- `OpusInfo` 的 `blocks` 由 `module_content.paragraphs[]` 按 `para_type` 转换而来：文本 1、图片 2、分割线 3、块引用 4、列表 5、链接卡片 6、代码 7。
+Data sources and parsing:
 
-管线只在 `auto_extract_enabled` 与 `opus_enabled` 同时为真、且会话命中白名单时生效；与视频管线相互独立，同一条消息同时包含 BV 号与图文链接时两条管线各自发送。
+- Primary: `https://api.bilibili.com/x/polymer/web-dynamic/v1/opus/detail` (`modules` is a list grouped by `module_type`);
+- Fallback on failure: `https://api.bilibili.com/x/polymer/web-dynamic/v1/detail` (`modules` is a dict, with body text in `module_dynamic.desc.text` and images in `module_dynamic.major.draw`);
+- `OpusInfo.blocks` are converted from `module_content.paragraphs[]` by `para_type`: 1 text, 2 image, 3 divider, 4 blockquote, 5 list, 6 link card, 7 code.
 
-## 内置 JM（禁漫）管线
+The pipeline activates only when both `auto_extract_enabled` and `opus_enabled` are true and the session matches the allowlist; it operates independently of the video pipeline, so a message containing both a BV ID and an opus link triggers both pipelines separately.
 
-JM 管线命中 `JM` 前缀加 5–8 位车号（`JM1114751`、`jm 1114751`、`jm:1114751`）或主机名含 `18comic` / `jmcomic` 的链接（`/album/<id>`、`/photo/<id>`、`?id=<id>`）后，发送一次外层合并转发，节点顺序固定：
+## Built-in JM (禁漫) Pipeline
 
-1. `本子信息`：车号与标题、作者、章节数（本次出了几份 PDF）、标签、观看/点赞、页数与 zip 大小、被跳过的章节数、简介预览，末行是可直接复制的 `JM<车号>`（不带站点链接）；
-2. `解密密码`：每次随机生成的 8 位密码，适用于 zip 内**所有** PDF。
+When the JM pipeline matches a `JM` prefix followed by a 5–8 digit comic ID (`JM1114751`, `jm 1114751`, `jm:1114751`) or a link whose hostname contains `18comic` / `jmcomic` (`/album/<id>`, `/photo/<id>`, `?id=<id>`), it sends one outer merged-forward message with nodes in a fixed order:
 
-打包好的 zip **不进转发**，而是紧随转发之后单独发一条文件消息：转发节点里的文件在 QQ 客户端下载会失败（2026-10-01 实测，同一份文件独立发送可正常下载），独立文件消息才是可下载的入口，群聊下同一个 zip 也会出现在群文件列表里。
+1. `本子信息` (Comic info): ID and title, author, chapter count (number of PDFs produced in this run), tags, views/likes, page count and ZIP size, skipped chapter count, summary preview, and a final line with copyable `JM<id>` (without site URL);
+2. `解密密码` (Decryption password): a randomly generated 8-character password per run, valid for **all** PDFs inside the ZIP.
 
-多章节本子按章节顺序全部下载（`[jm].max_chapters` 可限制），**每章各出一份 AES-256 加密 PDF**，再打包成一个**无密码** zip（`JM<车号> <标题>.zip`，内部条目 `JM<车号> <序号>[ <章节标题>].pdf`，序号补零所以解压后按文件名就是阅读顺序）。zip 本身不需要密码，密码在每个章节 PDF 内部由用户逐份输入。裸数字不触发，避免群号、时间戳等误报；`xxjm1234567` 这类前缀也不触发。
+The packaged ZIP **does not go inside the forward message**, and is instead sent immediately afterward as a standalone file message: files placed inside merged-forward nodes fail to download in QQ clients (verified on 2026-10-01, while sending the exact same file standalone downloads normally); the standalone file message is the working download entry point, and in group chats the same ZIP also appears in the group file list.
 
-失败语义：
+Multi-chapter comics are downloaded in chapter order (capped by `[jm].max_chapters`), producing **one AES-256 encrypted PDF per chapter**, then bundled into an **unencrypted** ZIP (`JM<id> <title>.zip`, with entries `JM<id> <index>[ <chapter_title>].pdf` zero-padded so sorting by filename matches reading order after extraction). The ZIP itself needs no password; the password protects each individual chapter PDF inside. Bare numbers do not trigger extraction to avoid false positives on group IDs or timestamps; prefixes like `xxjm1234567` also do not trigger.
 
-- 转发被明确拒绝时退化为两条普通消息（信息、密码），zip 照旧单独发送；密码始终不会写进历史摘要。
-- 投递结果未确认（`delivery_uncertain` / `file_transfer_error`）时不重发转发与信息/密码（可能已经送达），但 zip 此前从未发出，仍会继续单独发送，否则整本下载白跑；文件自身投递结果未确认时直接上抛，不重发。
-- 单章 PDF 编码后体积超过 `[jm].chapter_max_file_size`、或该章页面全部下载失败时，只跳过这一章，其余章节照常打进 zip，信息节点会写明「N 章未打包」（不会静默少发）。一份章节 PDF 都没能出（全部超限或没有下到任何页面）时只发信息与状态两个节点，不发密码与文件。
+Failure semantics:
 
-PDF 合成没有走 `jmcpy.imaging.write_pdf`，而是自己用 PyMuPDF 逐页写入：jmcpy 的 PATH 输出会先把解扰后的图重新编码一次、合成时再编码第二次，这里改为 `decode=False` 取服务端原始字节（无损落盘）、自己解扰、每页只编码一次 JPEG（`[jm].image_quality`，色度 4:4:4）后直接作为 PDF 图像数据，并按 `[jm].pdf_dpi` 统一页尺寸、做 AES-256 加密（每章都用同一个密码）。页像素始终不做缩放，画质上限由站点源图自身分辨率决定。（jmcpy ≤0.1.1 的 `write_pdf` 另有「追加页退回 72 DPI、同文档页尺寸不一致」的问题，已在 0.1.2 修复；页内色度采样从 0.1.3 起默认也是 4:4:4。本管线依赖 `jmcpy>=0.1.3`。）
+- If the forward message is explicitly rejected, it degrades to two plain messages (info and password), while the ZIP is still sent separately as usual; passwords are never written into history summaries.
+- On unconfirmed delivery (`delivery_uncertain` / `file_transfer_error`), the forward and info/password messages are not re-sent (they may already have arrived), while the ZIP—which has not been sent yet—still proceeds to be sent separately so the download is not wasted; if delivery of the file itself is unconfirmed, the error is raised directly without retrying.
+- If a single chapter's encoded PDF exceeds `[jm].chapter_max_file_size` or all pages in that chapter fail to download, only that chapter is skipped while the remaining chapters are still packed into the ZIP, and the info node reports `N 章未打包` (never silently dropping chapters). If zero chapter PDFs succeed (all exceeded the limit or zero pages downloaded), only the info and status nodes are sent, with no password or file.
 
-AI 侧另有 `jm_book` 工具（`src/Undefined/skills/tools/jm_book/`），与 `arxiv_paper` 同构：`send` 等价自动提取，`uid` 只注册未加密 PDF 附件 UID（共享给 `file_analysis_agent`），`info` 只取详情。
+PDF assembly bypasses `jmcpy.imaging.write_pdf` and instead writes pages directly via PyMuPDF: jmcpy's path-based output re-encodes descrambled images once and re-encodes them a second time during PDF assembly, whereas here `decode=False` fetches raw server bytes (saved losslessly), descrambles them directly, encodes each page once as JPEG (`[jm].image_quality`, 4:4:4 chroma subsampling), embeds it directly as PDF image data, normalizes page dimensions per `[jm].pdf_dpi`, and applies AES-256 encryption (same password across all chapters). Page pixels are never resized, so upper image quality is governed solely by the source image resolution. (jmcpy ≤0.1.1 also had an issue in `write_pdf` where appended pages reverted to 72 DPI and page sizes differed within the same document, fixed in 0.1.2; 4:4:4 chroma subsampling became default in 0.1.3. This pipeline requires `jmcpy>=0.1.3`.)
 
-实现说明：图片解码与 PDF 合成是同步 CPU 工作，下载整体在 `asyncio.to_thread` 中通过 jmcpy 的同步客户端执行，不阻塞事件循环；单次任务不可取消，由 `[jm].request_timeout` / `image_timeout` 与 jmcpy 的多端点重试兜底。组装是逐章进行的：每章页面在该章写完 PDF 后即可释放，只有章节 PDF 字节留在内存里等待打包，因此峰值内存 ≈ 一章页面 + 已完成章节 PDF（比「整本页面全驻留」更低），`[jm].chapter_max_file_size` 是**单章**上限，zip 总体积随章节数增长、不受配置约束。下载跑在模块专用的线程池（上限 2 个并发本子）里，不占用事件循环默认执行器；单页解码失败只跳过该页并计入「下载失败 N 页」，不会让整章失败；任务目录在成功、空结果与异常三条路径上都会清理（章节 PDF 进了 zip 后会删掉散落副本，目录里只留 zip）；协程被取消时线程仍在写盘，改为等它跑完再删，避免残留原图或未加密 PDF。
+On the AI side, the `jm_book` tool (`src/Undefined/skills/tools/jm_book/`) mirrors `arxiv_paper`: `send` is equivalent to auto-extraction, `uid` registers only unencrypted PDF attachment UIDs (shared with `file_analysis_agent`), and `info` fetches metadata only.
 
-## 目录结构
+Implementation notes: image decoding and PDF assembly are synchronous CPU-bound work, and the download runs via jmcpy's synchronous client inside `asyncio.to_thread` without blocking the event loop; a single job is non-cancellable and bounded by `[jm].request_timeout` / `image_timeout` plus jmcpy's multi-endpoint retries. Assembly proceeds chapter by chapter: each chapter's page images are freed once its PDF is written, leaving only the chapter PDF bytes in memory awaiting bundling, so peak memory ≈ one chapter's pages + completed chapter PDFs (lower than keeping the entire comic's pages resident). `[jm].chapter_max_file_size` is a **per-chapter** cap, while total ZIP size grows with chapter count and is not capped by config. Downloads run in a module-dedicated thread pool (up to 2 concurrent comics) rather than consuming the event loop's default executor; a single-page decode failure skips only that page and counts toward `下载失败 N 页` without failing the whole chapter; the task directory is cleaned up across all three paths—success, empty result, and exception (scattered chapter PDFs are deleted once added to the ZIP, leaving only the ZIP in the directory); if the coroutine is cancelled while the worker thread is still writing to disk, cleanup waits for the thread to finish before deleting so no raw images or unencrypted PDFs are left behind.
+
+## Directory Structure
 
 ```text
 src/Undefined/skills/pipelines/
@@ -104,16 +110,16 @@ src/Undefined/skills/pipelines/
 ```json
 {
     "name": "example",
-    "description": "检测并处理某类自动提取消息。",
+    "description": "Detect and process a class of auto-extracted messages.",
     "order": 100,
     "enabled": true
 }
 ```
 
-- `name`: 管线唯一名称，必须与 `PipelineDetection.name` 一致。
-- `description`: 日志和维护说明。
-- `order`: 注册排序字段，仅用于稳定展示和结果收集顺序；处理不依赖优先级。
-- `enabled`: 设为 `false` 时该管线不会加载。
+- `name`: Unique pipeline name; must match `PipelineDetection.name`.
+- `description`: Description for logs and maintenance.
+- `order`: Registration sort field used only for deterministic display and result-collection order; processing does not depend on priority.
+- `enabled`: When set to `false`, the pipeline is not loaded.
 
 ## `handler.py`
 
@@ -142,29 +148,29 @@ async def process(
     )
 ```
 
-handler.py 需要导出 `detect` 和 `process` 两个顶层异步函数。
+`handler.py` must export two top-level async functions: `detect` and `process`.
 
-## Context 参数
+## Context Parameters
 
-`detect(context)` 和 `process(detection, context)` 共享的 `context` 字典由 `build_pipeline_context()` 构建，包含以下常用字段：
+The `context` dictionary shared by `detect(context)` and `process(detection, context)` is constructed by `build_pipeline_context()` and includes the following common fields:
 
-| key | 类型 | 说明 |
-|-----|------|------|
-| `config` | object | 运行时配置对象（含 `xxx_auto_extract_enabled`、`is_xxx_auto_extract_allowed_group/private` 等方法） |
-| `sender` | object | 当前私聊可能已绑定规范投递地址的消息发送器 |
-| `onebot` | object | OneBot 客户端 |
-| `target_id` | int | 群号或私聊 QQ 号 |
-| `target_type` | str | `"group"` 或 `"private"` |
-| `address` | DeliveryAddress / null | 当前物理投递地址；微信私聊为 `wechat:<逻辑QQ号>`，管线发送结果时应优先复用 `sender` |
-| `text` | str | 提取的纯文本内容 |
-| `message_content` | list[dict] | 原始消息段列表 |
-| `extract_xxx_ids` | callable | 提取器函数 |
-| `handle_xxx_extract` | callable | 处理器函数 |
+| Key | Type | Description |
+|-----|------|-------------|
+| `config` | object | Runtime configuration object (including methods such as `xxx_auto_extract_enabled`, `is_xxx_auto_extract_allowed_group/private`, etc.) |
+| `sender` | object | Message sender that may already have a canonical delivery address bound for the current private chat |
+| `onebot` | object | OneBot client |
+| `target_id` | int | Group ID or private chat QQ ID |
+| `target_type` | str | `"group"` or `"private"` |
+| `address` | DeliveryAddress / null | Current physical delivery address; for WeChat private chats this is `wechat:<logical QQ ID>`, and pipelines should prefer reusing `sender` when sending results |
+| `text` | str | Extracted plain-text content |
+| `message_content` | list[dict] | Raw message segment list |
+| `extract_xxx_ids` | callable | Extractor function |
+| `handle_xxx_extract` | callable | Handler function |
 
-## 注册与热重载
+## Registration & Hot Reload
 
-`PipelineRegistry` 在初始化时扫描 `pipelines/` 下每个子目录，按 `order` 排序注册。
+At initialization, `PipelineRegistry` scans each subdirectory under `pipelines/` and registers pipelines sorted by `order`.
 
-热重载每 2 秒（可配置）检查 `config.json` 和 `handler.py` 的 mtime + size 快照，检测到变更后等待 500ms 防抖再重载。新增或删除目录也会在重载时生效。
+Hot reload checks `mtime + size` snapshots of `config.json` and `handler.py` every 2 seconds (configurable), and reloads after a 500ms debounce when changes are detected. Adding or removing directories also takes effect on reload.
 
-`PipelineRegistry` 监视 `config.json` 和 `handler.py` 的变更。如果只改 `README.md` 不会触发重载。
+`PipelineRegistry` watches `config.json` and `handler.py` for changes. Editing only `README.md` will not trigger a reload.

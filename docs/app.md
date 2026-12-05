@@ -1,148 +1,154 @@
-# 跨平台 App 与远程管理
+<p align="center">
+  <a href="app.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="app.zh-CN.md">简体中文</a></sub>
+</p>
 
-Undefined 当前包含两个 Tauri App：
+# Cross-Platform Apps & Remote Management
 
-- `apps/undefined-console/`：跨平台管理 Console，定位为远程 WebUI 连接器 / 启动器。
-- `apps/undefined-chat/`：原生优先 WebChat 客户端，直接连接 Runtime API。完整说明见 [Undefined Chat](undefined-chat.md)。
+Undefined currently includes two Tauri apps:
 
-> 本文第 2–10 节描述的是 **Console** 的连接器 / 启动器定位（不再维护平行后台、轻量打开远程 WebUI）。**Undefined Chat 不同**：它是直连 Runtime API 的原生聊天客户端，自带会话/历史/附件/工具调用渲染、中英双语、HTML 内联渲染与独立预览窗口、移动端适配等完整能力，详见 [Undefined Chat](undefined-chat.md)，不要把下文 Console 的“尽量轻”原则套用到 Chat。
+- `apps/undefined-console/`: Cross-platform management Console, positioned as a remote WebUI connector / launcher.
+- `apps/undefined-chat/`: Native-first WebChat client that connects directly to the Runtime API. See [Undefined Chat](undefined-chat.md) for the full documentation.
 
-Undefined Console 定位为：
+> Sections 2–10 below describe the **Console** connector / launcher model (no longer maintaining a parallel backend, opening the remote WebUI lightly). **Undefined Chat is different**: it is a native chat client connecting directly to the Runtime API, with built-in sessions, history, attachments, tool-call rendering, Chinese/English bilingual support, inline HTML rendering with isolated preview windows, and mobile adaptation. See [Undefined Chat](undefined-chat.md) — do not apply the Console's "stay as light as possible" principle below to Chat.
 
-- 保存多个远程连接档案
-- 对 Management API / Runtime API 做基础连通性探测
-- 在桌面端 / Android 中直接打开 **真正的远程 WebUI**
+Undefined Console is designed to:
 
-也就是说，它不是再维护一套长期独立演进的“第二后台”，而是作为 **连接器 / 启动器**，尽量保证你最终看到的仍然是原生 WebUI 的完整体验与完整功能。
+- Store multiple remote connection profiles
+- Perform basic connectivity probes against the Management API / Runtime API
+- Open the **real remote WebUI** directly on desktop / Android
 
-## 1. 支持范围
+In other words, instead of maintaining a separately evolving "second backend", it acts as a **connector / launcher** to ensure you get the full experience and complete functionality of the native WebUI.
 
-首期目标平台：
+## 1. Supported Platforms
+
+Initial target platforms:
 
 - Windows
 - macOS
 - Linux
 - Android
 
-说明：
+Notes:
 
-- `iOS` 当前**不在发布矩阵内**
-- Release workflow 会在打 tag 时同步构建并上传非 iOS 平台安装包
+- `iOS` is currently **not in the release matrix**
+- The Release workflow builds and uploads installers for all non-iOS platforms when a tag is pushed
 
-## 2. App 的职责
+## 2. App Responsibilities
 
-Tauri App 当前不再尝试长期维护一套平行后台。它的职责是：
+The Tauri app no longer attempts to maintain a long-term parallel backend. Its responsibilities are:
 
-1. 保存远程实例连接配置
-2. 做基础连通性探测
-3. 自动尝试登录 Management API
-4. 把语言 / 主题偏好透传给远程 WebUI
-5. 直接打开真正的 WebUI
+1. Save remote instance connection settings
+2. Run basic connectivity probes
+3. Automatically attempt to log in to the Management API
+4. Pass language / theme preferences through to the remote WebUI
+5. Open the real WebUI directly
 
-换句话说：
+In short:
 
-- **浏览器 WebUI 是唯一真源**
-- **Tauri App 负责连接与打开这个真源**
+- **The browser WebUI is the single source of truth**
+- **The Tauri app is responsible for connecting to and opening that source of truth**
 
-## 3. 连接模型
+## 3. Connection Model
 
-每个连接现在使用以下字段：
+Each connection now uses the following fields:
 
-- `显示名称`
-- `IP / 域名`
-- `Management 端口`
-- `Runtime 端口`
-- `管理密码`
-- `备注`
+- `Display Name` (`显示名称`)
+- `IP / Domain` (`IP / 域名`)
+- `Management Port` (`Management 端口`)
+- `Runtime Port` (`Runtime 端口`)
+- `Admin Password` (`管理密码`)
+- `Notes` (`备注`)
 
-这样做的好处是：
+Benefits of this design:
 
-- 不再要求用户手写两个完整 URL
-- 更适合桌面端和移动端录入
-- 同一个主机下的两个服务端口更容易一起管理
+- Users no longer need to manually type two full URLs
+- Easier to enter on both desktop and mobile
+- Easier to manage both service ports under the same host together
 
-## 4. Management 与 Runtime 的作用
+## 4. Roles of Management and Runtime
 
 ### Management
 
-作用：
+Used to:
 
-- 测试 Management API 是否可达
-- 自动登录（如果填写了管理密码）
-- 打开真正的 WebUI
+- Test whether the Management API is reachable
+- Log in automatically (if an admin password is provided)
+- Open the real WebUI
 
 ### Runtime
 
-作用：
+Used to:
 
-- 做 Runtime API 健康检查
-- 确认 OpenAPI 与运行态是否可达
+- Perform Runtime API health checks
+- Verify that OpenAPI and the runtime state are reachable
 
-说明：Runtime 只是辅助探测，不负责替代完整后台。
+Note: Runtime is only an auxiliary probe and does not replace the full backend.
 
-## 5. 语言 / 主题 / 自动登录
+## 5. Language / Theme / Auto-Login
 
-当你在 App 中点击“打开 WebUI”时，当前实现会：
+When you click "Open WebUI" in the app, the current implementation will:
 
-1. 如果填写了管理密码，先尝试调用登录接口
-2. 再把当前的 `lang/theme` 偏好透传给远程 WebUI
-3. 默认直接跳到 WebUI 的 `app` 视图（不是 landing）
+1. Attempt to call the login endpoint first if an admin password is provided
+2. Pass the current `lang/theme` preference through to the remote WebUI
+3. Jump directly to the WebUI's `app` view by default (rather than the landing page)
 
-这意味着：
+This means:
 
-- App 里切到英文 / 暗色后，打开 WebUI 会尽量保持一致
-- 如果自动登录成功，进入 WebUI 后会直接是已登录状态
-- 如果自动登录失败，则会落到 WebUI 登录页
-- 从 WebUI 退出登录后，会回到主界面而不是停留在管理页
+- Switching to English / dark mode in the app keeps the opened WebUI consistent whenever possible
+- If auto-login succeeds, you enter the WebUI already logged in
+- If auto-login fails, you land on the WebUI login page
+- Logging out from the WebUI returns you to the main screen instead of staying on the management page
 
-## 6. 推荐使用流程
+## 6. Recommended Workflow
 
-1. 先在服务器或本机运行：
+1. First run on your server or local machine:
 
 ```bash
 uv run Undefined-webui
 ```
 
-2. 在浏览器中完成首次密码设置与配置补齐
-3. 启动 Bot
-4. 在桌面端或 Android App 中新增一个连接档案
-5. 点击“测试连接”确认 Management / Runtime 可达
-6. 点击“打开 WebUI”后，如已填写管理密码会先自动登录，再进入真正后台
+2. Complete initial password setup and configuration in the browser
+3. Start the Bot
+4. Add a new connection profile in the desktop or Android app
+5. Click "Test Connection" to confirm Management / Runtime are reachable
+6. Click "Open WebUI"; if an admin password is saved, it auto-logs in before opening the real backend
 
-## 7. Android 适配说明
+## 7. Android Adaptation Notes
 
-Android 端仍然走同一套连接模型，但 UI 目标是：
+Android uses the same connection model, with UI goals focused on:
 
-- 把 App 自身保持得尽量轻
-- 让真正复杂的后台界面依旧由 WebUI 本体负责
-- 尽量减少 Tauri 内再造一套移动版后台的维护成本
+- Keeping the app itself as lightweight as possible
+- Letting the WebUI itself handle the complex management interfaces
+- Minimizing the maintenance cost of rebuilding a mobile backend inside Tauri
 
-如果后续要补强 Android 体验，优先方向是：
+Future enhancements for the Android experience should prioritize:
 
-- 优化连接页和启动页
-- 优化打开远程 WebUI 前的引导
-- 必要时对 WebUI 本体做移动端适配
+- Refining the connection and launcher pages
+- Improving the onboarding flow before opening the remote WebUI
+- Adding mobile responsiveness to the WebUI itself when needed
 
-## 8. Release 产物
+## 8. Release Artifacts
 
-普通用户如果只是部署 Bot，不需要下载这些 App 产物；先运行 `Undefined-webui` 即可。需要远程管理或原生聊天客户端时，再按 [README — Release 下载速查](../README.md#release-下载速查) 选择对应平台文件。
+Regular users who only want to deploy the Bot do not need to download these app artifacts; simply run `Undefined-webui`. When you need remote management or the native chat client, choose the matching platform artifact from [README — Release Downloads](../README.md#release-downloads).
 
-每次 `v*` tag 发布时，Release workflow 计划同步上传：
+On each `v*` tag release, the Release workflow uploads:
 
-- Python：`wheel` + `sdist`
-- Console：`Undefined-Console-*` 桌面端和 Android 产物
-- Chat：`Undefined-Chat-*` 桌面端和 Android 产物
+- Python: `wheel` + `sdist`
+- Console: `Undefined-Console-*` desktop and Android artifacts
+- Chat: `Undefined-Chat-*` desktop and Android artifacts
 
-两个 App 的版本都必须与 `pyproject.toml` 主版本一致。使用 `uv run python scripts/bump_version.py <version>` 统一更新版本；Release workflow 会校验 Console / Chat 的 `package.json`、`package-lock.json`、`Cargo.toml`、`tauri.conf.json` 和 `Cargo.lock`。
+Both apps must keep their versions synchronized with the main version in `pyproject.toml`. Use `uv run python scripts/bump_version.py <version>` to update all versions together; the Release workflow verifies `package.json`, `package-lock.json`, `Cargo.toml`, `tauri.conf.json`, and `Cargo.lock` for both Console and Chat.
 
-## 9. 本地开发
+## 9. Local Development
 
-App 位于：
+The apps are located at:
 
 - `apps/undefined-console/`
 - `apps/undefined-chat/`
 
-常用命令：
+Common commands:
 
 ```bash
 cd apps/undefined-console
@@ -155,7 +161,7 @@ npm run tauri:android:init
 npm run tauri:android -- --apk
 ```
 
-Undefined Chat 使用同一套命令：
+Undefined Chat uses the same command set:
 
 ```bash
 cd apps/undefined-chat
@@ -166,40 +172,40 @@ npm run tauri:android:init
 npm run tauri:android:prepare:check
 ```
 
-### 典型本地调试流程
+### Typical Local Debugging Flow
 
-1. 终端 1：
+1. Terminal 1:
 
 ```bash
 cd /data0/Undefined
 uv run Undefined-webui
 ```
 
-2. 终端 2：
+2. Terminal 2:
 
 ```bash
 cd /data0/Undefined/apps/undefined-console
 npm run tauri:dev
 ```
 
-3. 在 App 中：
+3. In the app:
 
-- 填 `IP / 域名`
-- 填 `Management 端口`
-- 需要时填 `Runtime 端口`
-- 填管理密码
-- 点击“测试连接”
-- 点击“打开 WebUI”
+- Fill in `IP / Domain`
+- Fill in `Management Port`
+- Fill in `Runtime Port` if needed
+- Fill in the admin password
+- Click "Test Connection"
+- Click "Open WebUI"
 
-## 10. 结论
+## 10. Conclusion
 
-如果你要：
+If you want:
 
-- **最完整功能**
-- **最接近现有 WebUI 的视觉与交互**
-- **尽量避免双份前端长期漂移**
+- **The most complete feature set**
+- **Visuals and interactions closest to the existing WebUI**
+- **Minimal long-term drift between duplicate frontends**
 
-那么当前最稳妥的路线就是：
+Then the most reliable architecture is:
 
-- `Undefined-webui` 继续作为真正后台
-- `Tauri App` 作为远程连接器和启动器
+- `Undefined-webui` remains the real backend
+- `Tauri App` serves as the remote connector and launcher

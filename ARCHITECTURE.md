@@ -1,112 +1,118 @@
-# Undefined 详细架构图
+<p align="center">
+  <a href="ARCHITECTURE.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="ARCHITECTURE.zh-CN.md">简体中文</a></sub>
+</p>
 
-## 一、完整系统架构图
+# Undefined Detailed Architecture
+
+## 1. Full System Architecture
 
 ```mermaid
 graph TB
-    %% ==================== 外部实体 ====================
-    subgraph External["外部实体层"]
-        User([用户 User])
-        Admin([管理员 Admin])
-        OneBotServer["OneBot 协议端<br/>(NapCat / Lagrange.Core)"]
-        LLM_API["大模型 API 服务商<br/>(OpenAI / Claude / DeepSeek / etc.)"]
+    %% ==================== External Entities ====================
+    subgraph External["External Entities Layer"]
+        User([User])
+        Admin([Admin])
+        OneBotServer["OneBot Protocol Endpoint<br/>(NapCat / Lagrange.Core)"]
+        LLM_API["LLM API Providers<br/>(OpenAI / Claude / DeepSeek / etc.)"]
     end
 
-    %% ==================== 核心入口层 ====================
-    subgraph EntryPoint["核心入口层 (src/Undefined/)"]
-        Main["main.py<br/>启动入口"]
-        ConfigLoader["ConfigManager<br/>配置管理器<br/>[config/manager.py + loader.py]"]
-        ConfigHotReload["ConfigHotReload<br/>热更新应用器<br/>[config/hot_reload.py]"]
-        ConfigModels["配置模型<br/>[config/models.py]<br/>ChatModelConfig<br/>VisionModelConfig<br/>SecurityModelConfig<br/>AgentModelConfig"]
-        OneBotClient["OneBotClient<br/>WebSocket 客户端<br/>[onebot/]"]
-        Context["RequestContext<br/>请求上下文<br/>[context.py]"]
-        WebUI["webui.py<br/>配置控制台<br/>[src/Undefined/webui.py]"]
+    %% ==================== Core Entrypoint Layer ====================
+    subgraph EntryPoint["Core Entrypoint Layer (src/Undefined/)"]
+        Main["main.py<br/>Startup Entrypoint"]
+        ConfigLoader["ConfigManager<br/>Configuration Manager<br/>[config/manager.py + loader.py]"]
+        ConfigHotReload["ConfigHotReload<br/>Hot-Reload Applier<br/>[config/hot_reload.py]"]
+        ConfigModels["Config Models<br/>[config/models.py]<br/>ChatModelConfig<br/>VisionModelConfig<br/>SecurityModelConfig<br/>AgentModelConfig"]
+        OneBotClient["OneBotClient<br/>WebSocket Client<br/>[onebot/]"]
+        Context["RequestContext<br/>Request Context<br/>[context.py]"]
+        WebUI["webui.py<br/>Configuration Console<br/>[src/Undefined/webui.py]"]
     end
 
-    %% ==================== 消息处理层 ====================
-    subgraph MessageLayer["消息处理层 (src/Undefined/)"]
-        MessageHandler["MessageHandler<br/>消息处理器<br/>[handlers/]"]
-        AutomationService["AutomationService<br/>自动化运行时<br/>[automations/service.py]<br/>• 事件匹配 • DAG 执行<br/>• APScheduler 时间触发"]
+    %% ==================== Message Processing Layer ====================
+    subgraph MessageLayer["Message Processing Layer (src/Undefined/)"]
+        MessageHandler["MessageHandler<br/>Message Handler<br/>[handlers/]"]
+        AutomationService["AutomationService<br/>Automation Runtime<br/>[automations/service.py]<br/>• Event Matching • DAG Execution<br/>• APScheduler Time Triggers"]
 
-        subgraph BilibiliModule["Bilibili 模块 (bilibili/)"]
-            BilibiliParser["parser.py<br/>标识符解析<br/>• BV/AV号 • URL<br/>• b23.tv短链 • 小程序JSON"]
-            BilibiliDownloader["downloader.py<br/>视频下载<br/>• DASH流 • ffmpeg合并"]
-            BilibiliSender["sender.py<br/>视频发送<br/>• 视频消息 • 降级信息卡片"]
+        subgraph BilibiliModule["Bilibili Module (bilibili/)"]
+            BilibiliParser["parser.py<br/>Identifier Parsing<br/>• BV/AV ID • URL<br/>• b23.tv Short Link • Mini-Program JSON"]
+            BilibiliDownloader["downloader.py<br/>Video Download<br/>• DASH Stream • ffmpeg Merge"]
+            BilibiliSender["sender.py<br/>Video Delivery<br/>• Video Message • Fallback Info Card"]
         end
 
-        subgraph GitHubModule["GitHub 模块 (github/)"]
-            GitHubParser["parser.py<br/>仓库标识解析<br/>• URL • SSH • owner/repo • JSON"]
-            GitHubClient["client.py<br/>public API 获取<br/>• 仓库信息 • contributors"]
-            GitHubSender["sender.py<br/>图片卡片发送<br/>• 头像 • 简介 • 统计"]
+        subgraph GitHubModule["GitHub Module (github/)"]
+            GitHubParser["parser.py<br/>Repository ID Parsing<br/>• URL • SSH • owner/repo • JSON"]
+            GitHubClient["client.py<br/>Public API Fetch<br/>• Repo Info • contributors"]
+            GitHubSender["sender.py<br/>Image Card Delivery<br/>• Avatar • Bio • Stats"]
         end
 
-        subgraph JmModule["JM 模块 (jm/)"]
-            JmParser["parser.py<br/>车号解析<br/>• JM+数字 • 禁漫链接 • 分享卡片"]
-            JmDownloader["downloader.py<br/>整本下载合成<br/>• jmcpy 逐章下载<br/>• 合并为加密 PDF"]
-            JmSender["sender.py<br/>合并转发发送<br/>• 信息/密码/PDF • 失败回退"]
+        subgraph JmModule["JM Module (jm/)"]
+            JmParser["parser.py<br/>Album ID Parsing<br/>• JM+Digits • JM URL • Share Card"]
+            JmDownloader["downloader.py<br/>Full-Album Download & Build<br/>• jmcpy Per-Chapter Download<br/>• Merge into Encrypted PDF"]
+            JmSender["sender.py<br/>Merged-Forward Delivery<br/>• Info/Password/PDF • Fallback"]
         end
 
-        subgraph SecurityLayer["安全防线 (services/)"]
-            SecurityService["SecurityService<br/>安全服务<br/>• 注入攻击检测<br/>• 速率限制<br/>[security.py]"]
-            InjectionAgent["InjectionResponseAgent<br/>注入响应生成<br/>[injection_response_agent.py]"]
+        subgraph SecurityLayer["Security Defense (services/)"]
+            SecurityService["SecurityService<br/>Security Service<br/>• Injection Detection<br/>• Rate Limiting<br/>[security.py]"]
+            InjectionAgent["InjectionResponseAgent<br/>Injection Response Generator<br/>[injection_response_agent.py]"]
         end
         
-        CommandDispatcher["CommandDispatcher<br/>命令分发器<br/>• /help /stats /admin<br/>• /bugfix /faq<br/>[services/command.py]"]
+        CommandDispatcher["CommandDispatcher<br/>Command Dispatcher<br/>• /help /stats /admin<br/>• /bugfix /faq<br/>[services/command.py]"]
 
-        MessageBatcher["MessageBatcher<br/>同 sender 短时合并<br/>• 按 (scope, sender_id) 分桶<br/>• T1=window_seconds 结束 batch<br/>• T2=pre_send_seconds 投机预发送<br/>• 拍一拍/buffer 内 @bot 旁路<br/>• 首条 @bot 整批走 mention 队列<br/>[services/message_batcher/]"]
+        MessageBatcher["MessageBatcher<br/>Same-Sender Short-Window Batching<br/>• Bucketed by (scope, sender_id)<br/>• T1=window_seconds ends batch<br/>• T2=pre_send_seconds speculative pre-send<br/>• Poke / in-buffer @bot bypass<br/>• Leading @bot routes batch to mention lane<br/>[services/message_batcher/]"]
 
-        subgraph QueueSystem["车站-列车 队列系统 (services/)"]
-            AICoordinator["AICoordinator<br/>AI 协调器<br/>• Prompt 构建<br/>• 队列管理<br/>• 回复执行<br/>[services/coordinator/]"]
-            QueueManager["QueueManager<br/>队列管理器<br/>[queue_manager.py]"]
+        subgraph QueueSystem["Station-Train Queue System (services/)"]
+            AICoordinator["AICoordinator<br/>AI Coordinator<br/>• Prompt Building<br/>• Queue Management<br/>• Reply Execution<br/>[services/coordinator/]"]
+            QueueManager["QueueManager<br/>Queue Manager<br/>[queue_manager.py]"]
             
-            subgraph ModelQueues["ModelQueue 队列组 (按模型隔离)"]
-                Q_SuperAdmin["超级管理员队列<br/>优先级: 最高"]
-                Q_Private["私聊队列<br/>优先级: 高"]
-                Q_Mention["群聊 @队列<br/>优先级: 中"]
-                Q_Normal["群聊普通队列<br/>优先级: 普通<br/>自动修剪: 保留最新2条"]
+            subgraph ModelQueues["ModelQueue Group (Isolated per Model)"]
+                Q_SuperAdmin["Superadmin Queue<br/>Priority: Highest"]
+                Q_Private["Private Chat Queue<br/>Priority: High"]
+                Q_Mention["Group @mention Queue<br/>Priority: Medium"]
+                Q_Normal["Group Normal Queue<br/>Priority: Normal<br/>Auto-trim: Keep Latest 2"]
             end
             
-            DispatcherLoop[("按模型节奏<br/>发车循环<br/>默认 1Hz")]
+            DispatcherLoop[("Per-Model Paced<br/>Dispatch Loop<br/>Default 1Hz")]
         end
     end
 
-    %% ==================== AI 核心能力层 ====================
-    subgraph AILayer["AI 核心能力层 (src/Undefined/ai/)"]
-        AIClient["AIClient<br/>AI 客户端主入口<br/>[ai/client/]<br/>• 技能热重载 • MCP 初始化<br/>• Agent intro 生成"]
+    %% ==================== AI Core Capabilities Layer ====================
+    subgraph AILayer["AI Core Capabilities Layer (src/Undefined/ai/)"]
+        AIClient["AIClient<br/>AI Client Main Entry<br/>[ai/client/]<br/>• Skill Hot Reload • MCP Init<br/>• Agent Intro Generation"]
         
-        subgraph AIComponents["AI 组件"]
-            PromptBuilder["PromptBuilder<br/>提示词构建器<br/>[ai/prompts/]"]
-            ToolSearchSession["ToolSearchSession<br/>请求级工具按需投影<br/>[ai/tool_search.py]<br/>• 名称检索 • schema 逐轮扩展"]
-            ModelRequester["ModelRequester<br/>模型请求器<br/>[ai/llm/]<br/>• OpenAI SDK • 工具清理<br/>• Thinking 提取"]
-            ToolManager["ToolManager<br/>工具管理器<br/>[tooling.py]<br/>• 工具执行 • Agent 工具合并<br/>• MCP 工具注入"]
-            MultimodalAnalyzer["MultimodalAnalyzer<br/>多模态分析器<br/>[ai/multimodal/]<br/>• 图片/音频/视频"]
-            SummaryService["SummaryService<br/>总结服务<br/>[summaries.py]<br/>• 聊天记录总结<br/>• 标题生成"]
-            TokenCounter["TokenCounter<br/>Token 统计<br/>[tokens.py]"]
-            Parsing["Parsing<br/>响应解析<br/>[parsing.py]"]
+        subgraph AIComponents["AI Components"]
+            PromptBuilder["PromptBuilder<br/>Prompt Builder<br/>[ai/prompts/]"]
+            ToolSearchSession["ToolSearchSession<br/>Per-Request On-Demand Tool Projection<br/>[ai/tool_search.py]<br/>• Name Search • Per-Turn Schema Expansion"]
+            ModelRequester["ModelRequester<br/>Model Requester<br/>[ai/llm/]<br/>• OpenAI SDK • Tool Sanitization<br/>• Thinking Extraction"]
+            ToolManager["ToolManager<br/>Tool Manager<br/>[tooling.py]<br/>• Tool Execution • Agent Tool Merge<br/>• MCP Tool Injection"]
+            MultimodalAnalyzer["MultimodalAnalyzer<br/>Multimodal Analyzer<br/>[ai/multimodal/]<br/>• Image/Audio/Video"]
+            SummaryService["SummaryService<br/>Summary Service<br/>[summaries.py]<br/>• Chat History Summary<br/>• Title Generation"]
+            TokenCounter["TokenCounter<br/>Token Statistics<br/>[tokens.py]"]
+            Parsing["Parsing<br/>Response Parsing<br/>[parsing.py]"]
         end
     end
 
-    %% ==================== 技能系统层 ====================
-    subgraph SkillsLayer["Skills 技能系统 (src/Undefined/skills/)"]
-        subgraph RegistryLayer["注册表核心"]
-            ToolRegistry["ToolRegistry<br/>工具注册表<br/>[registry.py]<br/>• 延迟加载 • 热重载支持<br/>• 执行统计"]
-            AgentRegistry["AgentRegistry<br/>Agent 注册表<br/>[registry.py]<br/>• Agent 发现 • 工具聚合"]
-            AgentToolRegistry["AgentToolRegistry<br/>Agent 专用工具注册表<br/>[agents/agent_tool_registry.py]<br/>• MCP 支持"]
-            IntroGenerator["IntroGenerator<br/>Agent 介绍生成器<br/>[agents/intro_generator.py]<br/>• 自动 hash 检测<br/>• intro.generated.md"]
-            AnthropicSkillRegistry["AnthropicSkillRegistry<br/>Anthropic Skills 注册表<br/>[anthropic_skills/]<br/>• SKILL.md 解析<br/>• 渐进式披露"]
+    %% ==================== Skills System Layer ====================
+    subgraph SkillsLayer["Skills System (src/Undefined/skills/)"]
+        subgraph RegistryLayer["Registry Core"]
+            ToolRegistry["ToolRegistry<br/>Tool Registry<br/>[registry.py]<br/>• Lazy Loading • Hot Reload Support<br/>• Execution Stats"]
+            AgentRegistry["AgentRegistry<br/>Agent Registry<br/>[registry.py]<br/>• Agent Discovery • Tool Aggregation"]
+            AgentToolRegistry["AgentToolRegistry<br/>Agent-Dedicated Tool Registry<br/>[agents/agent_tool_registry.py]<br/>• MCP Support"]
+            IntroGenerator["IntroGenerator<br/>Agent Intro Generator<br/>[agents/intro_generator.py]<br/>• Auto Hash Check<br/>• intro.generated.md"]
+            AnthropicSkillRegistry["AnthropicSkillRegistry<br/>Anthropic Skills Registry<br/>[anthropic_skills/]<br/>• SKILL.md Parsing<br/>• Progressive Disclosure"]
         end
         
-        subgraph AtomicTools["基础工具 (skills/tools/)"]
-            T_End["end<br/>结束对话"]
-            T_Python["python_interpreter<br/>Python 解释器"]
-            T_Time["get_current_time<br/>获取当前时间"]
-            T_GetPicture["get_picture<br/>获取图片"]
-            T_GetUserInfo["get_user_info<br/>获取用户信息"]
-            T_ArxivPaper["arxiv_paper<br/>arXiv 论文发送 / UID 获取"]
-            T_BilibiliVideo["bilibili_video<br/>B站视频下载发送 / UID 获取"]
+        subgraph AtomicTools["Atomic Tools (skills/tools/)"]
+            T_End["end<br/>End Conversation"]
+            T_Python["python_interpreter<br/>Python Interpreter"]
+            T_Time["get_current_time<br/>Get Current Time"]
+            T_GetPicture["get_picture<br/>Get Picture"]
+            T_GetUserInfo["get_user_info<br/>Get User Info"]
+            T_ArxivPaper["arxiv_paper<br/>arXiv Paper Send / UID Lookup"]
+            T_BilibiliVideo["bilibili_video<br/>Bilibili Video Download & Send / UID Lookup"]
         end
         
-        subgraph Toolsets["工具集 (skills/toolsets/, 13大类)"]
+        subgraph Toolsets["Toolsets (skills/toolsets/, 13 Categories)"]
             TS_Group["group.*<br/>• get_member_list<br/>• get_member_info<br/>• get_honor_info<br/>• get_files"]
             TS_Messages["messages.*<br/>• send_message<br/>• get_recent_messages<br/>• get_forward_msg"]
             TS_Memory["memory.*<br/>• add / delete<br/>• list / update"]
@@ -116,144 +122,144 @@ graph TB
             TS_Render["render.*<br/>• render_html<br/>• render_latex<br/>• render_markdown"]
             TS_Automation["automation.*<br/>• list / get / create<br/>• update / delete / set_enabled"]
             TS_Cognitive["cognitive.*<br/>• search_events<br/>• get_profile<br/>• search_profiles"]
-            TS_MCP["mcp.*<br/>MCP 工具集"]
+            TS_MCP["mcp.*<br/>MCP Toolset"]
             TS_Memes["memes.*<br/>• search_memes<br/>• send_meme_by_uid"]
         end
         
-        subgraph IntelligentAgents["智能体 Agents (skills/agents/, 7个)"]
-            A_Info["info_agent<br/>信息查询助手<br/>(17个工具)<br/>• weather_query<br/>• *hot 热搜<br/>• bilibili_*<br/>• arxiv_search<br/>• jm_search<br/>• whois"]
-            A_Web["web_agent<br/>网络搜索助手<br/>(4个工具 + MCP)<br/>• grok_search<br/>• firecrawl_search<br/>• web_search<br/>• crawl_webpage<br/>• Playwright MCP"]
-            A_File["file_analysis_agent<br/>文件分析助手<br/>• extract_* (PDF/Word/Excel/PPT)<br/>• describe_pdf_page<br/>• analyze_code<br/>• analyze_multimodal"]
-            A_Naga["naga_code_analysis_agent<br/>NagaAgent 代码分析<br/>(7个工具)<br/>• read_file / glob<br/>• search_file_content"]
-            A_Self["undefined_self_code_agent<br/>Undefined 自身代码查阅<br/>(4个工具)<br/>• read_file / list_directory<br/>• glob / search_file_content"]
-            A_Entertainment["entertainment_agent<br/>娱乐助手<br/>(9个工具)<br/>• ai_draw_one<br/>• horoscope<br/>• video_random_recommend"]
-            A_Code["code_delivery_agent<br/>代码交付助手<br/>(13个工具)<br/>• Docker 容器隔离<br/>• Git 仓库克隆<br/>• 代码编写验证<br/>• 打包上传"]
+        subgraph IntelligentAgents["Intelligent Agents (skills/agents/, 7 Agents)"]
+            A_Info["info_agent<br/>Information Query Assistant<br/>(17 tools)<br/>• weather_query<br/>• *hot trends<br/>• bilibili_*<br/>• arxiv_search<br/>• jm_search<br/>• whois"]
+            A_Web["web_agent<br/>Web Search Assistant<br/>(4 tools + MCP)<br/>• grok_search<br/>• firecrawl_search<br/>• web_search<br/>• crawl_webpage<br/>• Playwright MCP"]
+            A_File["file_analysis_agent<br/>File Analysis Assistant<br/>• extract_* (PDF/Word/Excel/PPT)<br/>• describe_pdf_page<br/>• analyze_code<br/>• analyze_multimodal"]
+            A_Naga["naga_code_analysis_agent<br/>NagaAgent Code Analysis<br/>(7 tools)<br/>• read_file / glob<br/>• search_file_content"]
+            A_Self["undefined_self_code_agent<br/>Undefined Self-Code Inspector<br/>(4 tools)<br/>• read_file / list_directory<br/>• glob / search_file_content"]
+            A_Entertainment["entertainment_agent<br/>Entertainment Assistant<br/>(9 tools)<br/>• ai_draw_one<br/>• horoscope<br/>• video_random_recommend"]
+            A_Code["code_delivery_agent<br/>Code Delivery Assistant<br/>(13 tools)<br/>• Docker Isolation<br/>• Git Repo Cloning<br/>• Code Authoring & Verification<br/>• Packaging & Upload"]
         end
         
-        subgraph CommandsLayer["平台指令 (skills/commands/)"]
-            Cmd_Core["核心指令<br/>• help • stats"]
-            Cmd_Admin["管理指令<br/>• admin (ls/add/del)"]
-            Cmd_FAQ["FAQ 指令<br/>• faq (ls/view/search/del)"]
-            Cmd_Fun["娱乐指令<br/>• bugfix"]
+        subgraph CommandsLayer["Platform Commands (skills/commands/)"]
+            Cmd_Core["Core Commands<br/>• help • stats"]
+            Cmd_Admin["Admin Commands<br/>• admin (ls/add/del)"]
+            Cmd_FAQ["FAQ Commands<br/>• faq (ls/view/search/del)"]
+            Cmd_Fun["Fun Commands<br/>• bugfix"]
         end
         
-        subgraph MCPIntegration["MCP 集成 (src/Undefined/mcp/)"]
-            MCPRegistry["MCPToolRegistry<br/>MCP 工具注册表<br/>[registry.py]<br/>• 连接 MCP Server<br/>• 工具转换"]
-            MCP_Config["MCP 配置<br/>config/mcp.json<br/>(全局配置)"]
-            MCP_Agent_Private["Agent 私有 MCP<br/>mcp.json<br/>(按 Agent)"]
+        subgraph MCPIntegration["MCP Integration (src/Undefined/mcp/)"]
+            MCPRegistry["MCPToolRegistry<br/>MCP Tool Registry<br/>[registry.py]<br/>• Connect MCP Servers<br/>• Tool Conversion"]
+            MCP_Config["MCP Config<br/>config/mcp.json<br/>(Global Config)"]
+            MCP_Agent_Private["Agent Private MCP<br/>mcp.json<br/>(Per Agent)"]
         end
         
         subgraph AnthropicSkills["Anthropic Skills (skills/anthropic_skills/)"]
-            AS_Registry["AnthropicSkillRegistry<br/>Skills 注册表<br/>[anthropic_skills/__init__.py]<br/>• 自动发现 • 热重载"]
-            AS_Loader["SKILL.md 解析器<br/>[anthropic_skills/loader.py]<br/>• YAML frontmatter<br/>• Markdown body"]
-            AS_Global["全局 Skills<br/>skills/anthropic_skills/<br/>• pdf-processing<br/>• code-review"]
-            AS_Agent["Agent 私有 Skills<br/>agents/<name>/anthropic_skills/"]
+            AS_Registry["AnthropicSkillRegistry<br/>Skills Registry<br/>[anthropic_skills/__init__.py]<br/>• Auto Discovery • Hot Reload"]
+            AS_Loader["SKILL.md Parser<br/>[anthropic_skills/loader.py]<br/>• YAML frontmatter<br/>• Markdown body"]
+            AS_Global["Global Skills<br/>skills/anthropic_skills/<br/>• pdf-processing<br/>• code-review"]
+            AS_Agent["Agent Private Skills<br/>agents/<name>/anthropic_skills/"]
         end
     end
 
-    %% ==================== 存储与上下文层 ====================
-    subgraph StorageLayer["存储与上下文层 (src/Undefined/)"]
-        subgraph ContextLayer["上下文管理"]
-            RequestContext["RequestContext<br/>[context.py]<br/>• UUID 追踪<br/>• 资源容器<br/>• 自动传播"]
-            ContextFilter["RequestContextFilter<br/>日志过滤器<br/>• request_id<br/>• group_id / user_id"]
-            ResourceRegistry["ContextResourceRegistry<br/>资源注册表<br/>[context_resource_registry.py]<br/>• 动态扫描"]
+    %% ==================== Storage & Context Layer ====================
+    subgraph StorageLayer["Storage & Context Layer (src/Undefined/)"]
+        subgraph ContextLayer["Context Management"]
+            RequestContext["RequestContext<br/>[context.py]<br/>• UUID Tracing<br/>• Resource Container<br/>• Auto Propagation"]
+            ContextFilter["RequestContextFilter<br/>Log Filter<br/>• request_id<br/>• group_id / user_id"]
+            ResourceRegistry["ContextResourceRegistry<br/>Resource Registry<br/>[context_resource_registry.py]<br/>• Dynamic Scanning"]
         end
         
-        subgraph StorageComponents["存储组件"]
-            HistoryManager["MessageHistoryManager<br/>消息历史管理<br/>[utils/history.py]<br/>• 懒加载<br/>• 10000条限制"]
-            MemoryStorage["MemoryStorage<br/>置顶备忘录<br/>[memory.py]<br/>• 500条上限<br/>• 自动去重"]
-            EndSummaryStorage["EndSummaryStorage<br/>短期总结存储<br/>[end_summary_storage.py]"]
-            CognitiveService["CognitiveService<br/>认知记忆服务<br/>[cognitive/service/]<br/>• 事件检索 • 侧写读取<br/>• 入队 memory job"]
-            CognitiveJobQueue["JobQueue<br/>认知任务队列<br/>[cognitive/job_queue.py]<br/>• 持久化入队顺序与阶段进度<br/>• pending/processing/failed"]
-            CognitiveHistorian["HistorianWorker<br/>后台史官<br/>[cognitive/historian/]<br/>• 并发事件改写与入库<br/>• 按实体 FIFO 合并，读取前序已提交侧写<br/>• 不同实体并发，等待不占执行名额"]
-            CognitiveVectorStore["CognitiveVectorStore<br/>向量存储<br/>[cognitive/vector_store.py]<br/>• events/profiles<br/>• 时间衰减加权排序<br/>• MMR 去重"]
-            CognitiveProfileStorage["ProfileStorage<br/>侧写存储<br/>[cognitive/profile_storage.py]<br/>• users/groups Markdown<br/>• 历史快照"]
-            MemeSystem["MemeSystem<br/>表情包存储<br/>[memes/]<br/>• worker.py (两阶段识别)<br/>• sqlite+chromadb<br/>• blob 持久化"]
-            FAQStorage["FAQStorage<br/>FAQ 存储<br/>[faq.py]<br/>• data/faq/{group_id}/"]
-            AutomationStorage["AutomationStorage<br/>自动化存储<br/>[automations/storage.py]"]
-            TokenUsageStorage["TokenUsageStorage<br/>Token 使用统计<br/>[token_usage_storage.py]<br/>• 自动归档<br/>• gzip 压缩<br/>• 流式可选 TTFT/TPS"]
+        subgraph StorageComponents["Storage Components"]
+            HistoryManager["MessageHistoryManager<br/>Message History Manager<br/>[utils/history.py]<br/>• Lazy Loading<br/>• 10,000-entry Cap"]
+            MemoryStorage["MemoryStorage<br/>Pinned Memos<br/>[memory.py]<br/>• 500-entry Cap<br/>• Auto Deduplication"]
+            EndSummaryStorage["EndSummaryStorage<br/>Short-Term Summary Store<br/>[end_summary_storage.py]"]
+            CognitiveService["CognitiveService<br/>Cognitive Memory Service<br/>[cognitive/service/]<br/>• Event Retrieval • Profile Read<br/>• Enqueue memory job"]
+            CognitiveJobQueue["JobQueue<br/>Cognitive Job Queue<br/>[cognitive/job_queue.py]<br/>• Persisted Queue Order & Stage<br/>• pending/processing/failed"]
+            CognitiveHistorian["HistorianWorker<br/>Background Historian<br/>[cognitive/historian/]<br/>• Concurrent Event Rewrite & Ingest<br/>• Per-Entity FIFO Merge, Reads Prior Committed Profiles<br/>• Cross-Entity Concurrency Without Holding Worker Slots"]
+            CognitiveVectorStore["CognitiveVectorStore<br/>Vector Store<br/>[cognitive/vector_store.py]<br/>• events/profiles<br/>• Time-Decay Weighted Ranking<br/>• MMR Deduplication"]
+            CognitiveProfileStorage["ProfileStorage<br/>Profile Storage<br/>[cognitive/profile_storage.py]<br/>• users/groups Markdown<br/>• History Snapshots"]
+            MemeSystem["MemeSystem<br/>Meme Storage<br/>[memes/]<br/>• worker.py (Two-Stage Recognition)<br/>• sqlite+chromadb<br/>• Blob Persistence"]
+            FAQStorage["FAQStorage<br/>FAQ Storage<br/>[faq.py]<br/>• data/faq/{group_id}/"]
+            AutomationStorage["AutomationStorage<br/>Automation Storage<br/>[automations/storage.py]"]
+            TokenUsageStorage["TokenUsageStorage<br/>Token Usage Stats<br/>[token_usage_storage.py]<br/>• Auto Archiving<br/>• gzip Compression<br/>• Optional Streaming TTFT/TPS"]
         end
         
-        subgraph IOLayer["异步 IO 层 (src/Undefined/utils/)"]
-            IOUtils["IO 工具<br/>[io.py]<br/>• write_json<br/>• read_json<br/>• append_line<br/>• 文件锁 (flock/msvcrt) + 原子写入"]
-            CacheUtils["缓存工具<br/>[cache.py]<br/>• 定期清理"]
-            SenderUtils["Sender 工具<br/>[sender.py]"]
+        subgraph IOLayer["Async IO Layer (src/Undefined/utils/)"]
+            IOUtils["IO Utils<br/>[io.py]<br/>• write_json<br/>• read_json<br/>• append_line<br/>• File Lock (flock/msvcrt) + Atomic Write"]
+            CacheUtils["Cache Utils<br/>[cache.py]<br/>• Periodic Cleanup"]
+            SenderUtils["Sender Utils<br/>[sender.py]"]
         end
     end
 
-    %% ==================== 数据持久化层 ====================
-        subgraph Persistence["数据持久化层 (data/)"]
+    %% ==================== Data Persistence Layer ====================
+        subgraph Persistence["Data Persistence Layer (data/)"]
             Dir_History["history/<br/>• group_{id}.json<br/>• private_{id}.json"]
             Dir_FAQ["faq/<br/>• {group_id}/<br/>  - {date}-{seq}.json"]
             Dir_TokenUsage["token_usage_archives/<br/>• token_usage.jsonl<br/>• *.jsonl.gz"]
             Dir_Cognitive["cognitive/<br/>• chromadb/<br/>• profiles/<br/>• queues/"]
-            File_Memory["memory.json<br/>(置顶备忘录)"]
-            File_EndSummary["end_summaries.json<br/>(短期总结)"]
-            File_ScheduledTasks["automations.json<br/>(自动化)"]
-            Dir_Logs["logs/<br/>• bot.log<br/>• 轮转日志"]
+            File_Memory["memory.json<br/>(Pinned Memos)"]
+            File_EndSummary["end_summaries.json<br/>(Short-Term Summaries)"]
+            File_ScheduledTasks["automations.json<br/>(Automations)"]
+            Dir_Logs["logs/<br/>• bot.log<br/>• Rotating Logs"]
             File_Config["config.toml<br/>config.local.json"]
     end
 
-    %% ==================== 资源文件层 ====================
-    subgraph Resources["资源文件层 (res/)"]
+    %% ==================== Resources Layer ====================
+    subgraph Resources["Resources Layer (res/)"]
         Prompts["prompts/<br/>• undefined.xml<br/>• agent_self_intro.txt<br/>• analyze_multimodal.txt"]
         Intros["agents/intro/<br/>• intro.md<br/>• intro.generated.md"]
     end
 
-    %% ==================== 连接线 ====================
-    %% 外部实体到核心入口
-    User -->|"消息"| OneBotServer
-    Admin -->|"指令"| OneBotServer
+    %% ==================== Connections ====================
+    %% External entities to core entrypoint
+    User -->|"Message"| OneBotServer
+    Admin -->|"Command"| OneBotServer
     OneBotServer <-->|"WebSocket<br/>Event / API"| OneBotClient
     
-    %% 核心入口层内部
-    Main -->|"初始化"| ConfigLoader
-    Main -->|"订阅变更"| ConfigHotReload
-    Main -->|"创建"| OneBotClient
-    Main -->|"创建"| AIClient
+    %% Inside core entrypoint layer
+    Main -->|"Init"| ConfigLoader
+    Main -->|"Subscribe Changes"| ConfigHotReload
+    Main -->|"Create"| OneBotClient
+    Main -->|"Create"| AIClient
     ConfigLoader --> ConfigModels
-    ConfigLoader -->|"读取"| File_Config
-    ConfigLoader -->|"变更回调"| ConfigHotReload
-    ConfigHotReload -->|"热更新"| AIClient
-    ConfigHotReload -->|"热更新"| QueueManager
-    WebUI -->|"读写"| File_Config
-    OneBotClient -->|"消息事件"| MessageHandler
+    ConfigLoader -->|"Read"| File_Config
+    ConfigLoader -->|"Change Callback"| ConfigHotReload
+    ConfigHotReload -->|"Hot Reload"| AIClient
+    ConfigHotReload -->|"Hot Reload"| QueueManager
+    WebUI -->|"Read/Write"| File_Config
+    OneBotClient -->|"Message Event"| MessageHandler
     
-    %% 消息处理层
-    MessageHandler -->|"1. 安全检测"| SecurityService
-    SecurityService -.->|"API 调用"| LLM_API
-    SecurityService -->|"注入攻击"| InjectionAgent
+    %% Message processing layer
+    MessageHandler -->|"1. Security Check"| SecurityService
+    SecurityService -.->|"API Call"| LLM_API
+    SecurityService -->|"Injection Attack"| InjectionAgent
 
-    MessageHandler -->|"2. 指令?"| CommandDispatcher
-    CommandDispatcher -->|"执行结果经统一发送层写历史"| OneBotClient
-    MessageHandler -->|"2.5 非命令自动管线"| BilibiliParser
-    BilibiliParser -->|"BV号"| BilibiliDownloader
-    BilibiliDownloader -->|"视频文件"| BilibiliSender
-    BilibiliSender -->|"发送"| OneBotClient
-    MessageHandler -->|"2.6 非命令自动管线"| GitHubParser
-    GitHubParser -->|"仓库ID"| GitHubClient
-    GitHubClient -->|"public仓库信息"| GitHubSender
-    GitHubSender -->|"发送图片卡片"| OneBotClient
+    MessageHandler -->|"2. Command?"| CommandDispatcher
+    CommandDispatcher -->|"Write Result to History via Unified Sender"| OneBotClient
+    MessageHandler -->|"2.5 Non-Command Auto Pipeline"| BilibiliParser
+    BilibiliParser -->|"BV ID"| BilibiliDownloader
+    BilibiliDownloader -->|"Video File"| BilibiliSender
+    BilibiliSender -->|"Send"| OneBotClient
+    MessageHandler -->|"2.6 Non-Command Auto Pipeline"| GitHubParser
+    GitHubParser -->|"Repo ID"| GitHubClient
+    GitHubClient -->|"Public Repo Info"| GitHubSender
+    GitHubSender -->|"Send Image Card"| OneBotClient
 
-    MessageHandler -->|"2.7 非命令自动管线"| JmParser
-    JmParser -->|"车号"| JmDownloader
-    JmDownloader -->|"加密 PDF"| JmSender
-    JmSender -->|"发送合并转发"| OneBotClient
+    MessageHandler -->|"2.7 Non-Command Auto Pipeline"| JmParser
+    JmParser -->|"Album ID"| JmDownloader
+    JmDownloader -->|"Encrypted PDF"| JmSender
+    JmSender -->|"Send Merged Forward"| OneBotClient
 
-    MessageHandler -->|"2.8 自动化"| AutomationService
-    AutomationService -->|"读写"| AutomationStorage
-    AutomationStorage -->|"异步读写"| IOUtils
+    MessageHandler -->|"2.8 Automation"| AutomationService
+    AutomationService -->|"Read/Write"| AutomationStorage
+    AutomationStorage -->|"Async IO"| IOUtils
     
-    MessageHandler -->|"3. 自动回复"| AICoordinator
-    AICoordinator -->|"3.1 入桶等待合并"| MessageBatcher
-    MessageBatcher -->|"3.2 flush 合并批次"| AICoordinator
-    AICoordinator -->|"创建上下文"| RequestContext
-    AICoordinator -->|"入队"| QueueManager
-    QueueManager -->|"分发"| ModelQueues
-    ModelQueues -->|"轮询取值"| DispatcherLoop
-    DispatcherLoop -->|"异步执行"| AIClient
+    MessageHandler -->|"3. Auto Reply"| AICoordinator
+    AICoordinator -->|"3.1 Bucket & Wait"| MessageBatcher
+    MessageBatcher -->|"3.2 Flush Batch"| AICoordinator
+    AICoordinator -->|"Create Context"| RequestContext
+    AICoordinator -->|"Enqueue"| QueueManager
+    QueueManager -->|"Dispatch"| ModelQueues
+    ModelQueues -->|"Poll & Dequeue"| DispatcherLoop
+    DispatcherLoop -->|"Async Execute"| AIClient
     
-    %% AI 核心能力层
+    %% AI core capabilities layer
     AIClient --> PromptBuilder
     AIClient --> ToolSearchSession
     AIClient --> ModelRequester
@@ -262,54 +268,54 @@ graph TB
     AIClient --> SummaryService
     AIClient --> TokenCounter
     
-    ModelRequester <-->|"API 请求"| LLM_API
-    PromptBuilder -->|"注入记忆"| MemoryStorage
-    PromptBuilder -->|"注入总结"| EndSummaryStorage
-    PromptBuilder -->|"注入认知"| CognitiveService
-    PromptBuilder -->|"注入历史"| HistoryManager
-    ToolSearchSession -->|"注入延迟工具名"| PromptBuilder
-    ToolSearchSession -->|"投影本轮 schema"| ModelRequester
-    T_End -->|"写短期摘要"| EndSummaryStorage
+    ModelRequester <-->|"API Request"| LLM_API
+    PromptBuilder -->|"Inject Memory"| MemoryStorage
+    PromptBuilder -->|"Inject Summary"| EndSummaryStorage
+    PromptBuilder -->|"Inject Cognitive"| CognitiveService
+    PromptBuilder -->|"Inject History"| HistoryManager
+    ToolSearchSession -->|"Inject Deferred Tool Names"| PromptBuilder
+    ToolSearchSession -->|"Project Per-Turn Schema"| ModelRequester
+    T_End -->|"Write Short-Term Summary"| EndSummaryStorage
     T_End -->|"enqueue_job(memo/observations)"| CognitiveService
-    CognitiveService -->|"入队"| CognitiveJobQueue
+    CognitiveService -->|"Enqueue"| CognitiveJobQueue
     CognitiveJobQueue -->|"dequeue / requeue"| CognitiveHistorian
     CognitiveHistorian -.->|"background rewrite / merge"| LLM_API
     CognitiveHistorian -->|"upsert events/profiles"| CognitiveVectorStore
-    CognitiveHistorian -->|"写侧写"| CognitiveProfileStorage
+    CognitiveHistorian -->|"Write Profile"| CognitiveProfileStorage
     CognitiveService -->|"query events/profiles"| CognitiveVectorStore
-    CognitiveService -->|"读取侧写"| CognitiveProfileStorage
+    CognitiveService -->|"Read Profile"| CognitiveProfileStorage
     
-    ToolManager -->|"获取工具"| ToolRegistry
-    ToolManager -->|"获取 Agent"| AgentRegistry
-    ToolManager -->|"获取 MCP"| MCPRegistry
+    ToolManager -->|"Fetch Tools"| ToolRegistry
+    ToolManager -->|"Fetch Agents"| AgentRegistry
+    ToolManager -->|"Fetch MCP"| MCPRegistry
     
-    %% 技能系统层
+    %% Skills system layer
     ToolRegistry --> AtomicTools
     ToolRegistry --> Toolsets
     AgentRegistry --> IntelligentAgents
-    AgentRegistry -->|"触发"| IntroGenerator
+    AgentRegistry -->|"Trigger"| IntroGenerator
     
-    CommandDispatcher -->|"动态加载"| CommandsLayer
+    CommandDispatcher -->|"Dynamic Load"| CommandsLayer
     
-    A_Web -->|"私有 MCP"| MCP_Agent_Private
-    MCP_Agent_Private -->|"连接"| MCPRegistry
-    MCP_Config -->|"全局 MCP"| MCPRegistry
+    A_Web -->|"Private MCP"| MCP_Agent_Private
+    MCP_Agent_Private -->|"Connect"| MCPRegistry
+    MCP_Config -->|"Global MCP"| MCPRegistry
     
-    %% 存储层
-    RequestContext -->|"日志增强"| ContextFilter
-    RequestContext -->|"资源扫描"| ResourceRegistry
+    %% Storage layer
+    RequestContext -->|"Log Enrichment"| ContextFilter
+    RequestContext -->|"Resource Scan"| ResourceRegistry
     
-    MessageHandler -->|"保存消息"| HistoryManager
-    AICoordinator -->|"记录统计"| TokenUsageStorage
-    CommandDispatcher -->|"FAQ 操作"| FAQStorage
+    MessageHandler -->|"Save Message"| HistoryManager
+    AICoordinator -->|"Record Stats"| TokenUsageStorage
+    CommandDispatcher -->|"FAQ Ops"| FAQStorage
     
-    %% IO 层到持久化
-    HistoryManager -->|"异步读写"| IOUtils
-    MemoryStorage -->|"异步读写"| IOUtils
-    TokenUsageStorage -->|"异步读写<br/>自动归档"| IOUtils
-    FAQStorage -->|"异步读写"| IOUtils
-    CognitiveJobQueue -->|"异步读写"| IOUtils
-    CognitiveProfileStorage -->|"异步读写"| IOUtils
+    %% IO layer to persistence
+    HistoryManager -->|"Async IO"| IOUtils
+    MemoryStorage -->|"Async IO"| IOUtils
+    TokenUsageStorage -->|"Async IO<br/>Auto Archive"| IOUtils
+    FAQStorage -->|"Async IO"| IOUtils
+    CognitiveJobQueue -->|"Async IO"| IOUtils
+    CognitiveProfileStorage -->|"Async IO"| IOUtils
     
     IOUtils --> Dir_History
     IOUtils --> File_Memory
@@ -319,15 +325,15 @@ graph TB
     IOUtils --> Dir_Cognitive
     IOUtils --> File_ScheduledTasks
     
-    %% 资源文件
-    PromptBuilder -->|"加载"| Prompts
-    IntroGenerator -->|"生成"| Intros
-    IntelligentAgents -->|"读取"| Intros
+    %% Resource files
+    PromptBuilder -->|"Load"| Prompts
+    IntroGenerator -->|"Generate"| Intros
+    IntelligentAgents -->|"Read"| Intros
     
-    %% Agent 递归调用
-    IntelligentAgents -->|"递归调用"| AIClient
+    %% Agent recursive calls
+    IntelligentAgents -->|"Recursive Call"| AIClient
     
-    %% 样式定义
+    %% Style definitions
     classDef external fill:#ffebee,stroke:#c62828,stroke-width:2px
     classDef core fill:#e3f2fd,stroke:#1565c0,stroke-width:2px
     classDef message fill:#fff3e0,stroke:#ef6c00,stroke-width:2px
@@ -353,14 +359,14 @@ graph TB
     class A_Info,A_Web,A_File,A_Naga,A_Self,A_Entertainment,A_Code agent
 ```
 
-## 二、数据流向图
+## 2. Data Flow Diagram
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant U as 用户
-    participant OB as OneBot<br/>协议端
-    participant MC as main.py<br/>入口
+    participant U as User
+    participant OB as OneBot<br/>Endpoint
+    participant MC as main.py<br/>Entry
     participant OH as OneBotClient
     participant MH as MessageHandler
     participant SS as SecurityService
@@ -369,172 +375,172 @@ sequenceDiagram
     participant AC as AICoordinator
     participant QM as QueueManager
     participant AI as AIClient
-    participant LLM as 大模型API
+    participant LLM as LLM API
     participant TM as ToolManager
     participant ST as Storage
 
-    %% 消息接收流程
-    U->>OB: 发送消息
-    OB->>OH: WebSocket 转发
-    OH->>MC: 触发消息事件
+    %% Message receiving flow
+    U->>OB: Send message
+    OB->>OH: WebSocket forward
+    OH->>MC: Trigger message event
     MC->>MH: handle_message()
     
-    %% 安全检测
+    %% Security detection
     MH->>SS: detect_injection()
-    SS->>LLM: 安全模型检测
-    LLM-->>SS: 检测结果
-    alt 检测到注入
-        SS->>MH: 拦截并响应
-    else 安全
-        %% 指令处理
-        MH->>CD: 解析斜杠命令
-        alt 是命令
-            CD->>ST: FAQ/管理员操作
-            CD->>ST: 写入命令输出历史
-            CD-->>OB: 返回结果
-            OB->>U: 发送响应
-        else 非命令消息
-            MH->>MH: 并行检测 skills/pipelines 管线
-            opt 命中自动提取管线
-                MH->>MH: 并行处理全部命中的自动提取
-                MH->>OH: 发送视频/卡片/PDF
+    SS->>LLM: Security model check
+    LLM-->>SS: Detection result
+    alt Injection detected
+        SS->>MH: Intercept and respond
+    else Safe
+        %% Command processing
+        MH->>CD: Parse slash command
+        alt Is command
+            CD->>ST: FAQ / Admin operation
+            CD->>ST: Write command output to history
+            CD-->>OB: Return result
+            OB->>U: Send response
+        else Non-command message
+            MH->>MH: Detect skills/pipelines in parallel
+            opt Auto-extract pipeline matched
+                MH->>MH: Process all matched extractors in parallel
+                MH->>OH: Send video / card / PDF
                 OH->>OB: WebSocket API
-                OB->>U: 显示自动提取结果
-                MH->>ST: 写入自动提取结果历史和附件 UID
+                OB->>U: Display auto-extracted result
+                MH->>ST: Write extraction result to history & attachment UID
             end
-            %% AI处理流程
+            %% AI processing flow
             MH->>AC: handle_auto_reply()
-            alt 拍一拍 / buffer 内 @bot
-                AC->>QM: 立即按优先级入队
-            else 普通消息进合并桶
+            alt Poke / in-buffer @bot
+                AC->>QM: Enqueue immediately by priority
+            else Normal message into batch bucket
                 AC->>MB: submit(BufferedMessage)
-                MB-->>MB: TYPING: 重置 T1/T2 静默计时
-                opt T2=pre_send_seconds 到期
-                    MB->>AC: handle_batched_dispatch(投机批次 + BatchDispatchToken)
-                    AC->>QM: 提前入队抢时间
+                MB-->>MB: TYPING: Reset T1/T2 silence timers
+                opt T2=pre_send_seconds expires
+                    MB->>AC: handle_batched_dispatch(speculative batch + BatchDispatchToken)
+                    AC->>QM: Pre-enqueue to save latency
                 end
-                MB-->>MB: T1=window_seconds 到期结束 batch
-                opt 未启用投机或尚未预发送
-                    MB->>AC: handle_batched_dispatch(最终批次)
-                    AC->>QM: 按首条触发的优先级入队
+                MB-->>MB: T1=window_seconds expires to end batch
+                opt Speculative pre-send disabled or not yet sent
+                    MB->>AC: handle_batched_dispatch(final batch)
+                    AC->>QM: Enqueue by priority of first trigger
                 end
             end
 
-            %% 上下文创建
-            AC->>AC: 创建 RequestContext
-            AC->>ST: 保存历史记录
+            %% Context creation
+            AC->>AC: Create RequestContext
+            AC->>ST: Save history record
             AC->>QM: add_group_mention/normal_request()
             
-            %% 队列处理
-            QM->>QM: 按模型节奏发车循环
+            %% Queue processing
+            QM->>QM: Per-model paced dispatch loop
             QM->>AC: execute_reply()
             
-            %% AI 调用
+            %% AI invocation
             AC->>AI: ask()
             
-            %% Prompt 构建
-            AI->>ST: 加载记忆
-            AI->>ST: 加载历史
-            AI->>ST: 加载总结
-            AI->>ST: 语义检索认知事件 + 读取侧写
+            %% Prompt construction
+            AI->>ST: Load memory
+            AI->>ST: Load history
+            AI->>ST: Load summaries
+            AI->>ST: Semantic search cognitive events + read profiles
             AI->>AI: build_messages()
             
-            %% 模型请求
+            %% Model request
             AI->>LLM: chat.completions.create()
             
-            %% 工具调用循环
-            loop 最多 1000 次迭代
-                LLM-->>AI: 返回 tool_calls
+            %% Tool-call loop
+            loop Up to 1000 iterations
+                LLM-->>AI: Return tool_calls
                 AI->>TM: execute_tool()
                 
-                alt 是普通工具
-                    TM->>ST: 执行工具
-                    TM-->>AI: 工具结果
-                else 是 Agent
-                    TM->>AI: 递归调用
-                    AI->>LLM: 子请求
-                    LLM-->>AI: 返回
-                    AI-->>TM: Agent 结果
-                    TM-->>AI: 合并结果
+                alt Regular tool
+                    TM->>ST: Execute tool
+                    TM-->>AI: Tool result
+                else Agent
+                    TM->>AI: Recursive call
+                    AI->>LLM: Sub-request
+                    LLM-->>AI: Return
+                    AI-->>TM: Agent result
+                    TM-->>AI: Merged result
                 end
                 
-                AI->>LLM: 继续请求
+                AI->>LLM: Continue request
             end
             
-            LLM-->>AI: 最终回复
-            AI->>ST: 记录 Token 使用
-            AI-->>AC: 返回回复内容
+            LLM-->>AI: Final reply
+            AI->>ST: Record Token usage
+            AI-->>AC: Return reply content
             
-            AC->>ST: 保存总结
-            AC->>ST: end 工具入队认知任务（异步）
-            AC->>OH: 发送消息
+            AC->>ST: Save summary
+            AC->>ST: end tool enqueues cognitive job (async)
+            AC->>OH: Send message
             OH->>OB: WebSocket API
-            OB->>U: 显示回复
+            OB->>U: Display reply
         end
     end
 ```
 
-## 三、Skills 系统架构图
+## 3. Skills System Architecture
 
 ```mermaid
 graph TB
-    subgraph SkillsArchitecture["Skills 系统架构"]
-        AIClient["AIClient<br/>主入口"]
+    subgraph SkillsArchitecture["Skills System Architecture"]
+        AIClient["AIClient<br/>Main Entry"]
         
-        subgraph RegistrySystem["注册表系统"]
-            BaseRegistry["BaseRegistry<br/>基础注册表<br/>• 延迟加载<br/>• 热重载<br/>• 执行统计<br/>[registry.py]"]
-            ToolRegistry["ToolRegistry<br/>工具注册表"]
-            AgentRegistry["AgentRegistry<br/>Agent 注册表"]
-            AgentToolReg["AgentToolRegistry<br/>Agent 专用注册表<br/>• MCP 支持"]
+        subgraph RegistrySystem["Registry System"]
+            BaseRegistry["BaseRegistry<br/>Base Registry<br/>• Lazy Loading<br/>• Hot Reload<br/>• Execution Stats<br/>[registry.py]"]
+            ToolRegistry["ToolRegistry<br/>Tool Registry"]
+            AgentRegistry["AgentRegistry<br/>Agent Registry"]
+            AgentToolReg["AgentToolRegistry<br/>Agent-Dedicated Registry<br/>• MCP Support"]
         end
         
-        subgraph ToolsLayer["Tools 层"]
-            AtomicTools["原子工具<br/>(skills/tools/)"]
-            Toolsets["工具集<br/>(skills/toolsets/)"]
+        subgraph ToolsLayer["Tools Layer"]
+            AtomicTools["Atomic Tools<br/>(skills/tools/)"]
+            Toolsets["Toolsets<br/>(skills/toolsets/)"]
             
-            subgraph ToolsetsDetail["工具集详情"]
-                TGroup["group.*<br/>群管理"]
-                TMsg["messages.*<br/>消息"]
-                TMem["memory.*<br/>记忆"]
-                TContacts["contacts.*<br/>联系人"]
-                TGroupAnalysis["group_analysis.*<br/>群分析"]
-                TNotice["notices.*<br/>公告"]
-                TRender["render.*<br/>渲染"]
-                TSched["automation.*<br/>自动化"]
-                TCognitive["cognitive.*<br/>认知记忆"]
-                TMCP["mcp.*<br/>MCP 工具集"]
-                TMemes["memes.*<br/>表情包"]
+            subgraph ToolsetsDetail["Toolset Details"]
+                TGroup["group.*<br/>Group Management"]
+                TMsg["messages.*<br/>Messages"]
+                TMem["memory.*<br/>Memory"]
+                TContacts["contacts.*<br/>Contacts"]
+                TGroupAnalysis["group_analysis.*<br/>Group Analytics"]
+                TNotice["notices.*<br/>Notices"]
+                TRender["render.*<br/>Rendering"]
+                TSched["automation.*<br/>Automations"]
+                TCognitive["cognitive.*<br/>Cognitive Memory"]
+                TMCP["mcp.*<br/>MCP Toolset"]
+                TMemes["memes.*<br/>Memes"]
             end
         end
         
-        subgraph AgentsLayer["Agents 层"]
-            InfoAgent["info_agent<br/>信息查询"]
-            WebAgent["web_agent<br/>网络搜索<br/>• MCP Playwright"]
-            FileAgent["file_analysis_agent<br/>文件分析"]
-            NagaAgent["naga_code_analysis_agent<br/>代码分析"]
-            SelfCodeAgent["undefined_self_code_agent<br/>自身代码查阅"]
-            EntAgent["entertainment_agent<br/>娱乐"]
-            CodeAgent["code_delivery_agent<br/>代码交付"]
+        subgraph AgentsLayer["Agents Layer"]
+            InfoAgent["info_agent<br/>Information Query"]
+            WebAgent["web_agent<br/>Web Search<br/>• MCP Playwright"]
+            FileAgent["file_analysis_agent<br/>File Analysis"]
+            NagaAgent["naga_code_analysis_agent<br/>Code Analysis"]
+            SelfCodeAgent["undefined_self_code_agent<br/>Self-Code Inspection"]
+            EntAgent["entertainment_agent<br/>Entertainment"]
+            CodeAgent["code_delivery_agent<br/>Code Delivery"]
         end
         
-        subgraph CommandsLayer2["Commands 层"]
-            CmdPlugins["指令插件库<br/>(skills/commands/)"]
+        subgraph CommandsLayer2["Commands Layer"]
+            CmdPlugins["Command Plugins<br/>(skills/commands/)"]
         end
         
-        subgraph IntroSystem["Intro 系统"]
-            IntroGen["IntroGenerator<br/>介绍生成器"]
-            IntroUtils["IntroUtils<br/>合并工具"]
+        subgraph IntroSystem["Intro System"]
+            IntroGen["IntroGenerator<br/>Intro Generator"]
+            IntroUtils["IntroUtils<br/>Merge Utility"]
             IntroFiles["intro.md +<br/>intro.generated.md"]
         end
         
-        subgraph MCPLayer["MCP 层"]
-            MCPReg["MCPToolRegistry<br/>MCP 注册表"]
-            MCPGlobal["全局 MCP<br/>config/mcp.json"]
-            MCPAgent["Agent 私有 MCP<br/>{agent}/mcp.json"]
+        subgraph MCPLayer["MCP Layer"]
+            MCPReg["MCPToolRegistry<br/>MCP Registry"]
+            MCPGlobal["Global MCP<br/>config/mcp.json"]
+            MCPAgent["Agent Private MCP<br/>{agent}/mcp.json"]
         end
     end
     
-    %% 连接
+    %% Connections
     AIClient --> ToolRegistry
     AIClient --> AgentRegistry
     AIClient --> IntroGen
@@ -545,7 +551,7 @@ graph TB
     ToolRegistry --> Toolsets
     Toolsets --> ToolsetsDetail
     AgentRegistry --> AgentsLayer
-    BaseRegistry -.->|"模式参考"| CommandsLayer2
+    BaseRegistry -.->|"Pattern Reference"| CommandsLayer2
     
     AgentRegistry --> AgentToolReg
     AgentToolReg --> InfoAgent
@@ -564,45 +570,45 @@ graph TB
     AgentsLayer --> IntroUtils
 ```
 
-## 四、存储架构图
+## 4. Storage Architecture
 
 ```mermaid
 graph LR
-    subgraph StorageArchitecture["存储架构"]
-        subgraph Context["上下文"]
-            RC["RequestContext<br/>• UUID<br/>• 资源容器"]
+    subgraph StorageArchitecture["Storage Architecture"]
+        subgraph Context["Context"]
+            RC["RequestContext<br/>• UUID<br/>• Resource Container"]
         end
         
-        subgraph IOLayer["IO 层<br/>[utils/io.py]"]
-            IO["异步 IO<br/>• write_json<br/>• read_json<br/>• append_line<br/>• 文件锁"]
+        subgraph IOLayer["IO Layer<br/>[utils/io.py]"]
+            IO["Async IO<br/>• write_json<br/>• read_json<br/>• append_line<br/>• File Locking"]
         end
         
-        subgraph StorageTypes["存储类型"]
-            History["MessageHistoryManager<br/>data/history/<br/>• 懒加载<br/>• 10000条限制"]
-            Memory["MemoryStorage<br/>data/memory.json<br/>• 500条上限"]
+        subgraph StorageTypes["Storage Types"]
+            History["MessageHistoryManager<br/>data/history/<br/>• Lazy Loading<br/>• 10,000-entry Cap"]
+            Memory["MemoryStorage<br/>data/memory.json<br/>• 500-entry Cap"]
             EndSummary["EndSummaryStorage<br/>data/end_summaries.json"]
-            CognitiveSvc["CognitiveService<br/>认知记忆入口"]
+            CognitiveSvc["CognitiveService<br/>Cognitive Memory Entry"]
             CognitiveQueue["JobQueue<br/>data/cognitive/queues/"]
             CognitiveVector["CognitiveVectorStore<br/>data/cognitive/chromadb/"]
             CognitiveProfile["ProfileStorage<br/>data/cognitive/profiles/"]
             FAQ["FAQStorage<br/>data/faq/{group_id}/<br/>• ID: YYYYMMDD-NNN"]
             Tasks["AutomationStorage<br/>data/automations.json<br/>• DAG + Cron"]
-            TokenUsage["TokenUsageStorage<br/>data/token_usage.jsonl<br/>• 自动归档<br/>• gzip 压缩<br/>• 流式可选 TTFT/TPS"]
+            TokenUsage["TokenUsageStorage<br/>data/token_usage.jsonl<br/>• Auto Archiving<br/>• gzip Compression<br/>• Optional Streaming TTFT/TPS"]
         end
         
-        subgraph Persistence["持久化"]
-            FS["文件系统"]
+        subgraph Persistence["Persistence"]
+            FS["Filesystem"]
         end
     end
     
-    %% 连接
-    RC -->|"记录统计"| TokenUsage
-    RC -->|"保存消息"| History
-    RC -->|"读写"| Memory
-    RC -->|"读写"| EndSummary
-    RC -->|"检索/入队"| CognitiveSvc
-    RC -->|"FAQ 操作"| FAQ
-    RC -->|"任务管理"| Tasks
+    %% Connections
+    RC -->|"Record Stats"| TokenUsage
+    RC -->|"Save Message"| History
+    RC -->|"Read/Write"| Memory
+    RC -->|"Read/Write"| EndSummary
+    RC -->|"Search/Enqueue"| CognitiveSvc
+    RC -->|"FAQ Ops"| FAQ
+    RC -->|"Task Management"| Tasks
     
     CognitiveSvc --> CognitiveQueue
     CognitiveSvc --> CognitiveVector
@@ -618,114 +624,114 @@ graph LR
     Tasks --> IO
     CognitiveVector --> FS
     
-    IO -->|"异步安全"| FS
+    IO -->|"Async-Safe"| FS
 ```
 
-## 五、队列模型详解
+## 5. Queue Model Details
 
 ```mermaid
 graph TB
-    subgraph QueueModel["车站-列车 队列模型"]
-        subgraph QueueManager["QueueManager<br/>队列管理器"]
+    subgraph QueueModel["Station-Train Queue Model"]
+        subgraph QueueManager["QueueManager<br/>Queue Manager"]
             direction TB
-            Start["启动"]
-            Loop["按模型节奏循环<br/>默认 1Hz"]
-            Check["检查各队列"]
-            Dispatch["分发请求"]
-            Exec["执行回调"]
+            Start["Start"]
+            Loop["Per-Model Paced Loop<br/>Default 1Hz"]
+            Check["Inspect Queues"]
+            Dispatch["Dispatch Request"]
+            Exec["Execute Callback"]
             
             Start --> Loop
             Loop --> Check
-            Check -->|"有请求"| Dispatch
+            Check -->|"Pending Request"| Dispatch
             Dispatch --> Exec
             Exec --> Loop
         end
         
-        subgraph ModelQueues["ModelQueue<br/>按模型隔离的队列组"]
+        subgraph ModelQueues["ModelQueue<br/>Per-Model Isolated Queues"]
             direction TB
             
-            subgraph AdminQueue["超级管理员队列"]
-                QA1["请求 1"]
-                QA2["请求 2"]
-                QA3["请求 3"]
-                PriorityA["优先级: 最高"]
+            subgraph AdminQueue["Superadmin Queue"]
+                QA1["Request 1"]
+                QA2["Request 2"]
+                QA3["Request 3"]
+                PriorityA["Priority: Highest"]
             end
             
-            subgraph PrivateQueue["私聊队列"]
-                QP1["请求 1"]
-                QP2["请求 2"]
-                PriorityP["优先级: 高"]
+            subgraph PrivateQueue["Private Chat Queue"]
+                QP1["Request 1"]
+                QP2["Request 2"]
+                PriorityP["Priority: High"]
             end
             
-            subgraph MentionQueue["群聊 @队列"]
-                QM1["请求 1"]
-                QM2["请求 2"]
-                PriorityM["优先级: 中"]
+            subgraph MentionQueue["Group @mention Queue"]
+                QM1["Request 1"]
+                QM2["Request 2"]
+                PriorityM["Priority: Medium"]
             end
             
-            subgraph NormalQueue["群聊普通队列"]
-                QN1["请求 1"]
-                QN2["请求 2"]
-                QN3["请求 3"]
-                QN_N["...最多保留最新2条"]
-                PriorityN["优先级: 普通<br/>自动修剪"]
+            subgraph NormalQueue["Group Normal Queue"]
+                QN1["Request 1"]
+                QN2["Request 2"]
+                QN3["Request 3"]
+                QN_N["...Keep Latest 2 Max"]
+                PriorityN["Priority: Normal<br/>Auto-Trim"]
             end
         end
         
-        subgraph Features["特性"]
-            F1["非阻塞: 即使前一个请求未完成,<br/>新请求也会按时分发"]
-            F2["优先级: 六条车道,<br/>确保重要消息优先响应"]
-            F3["隔离性: 每个模型独立队列,<br/>互不干扰"]
-            F4["自动修剪: 普通队列超过10条时,<br/>只保留最新2条"]
-            F5["可配置节奏: 每个模型可独立设置<br/>队列发车间隔"]
+        subgraph Features["Features"]
+            F1["Non-blocking: Even if the previous request is still running,<br/>new requests are dispatched on schedule"]
+            F2["Prioritized: Six lanes ensure<br/>important messages are handled first"]
+            F3["Isolated: Each model has an independent queue,<br/>preventing cross-model interference"]
+            F4["Auto-trimming: When the normal queue exceeds 10 items,<br/>only the latest 2 are kept"]
+            F5["Configurable pace: Each model can configure its own<br/>queue dispatch interval"]
         end
     end
     
-    %% 样式
+    %% Styles
     style AdminQueue fill:#ffebee,stroke:#c62828
     style PrivateQueue fill:#fff3e0,stroke:#ef6c00
     style MentionQueue fill:#e8f5e9,stroke:#2e7d32
     style NormalQueue fill:#e3f2fd,stroke:#1565c0
 ```
 
-## 六、Agent 结构详解
+## 6. Agent Structure Details
 
 ```mermaid
 graph TB
-    subgraph AgentStructure["Agent 标准结构"]
-        subgraph FileStructure["文件结构"]
-            Config["config.json<br/>工具定义<br/>(OpenAI Function)"]
-            Handler["handler.py<br/>执行逻辑<br/>• 多轮迭代<br/>• 工具并发"]
-            Prompt["prompt.md<br/>系统提示词"]
-            Intro["intro.md<br/>手动介绍"]
-            IntroGen["intro.generated.md<br/>自动生成介绍"]
-            MCP["mcp.json<br/>私有 MCP (可选)"]
+    subgraph AgentStructure["Standard Agent Structure"]
+        subgraph FileStructure["File Layout"]
+            Config["config.json<br/>Tool Schema<br/>(OpenAI Function)"]
+            Handler["handler.py<br/>Execution Logic<br/>• Multi-Turn Loop<br/>• Concurrent Tools"]
+            Prompt["prompt.md<br/>System Prompt"]
+            Intro["intro.md<br/>Manual Intro"]
+            IntroGen["intro.generated.md<br/>Auto-Generated Intro"]
+            MCP["mcp.json<br/>Private MCP (Optional)"]
         end
         
-        subgraph ExecutionFlow["执行流程"]
-            Input["用户请求"]
-            BuildTools["构建工具列表<br/>• 本地工具<br/>• MCP 工具"]
-            Iteration["多轮迭代<br/>最多 20-30 次"]
-            Parallel["并发执行<br/>asyncio.gather"]
-            Output["返回结果"]
+        subgraph ExecutionFlow["Execution Flow"]
+            Input["User Request"]
+            BuildTools["Build Tool List<br/>• Local Tools<br/>• MCP Tools"]
+            Iteration["Multi-Turn Loop<br/>Up to 20–30 Turns"]
+            Parallel["Concurrent Execution<br/>asyncio.gather"]
+            Output["Return Result"]
             
             Input --> BuildTools
             BuildTools --> Iteration
-            Iteration -->|"调用工具"| Parallel
-            Parallel -->|"结果"| Iteration
-            Iteration -->|"完成"| Output
+            Iteration -->|"Call Tools"| Parallel
+            Parallel -->|"Results"| Iteration
+            Iteration -->|"Done"| Output
         end
         
-        subgraph IntroGeneration["Intro 生成流程"]
-            Detect["检测文件变更<br/>• config.json<br/>• handler.py<br/>• tools/"]
-            Hash["计算 Hash"]
-            Queue["加入生成队列"]
-            Generate["AI 生成介绍<br/>(IntroGenerator)"]
-            Merge["合并 intro.md<br/>+ intro.generated.md"]
-            Cache["保存 Hash 缓存"]
+        subgraph IntroGeneration["Intro Generation Flow"]
+            Detect["Detect File Changes<br/>• config.json<br/>• handler.py<br/>• tools/"]
+            Hash["Compute Hash"]
+            Queue["Enqueue Generation"]
+            Generate["AI-Generated Intro<br/>(IntroGenerator)"]
+            Merge["Merge intro.md<br/>+ intro.generated.md"]
+            Cache["Save Hash Cache"]
             
             Detect --> Hash
-            Hash -->|"变更"| Queue
+            Hash -->|"Changed"| Queue
             Queue --> Generate
             Generate --> Merge
             Merge --> Cache
@@ -733,75 +739,75 @@ graph TB
     end
 ```
 
-## 七、MCP 集成架构
+## 7. MCP Integration Architecture
 
 ```mermaid
 graph LR
-    subgraph MCPArchitecture["MCP 集成架构"]
-        subgraph GlobalMCP["全局 MCP"]
-            Config["config/mcp.json<br/>全局配置"]
+    subgraph MCPArchitecture["MCP Integration Architecture"]
+        subgraph GlobalMCP["Global MCP"]
+            Config["config/mcp.json<br/>Global Config"]
             MCPReg["MCPToolRegistry<br/>mcp/registry.py"]
         end
         
-        subgraph AgentMCP["Agent 私有 MCP"]
+        subgraph AgentMCP["Agent Private MCP"]
             WebAgent["web_agent"]
             WebMCP["web_agent/mcp.json<br/>Playwright MCP"]
         end
         
         subgraph MCPServer["MCP Server"]
-            Playwright["@playwright/mcp@latest<br/>• 网页截图<br/>• 浏览器自动化"]
-            Filesystem["@modelcontextprotocol/server-filesystem<br/>• 文件访问"]
-            Other["其他 MCP Server..."]
+            Playwright["@playwright/mcp@latest<br/>• Web Screenshots<br/>• Browser Automation"]
+            Filesystem["@modelcontextprotocol/server-filesystem<br/>• File Access"]
+            Other["Other MCP Servers..."]
         end
         
-        subgraph ToolExecution["工具执行"]
+        subgraph ToolExecution["Tool Execution"]
             TM["ToolManager<br/>ai/tooling.py"]
-            StdTools["标准工具"]
-            MCPTools["MCP 工具"]
+            StdTools["Standard Tools"]
+            MCPTools["MCP Tools"]
         end
     end
     
-    %% 连接
+    %% Connections
     Config --> MCPReg
-    WebAgent -->|"临时加载"| WebMCP
-    WebMCP -->|"连接"| Playwright
-    MCPReg -->|"连接"| Filesystem
-    MCPReg -->|"连接"| Other
+    WebAgent -->|"Temporary Load"| WebMCP
+    WebMCP -->|"Connect"| Playwright
+    MCPReg -->|"Connect"| Filesystem
+    MCPReg -->|"Connect"| Other
     
-    MCPReg -->|"注册"| MCPTools
+    MCPReg -->|"Register"| MCPTools
     TM --> StdTools
     TM --> MCPTools
 ```
 
-## 八、Anthropic Skills 架构
+## 8. Anthropic Skills Architecture
 
 ```mermaid
 graph TB
-    subgraph AnthropicSkillsArch["Anthropic Skills 架构"]
-        subgraph Registry["注册表系统"]
-            ASReg["AnthropicSkillRegistry<br/>[anthropic_skills/__init__.py]<br/>• 自动发现<br/>• 热重载<br/>• XML 元数据生成"]
-            ASLoader["SKILL.md 解析器<br/>[anthropic_skills/loader.py]<br/>• YAML frontmatter<br/>• Markdown body<br/>• name/description 校验"]
+    subgraph AnthropicSkillsArch["Anthropic Skills Architecture"]
+        subgraph Registry["Registry System"]
+            ASReg["AnthropicSkillRegistry<br/>[anthropic_skills/__init__.py]<br/>• Auto Discovery<br/>• Hot Reload<br/>• XML Metadata Generation"]
+            ASLoader["SKILL.md Parser<br/>[anthropic_skills/loader.py]<br/>• YAML frontmatter<br/>• Markdown body<br/>• name/description Validation"]
         end
         
-        subgraph SkillsStorage["Skills 存储"]
-            GlobalSkills["全局 Skills<br/>skills/anthropic_skills/<br/>• pdf-processing/<br/>• code-review/<br/>• data-analysis/"]
-            AgentSkills["Agent 私有 Skills<br/>agents/<name>/anthropic_skills/<br/>• search-tips/<br/>• specialized-domain/"]
+        subgraph SkillsStorage["Skills Storage"]
+            GlobalSkills["Global Skills<br/>skills/anthropic_skills/<br/>• pdf-processing/<br/>• code-review/<br/>• data-analysis/"]
+            AgentSkills["Agent Private Skills<br/>agents/<name>/anthropic_skills/<br/>• search-tips/<br/>• specialized-domain/"]
         end
         
-        subgraph SkillStructure["Skill 目录结构"]
-            SkillMD["SKILL.md<br/>• YAML frontmatter<br/>  - name (必填)<br/>  - description (必填)<br/>• Markdown 正文"]
-            References["references/<br/>参考文档 (可选)"]
-            Scripts["scripts/<br/>脚本文件 (可选)"]
-            Assets["assets/<br/>资源文件 (可选)"]
+        subgraph SkillStructure["Skill Directory Layout"]
+            SkillMD["SKILL.md<br/>• YAML frontmatter<br/>  - name (required)<br/>  - description (required)<br/>• Markdown Body"]
+            References["references/<br/>Reference Docs (Optional)"]
+            Scripts["scripts/<br/>Scripts (Optional)"]
+            Assets["assets/<br/>Assets (Optional)"]
         end
         
-        subgraph ToolIntegration["工具集成"]
+        subgraph ToolIntegration["Tool Integration"]
             TM2["ToolManager"]
-            PB["PromptBuilder<br/>元数据注入"]
+            PB["PromptBuilder<br/>Metadata Injection"]
         end
     end
     
-    %% 连接
+    %% Connections
     ASReg --> ASLoader
     ASLoader --> GlobalSkills
     ASLoader --> AgentSkills
@@ -812,127 +818,127 @@ graph TB
     SkillStructure --> Scripts
     SkillStructure --> Assets
     
-    ASReg -->|"注册 skill-_-<name>"| TM2
-    ASReg -->|"XML 元数据"| PB
+    ASReg -->|"Register skill-_-<name>"| TM2
+    ASReg -->|"XML Metadata"| PB
 ```
 
-### Anthropic Skills 规范
+### Anthropic Skills Specification
 
-遵循 [agentskills.io](https://agentskills.io) 开放标准，参照 Claude Code 实现。
+Follows the [agentskills.io](https://agentskills.io) open standard, modeled after Claude Code.
 
-**SKILL.md 格式：**
+**`SKILL.md` Format:**
 
 ```yaml
 ---
 name: pdf-processing
-description: 从 PDF 文件中提取文本和表格，填写表单。当用户提到 PDF 时使用。
+description: Extract text and tables from PDF files and fill out forms. Use when the user mentions PDFs.
 ---
 
-# PDF 处理指南
+# PDF Processing Guide
 
-## 文本提取
+## Text Extraction
 
-使用 pdfplumber...
+Use pdfplumber...
 
-## 表格提取
+## Table Extraction
 
 ...
 ```
 
-**核心特性：**
+**Core Features:**
 
-- **渐进式披露**：元数据（name + description）始终注入 system prompt（Level 1），完整内容按需调用获取（Level 2）
-- **自动发现**：扫描目录下所有包含 `SKILL.md` 的子目录
-- **工具注册**：每个 skill 注册为 `skills-_-<name>` function tool
-- **热重载**：监视 `SKILL.md` 变更，自动重新加载
-- **Agent 私有**：支持在 `agents/<name>/anthropic_skills/` 下存放 agent 专属 skills
+- **Progressive disclosure**: Metadata (`name` + `description`) is always injected into the system prompt (Level 1), while full content is loaded on demand via tool calls (Level 2)
+- **Auto discovery**: Scans subdirectories for any folder containing `SKILL.md`
+- **Tool registration**: Registers each skill as a `skills-_-<name>` function tool
+- **Hot reload**: Watches `SKILL.md` changes and automatically reloads
+- **Agent-private skills**: Supports placing Agent-specific skills under `agents/<name>/anthropic_skills/`
 
-## 九、核心配置一览
+## 9. Core Configuration Overview
 
-| 配置类别 | 关键配置项 | 说明 |
+| Category | Key Options | Description |
 |---------|-----------|------|
-| **基础配置** | `core.bot_qq`, `core.superadmin_qq`, `onebot.ws_url` | 机器人身份和连接 |
-| **模型配置** | `models.chat` / `models.vision` / `models.agent` / `models.security` | 四类模型独立配置（含 `queue_interval_seconds`） |
-| **功能开关** | `skills.hot_reload`, `skills.intro_autogen_enabled`, `skills.tool_search_enabled` | 热重载、自动生成和主 AI 按需工具投影 |
-| **日志配置** | `logging.level`, `logging.file_path`, `logging.max_size_mb` | 日志系统 |
-| **MCP 配置** | `mcp.config_path` | MCP 配置文件路径 |
-| **存储配置** | `token_usage.*` | Token 归档和清理策略 |
-| **认知记忆** | `cognitive.enabled`, `cognitive.query.*`, `models.embedding.*` | 事件检索、时间衰减加权、侧写与后台史官 |
-| **Bilibili** | `bilibili.auto_extract_enabled`, `bilibili.cookie`, `bilibili.prefer_quality` | B站视频自动提取与下载 |
-| **arXiv** | `arxiv.auto_extract_enabled`, `arxiv.max_file_size`, `arxiv.auto_extract_max_items` | arXiv 论文自动提取、搜索与 PDF 发送 |
-| **GitHub** | `github.auto_extract_enabled`, `github.request_timeout_seconds`, `github.request_retries`, `github.auto_extract_max_items` | GitHub public 仓库自动提取与图片卡片发送 |
-| **JM（禁漫）** | `jm.auto_extract_enabled`, `jm.chapter_max_file_size`, `jm.max_chapters`, `jm.auto_extract_max_items` | JM 车号自动提取、一章一份加密 PDF 打包 zip 与合并转发 |
-| **思考链** | `*.thinking_enabled` | 思维链支持 |
-| **思维链兼容** | `*.thinking_tool_call_compat` | 思维链 + 工具调用兼容 |
-| **WebUI** | `webui.url`, `webui.port`, `webui.password` | 配置控制台 |
-| **微信 iLink** | `weixin.enabled`, `weixin.state_dir`, `weixin.*_seconds` | 微信私聊帐号生命周期、重试与本地状态 |
+| **Core** | `core.bot_qq`, `core.superadmin_qq`, `onebot.ws_url` | Bot identity and connection |
+| **Models** | `models.chat` / `models.vision` / `models.agent` / `models.security` | Independent configuration for 4 model roles (including `queue_interval_seconds`) |
+| **Feature Toggles** | `skills.hot_reload`, `skills.intro_autogen_enabled`, `skills.tool_search_enabled` | Hot reload, auto intro generation, and on-demand tool projection for the main AI |
+| **Logging** | `logging.level`, `logging.file_path`, `logging.max_size_mb` | Logging system |
+| **MCP** | `mcp.config_path` | Path to MCP configuration file |
+| **Storage** | `token_usage.*` | Token archiving and cleanup policy |
+| **Cognitive Memory** | `cognitive.enabled`, `cognitive.query.*`, `models.embedding.*` | Event retrieval, time-decay weighting, profiles, and background historian |
+| **Bilibili** | `bilibili.auto_extract_enabled`, `bilibili.cookie`, `bilibili.prefer_quality` | Bilibili video auto-extraction and download |
+| **arXiv** | `arxiv.auto_extract_enabled`, `arxiv.max_file_size`, `arxiv.auto_extract_max_items` | arXiv paper auto-extraction, search, and PDF sending |
+| **GitHub** | `github.auto_extract_enabled`, `github.request_timeout_seconds`, `github.request_retries`, `github.auto_extract_max_items` | GitHub public repo auto-extraction and image card delivery |
+| **JM (Comic)** | `jm.auto_extract_enabled`, `jm.chapter_max_file_size`, `jm.max_chapters`, `jm.auto_extract_max_items` | JM comic ID auto-extraction, per-chapter encrypted PDF zipping, and merged-forward delivery |
+| **Thinking** | `*.thinking_enabled` | Chain-of-thought reasoning support |
+| **Thinking Compat** | `*.thinking_tool_call_compat` | Compatibility for thinking + tool calls |
+| **WebUI** | `webui.url`, `webui.port`, `webui.password` | Configuration console |
+| **WeChat iLink** | `weixin.enabled`, `weixin.state_dir`, `weixin.*_seconds` | WeChat private chat account lifecycle, retries, and local state |
 
-## 十、架构详解
+## 10. Architecture Details
 
-### 8层架构分层
+### 8-Layer Architecture Breakdown
 
-1. **外部实体层**：用户、管理员、OneBot 协议端 (NapCat/Lagrange.Core)、大模型 API 服务商
-2. **核心入口层**（目录级事实来源见 [docs/development.md](docs/development.md)）：main.py 启动入口、配置管理器 (config/loader.py + parsers/ + load_sections/)、热更新应用器 (config/hot_reload.py)、OneBotClient (onebot/)、WeixinService (`weixin/` + `weixin-ilink-client`)、RequestContext (context.py)、Runtime API Server (api/app.py → api/routes/ 路由子模块，含 naga/ 子包)
-3. **消息处理层**：MessageHandler (`handlers/`)、统一 DeliveryAddress 路由 (`utils/message_targets.py`)、SecurityService (security.py)、CommandDispatcher (services/command.py + services/commands/)、自动处理管线 (skills/pipelines/)、AutomationService (`automations/service.py`，pipeline 之后、对应 AI loop 之前 await，命中可拦截)、MessageBatcher (services/message_batcher/)、AICoordinator (services/coordinator/)、QueueManager (queue_manager.py)、Bilibili/arXiv/GitHub 解析与发送模块
-    自动提取由 `PipelineRegistry` 并行检测、并行处理全部命中的管线；随后 `await` 自动化工作流，未拦截时再进入 AI 自动回复。
-4. **AI 核心能力层**：AIClient (ai/client/)、PromptBuilder (ai/prompts/)、ModelRequester (ai/llm/)、ToolManager (tooling.py)、MultimodalAnalyzer (ai/multimodal/)、SummaryService (summaries.py)、TokenCounter (tokens.py)。OpenAI Chat Completions / Responses、Anthropic Messages SDK 归一化、CoT 续传与文本 Tool Call 容错见[模型 API 与兼容层](docs/model-compatibility.md)。
-5. **存储与上下文层**：MessageHistoryManager (utils/history.py, 10000条限制)、MemoryStorage (memory.py, 置顶备忘录, 500条上限)、EndSummaryStorage、CognitiveService + JobQueue + HistorianWorker + VectorStore + ProfileStorage、MemeService + MemeWorker + MemeStore + MemeVectorStore (表情包库)、FAQStorage、AutomationStorage (`data/automations.json`；旧 `scheduled_tasks.json` 启动时一次性转为新格式，不删旧文件、不双写)、TokenUsageStorage (自动归档)
-6. **技能系统层**：ToolRegistry (registry.py)、AgentRegistry、7个 Agents、13类 Toolsets
-7. **异步 IO 层**：统一 IO 工具 (utils/io.py)，包含 write_json、read_json、append_line、跨平台文件锁 (flock/msvcrt)
-8. **数据持久化层**：历史数据目录、FAQ 目录、Token 归档目录、记忆文件、总结文件、自动化文件、微信绑定/游标/隔离/审计状态
-9. **部署编排层**（`deploy/`，不参与运行时）：`uv run deploy` 把本体与 NapCat、可选自托管服务（SearXNG / Firecrawl / lxmusic2api）编排成一份 Docker Compose。`catalog.py` 是服务、端口与默认值的唯一事实来源（容器内端口固定、宿主端口可覆盖），`generate.py` 由包内 compose 片段与配置模板渲染出 `deploy/` 下的运行态，`config_patch.py` 只对 `config.toml` 做最小差异写入并把原文件备份到 `deploy/backup/`（**注意它是整份重排后原子替换，不是原地编辑**：注释会尽量保留，但不要指望行号与手工排版不变），`state.py` 定义 `deploy/` 运行态布局与 `STATE.json`（端口、绑定地址、服务选择跨次复用的来源），`images.py` 集中管理上游镜像 pin，`nagaagent.py` 负责子模块就绪与「只开问答能力、绝不改写 `[naga]`」的开关写入，`docker_cli.py` 是唯一的进程外调用边界，`runner.py` 实现 up/down/status/logs，`cli.py` 负责参数解析与交互向导。注意 `deploy/` 运行态目录不入库，模板随 wheel 分发；详见 [容器化一键部署](docs/docker-deploy.md)。
+1. **External Entities Layer**: Users, Admins, OneBot protocol endpoints (NapCat / Lagrange.Core), LLM API providers
+2. **Core Entrypoint Layer** (single source of truth for module layout: [docs/development.md](docs/development.md)): `main.py` startup entrypoint, configuration manager (`config/loader.py` + `parsers/` + `load_sections/`), hot-reload applier (`config/hot_reload.py`), `OneBotClient` (`onebot/`), `WeixinService` (`weixin/` + `weixin-ilink-client`), `RequestContext` (`context.py`), Runtime API Server (`api/app.py` → `api/routes/` route submodules, including `naga/`)
+3. **Message Processing Layer**: `MessageHandler` (`handlers/`), unified `DeliveryAddress` routing (`utils/message_targets.py`), `SecurityService` (`security.py`), `CommandDispatcher` (`services/command.py` + `services/commands/`), auto-processing pipelines (`skills/pipelines/`), `AutomationService` (`automations/service.py`, awaited after pipelines and before the corresponding AI loop so matches can intercept), `MessageBatcher` (`services/message_batcher/`), `AICoordinator` (`services/coordinator/`), `QueueManager` (`queue_manager.py`), Bilibili / arXiv / GitHub parser and sender modules.
+    Auto-extraction uses `PipelineRegistry` to detect in parallel and process all matched pipelines in parallel; then automation workflows are `await`ed, and if not intercepted, the message proceeds to AI auto-reply.
+4. **AI Core Capabilities Layer**: `AIClient` (`ai/client/`), `PromptBuilder` (`ai/prompts/`), `ModelRequester` (`ai/llm/`), `ToolManager` (`tooling.py`), `MultimodalAnalyzer` (`ai/multimodal/`), `SummaryService` (`summaries.py`), `TokenCounter` (`tokens.py`). For OpenAI Chat Completions / Responses, Anthropic Messages SDK normalization, CoT continuation, and text tool-call fallback, see [Model API & Compatibility Layer](docs/model-compatibility.md).
+5. **Storage & Context Layer**: `MessageHistoryManager` (`utils/history.py`, 10,000-entry limit), `MemoryStorage` (`memory.py`, pinned memos, 500-entry cap), `EndSummaryStorage`, `CognitiveService` + `JobQueue` + `HistorianWorker` + `VectorStore` + `ProfileStorage`, `MemeService` + `MemeWorker` + `MemeStore` + `MemeVectorStore` (meme library), `FAQStorage`, `AutomationStorage` (`data/automations.json`; legacy `scheduled_tasks.json` is converted once on startup without deleting the old file or dual-writing), `TokenUsageStorage` (auto-archiving)
+6. **Skills System Layer**: `ToolRegistry` (`registry.py`), `AgentRegistry`, 7 Agents, 13 Toolset categories
+7. **Async IO Layer**: Unified IO utilities (`utils/io.py`), including `write_json`, `read_json`, `append_line`, and cross-platform file locking (`flock`/`msvcrt`)
+8. **Data Persistence Layer**: History directory, FAQ directory, token archive directory, memory file, summary file, automation file, WeChat bindings / cursors / quarantine / audit state
+9. **Deployment Orchestration Layer** (`deploy/`, excluded from runtime): `uv run deploy` orchestrates the bot with NapCat and optional self-hosted services (SearXNG / Firecrawl / lxmusic2api) into a single Docker Compose stack. `catalog.py` is the single source of truth for services, ports, and defaults (fixed container ports, overridable host ports); `generate.py` renders runtime files under `deploy/` from packaged compose fragments and config templates; `config_patch.py` applies minimal diff writes to `config.toml` while backing up the original to `deploy/backup/` (**note that it atomically replaces the file after full re-serialization rather than editing in place**: comments are preserved as much as possible, but line numbers and manual formatting will not stay intact); `state.py` defines the `deploy/` runtime layout and `STATE.json` (source of reused ports, bind addresses, and service selections across runs); `images.py` centrally manages upstream image pins; `nagaagent.py` ensures submodule readiness and writes the toggle that enables Q&A only without ever rewriting `[naga]`; `docker_cli.py` is the sole boundary for out-of-process Docker calls; `runner.py` implements `up`/`down`/`status`/`logs`; and `cli.py` handles argument parsing and interactive wizards. Note that the `deploy/` runtime directory is gitignored while templates ship inside the wheel; see [Containerized One-Shot Deployment](docs/docker-deploy.md).
 
-### 微信 iLink 路由边界
+### WeChat iLink Routing Boundary
 
-微信接入由主进程独立管理，不依赖 OneBot 是否在线。`WeixinService` 先校验帐号与 peer，再把已绑定来源映射为逻辑 QQ 私聊交给 `MessageHandler`；未知来源在写历史或调用 AI 之前进入隔离存储。`DeliveryAddress` 将逻辑身份与物理通道分离：`qq:<id>` 和 `wechat:<id>` 可共享同一个用户历史、认知记忆与权限，但发送器、消息合并 scope 和 transport 元数据保持通道隔离。自动化同样持久化规范 `address`，旧 `target_type + target_id` 在加载时转换为 `group:` 或 `qq:` 地址。
+WeChat integration is managed independently by the main process and does not depend on whether OneBot is online. `WeixinService` first validates the account and peer, then maps bound senders to a logical QQ private chat before handing off to `MessageHandler`; unknown senders enter quarantine storage before history writes or AI calls. `DeliveryAddress` separates logical identity from physical transport: `qq:<id>` and `wechat:<id>` can share the same user history, cognitive memory, and permissions, while senders, message-batching scopes, and transport metadata remain channel-isolated. Automations also persist canonical `address` values, converting legacy `target_type + target_id` into `group:` or `qq:` addresses on load.
 
-OneBot 消息处理任务由客户端跨连接跟踪。网络断线只结束接收循环、通知未完成的 API 请求连接失败，不等待媒体下载等处理任务即可重连；已有处理任务继续运行。主动断开、停止或取消连接任务时，会取消并等待这些处理任务收尾，连接建立或重连等待阶段收到取消也会执行同样的清理，避免后台任务遗留。
+OneBot message-processing tasks are tracked across connections by the client. A network disconnect only terminates the receive loop and notifies pending API requests of connection failure, allowing reconnection without waiting for ongoing media downloads or other handler tasks; existing processing tasks continue running. Explicitly disconnecting, stopping, or canceling the connection task cancels and awaits those tasks to completion, and cancellations during connection setup or reconnect backoff perform the same cleanup so no background tasks are left behind.
 
-### "车站-列车" 队列模型
+### "Station-Train" Queue Model
 
-针对高并发消息处理，Undefined 实现了全新的 **ModelQueue** 调度机制：
+For high-concurrency message handling, Undefined implements the **ModelQueue** scheduling mechanism:
 
-*   **多模型隔离**：每个 AI 模型拥有独立的请求队列组（"站台"），互不干扰。
-*   **非阻塞发车**：实现了可配置节奏的非阻塞调度循环（默认 **1Hz**）。列车按节奏出发，带走一个请求到后台异步处理。
-*   **高可用性**：即使前一个请求仍在处理（如耗时的网络搜索），新的请求也会按时被分发，不会造成队列堵塞。
-*   **优先级管理**：支持六条车道（超级管理员私聊 > 群聊超级管理员 > 普通私聊 > 群聊@ > 群聊普通 > 后台请求），前两条为严格优先级、中间三条轮转发车，确保重要消息优先响应。
-*   **关停收敛**：`MessageHandler.close()` 会先 flush `MessageBatcher`，再调用 `QueueManager.drain()` 等待已入队请求和在途请求自然完成，最后才停止队列处理器，避免缓冲消息只入队未执行。
+*   **Per-model isolation**: Each AI model has an independent group of request queues ("platforms") that do not interfere with one another.
+*   **Non-blocking dispatch**: Implements a configurable-pace non-blocking dispatch loop (default **1Hz**). Trains depart on cadence, carrying one request at a time into asynchronous background execution.
+*   **High availability**: Even when an earlier request is still running (e.g., a slow web search), new requests continue to be dispatched on time without blocking the queue.
+*   **Priority management**: Supports six lanes (superadmin private > superadmin in group > normal private > group `@mention` > group normal > background requests); the first two use strict priority while the middle three round-robin, ensuring important messages receive timely responses.
+*   **Shutdown convergence**: `MessageHandler.close()` flushes `MessageBatcher` first, then calls `QueueManager.drain()` to wait for enqueued and in-flight requests to finish naturally before stopping the queue processors, preventing buffered messages from being enqueued without execution.
 
-### 7个智能体 Agent
+### 7 Intelligent Agents
 
-| Agent | 功能定位 | 工具数量 | 核心能力 |
+| Agent | Role | Tool Count | Core Capabilities |
 |-------|---------|---------|---------|
-| **info_agent** | 信息查询助手 | 18个 | 天气查询、热搜榜单、网络检测、B站信息查询、arXiv 搜索等 |
-| **web_agent** | 网络搜索助手 | 3个 + MCP | 网页搜索、爬虫、Playwright MCP |
-| **file_analysis_agent** | 文件分析助手 | 多个 | PDF/Word/Excel/PPT解析、指定 PDF 页视觉分析、代码分析、多模态分析、arXiv/Bilibili UID 获取分析 |
-| **naga_code_analysis_agent** | NagaAgent 代码分析 | 7个 | 代码库浏览、文件搜索、目录遍历 |
-| **undefined_self_code_agent** | Undefined 自身代码查阅 | 4个 | 受限读取源码、测试、文档、资源、脚本与 App |
-| **entertainment_agent** | 娱乐助手 | 9个 | AI 绘图、星座运势、小说搜索、随机视频推荐等 |
-| **code_delivery_agent** | 代码交付助手 | 13个 | Docker 隔离、仓库克隆、代码验证、打包上传 |
+| **info_agent** | Information Query Assistant | 18 | Weather queries, trending charts, network diagnostics, Bilibili info queries, arXiv search, etc. |
+| **web_agent** | Web Search Assistant | 3 + MCP | Web search, crawling, Playwright MCP |
+| **file_analysis_agent** | File Analysis Assistant | Multiple | PDF/Word/Excel/PPT parsing, visual analysis of specific PDF pages, code analysis, multimodal analysis, arXiv/Bilibili UID lookup & analysis |
+| **naga_code_analysis_agent** | NagaAgent Code Analysis | 7 | Codebase browsing, file search, directory traversal |
+| **undefined_self_code_agent** | Undefined Self-Code Inspector | 4 | Restricted read access to source code, tests, docs, resources, scripts, and apps |
+| **entertainment_agent** | Entertainment Assistant | 9 | AI image generation, horoscopes, novel search, random video recommendations, etc. |
+| **code_delivery_agent** | Code Delivery Assistant | 13 | Docker isolation, repo cloning, code verification, packaging & upload |
 
-### Skills 插件系统
+### Skills Plugin System
 
-- **Tools (基础工具)**：原子化的功能单元，如 `send_message`, `get_history`, `bilibili_video`, `arxiv_paper`。
-- **Toolsets (复合工具集)**：13大类工具集 (attachments, group, messages, memory, contacts, group_analysis, music, notices, render, automation, cognitive, mcp, memes)。
-- **注册表延迟导入 + 热重载**：启动时读取 `config.json` 建立本地 schema，`handler.py` 仅在首次执行工具时导入；当 `skills/` 下的 `config.json`/`handler.py` 发生变更时会自动重新加载。
-- **模型 schema 按需投影**：启用 `skills.tool_search_enabled` 后，主 AI 的请求级 `ToolSearchSession` 只投影配置为始终加载的工具、虚拟 `tool_search` 和本轮已检索工具的 schema，其余工具仅注入规范名称；搜索命中的 schema 从下一模型轮开始可用，新 `ask()` 会重置。该机制不改变本地完整注册表、handler 导入时机或子 Agent 工具集。
-- **Agent 自我介绍自动生成**：启动时按 Agent 代码/配置 hash 生成 `intro.generated.md` 并与 `intro.md` 合并。
+- **Tools (Atomic Tools)**: Atomic functional units such as `send_message`, `get_history`, `bilibili_video`, and `arxiv_paper`.
+- **Toolsets (Composite Toolsets)**: 13 toolset categories (`attachments`, `group`, `messages`, `memory`, `contacts`, `group_analysis`, `music`, `notices`, `render`, `automation`, `cognitive`, `mcp`, `memes`).
+- **Lazy registry import + hot reload**: Reads `config.json` at startup to build local schemas, importing `handler.py` only on the first tool execution; when `config.json` or `handler.py` under `skills/` changes, it reloads automatically.
+- **On-demand model schema projection**: When `skills.tool_search_enabled` is enabled, the main AI's per-request `ToolSearchSession` projects only tools configured as always-loaded, the virtual `tool_search` tool, and schemas retrieved during the current turn, while injecting only canonical names for the remaining tools; newly matched schemas become available starting on the next model turn, and each new `ask()` resets. This does not alter the full local registry, `handler.py` import timing, or sub-Agent toolsets.
+- **Automatic Agent self-introduction generation**: Generates `intro.generated.md` from Agent code/config hashes at startup and merges it with `intro.md`.
 
-### 统一 IO 层与异步存储
+### Unified IO Layer & Async Storage
 
--   **统一 IO 工具** (`src/Undefined/utils/io.py`)：任何涉及磁盘读写的操作（JSON 读写、行追加）都必须通过该层，内部使用 `asyncio.to_thread` 将阻塞调用移出主线程。
--   **内核级文件锁**：引入跨平台文件锁 (Linux/macOS 使用 `flock`，Windows 使用 `msvcrt`)；通过锁文件实现跨平台一致的互斥语义。
--   **原子写入**：关键 JSON 写入使用“写临时文件 + `os.replace` 原子替换”，避免进程异常退出导致文件半写损坏。
--   **存储组件异步化**：所有核心存储类（Memory, FAQ, Tasks）现已全面提供异步接口，确保机器人响应不受磁盘延迟影响。
+-   **Unified IO utilities** (`src/Undefined/utils/io.py`): All disk read/write operations (JSON reads/writes, line appends) must go through this layer, which uses `asyncio.to_thread` internally to move blocking calls off the main thread.
+-   **Kernel-level file locking**: Uses cross-platform file locks (`flock` on Linux/macOS, `msvcrt` on Windows) via lockfiles for consistent mutual exclusion across platforms.
+-   **Atomic writes**: Critical JSON writes use "write temporary file + `os.replace` atomic swap" to avoid partial-write corruption on unexpected process exit.
+-   **Async storage components**: All core storage classes (Memory, FAQ, Tasks) now expose async interfaces so bot responsiveness is unaffected by disk latency.
 
-### 资源加载与提示词安全
+### Resource Loading & Prompt Safety
 
--   **资源加载**：提示词与预置文案通过 `src/Undefined/utils/resources.py` 读取，优先从运行目录加载同名 `res/...`（便于覆盖），若不存在再回退到安装包自带资源，并提供仓库结构兜底，避免依赖启动时的工作目录。
--   **本地 Prompt 插槽**：两份主 Prompt 提供 P0/P1/P2/P3/summary 稳定插槽；`[prompt.file_includes]` 指向的 UTF-8 文件在每次请求构建时检查修改时间，未变化时复用缓存、变化时重新读取，支持内容与配置路径热更新。推荐的 `config/prompts/*.local.*` 同时从 Git 与构建产物排除。
--   **提示词结构安全**：结构化 Prompt/历史消息注入使用 `src/Undefined/utils/xml.py` 做必要的 XML 转义，降低用户输入破坏结构或干扰解析的风险。
+-   **Resource loading**: Prompts and preset copy are loaded via `src/Undefined/utils/resources.py`, preferring a same-named `res/...` file in the working directory (for easy overrides), falling back to packaged resources, and providing a repository-layout fallback so behavior does not depend on the startup working directory.
+-   **Local prompt slots**: Both main prompts provide stable `P0`/`P1`/`P2`/`P3`/`summary` slots; UTF-8 files referenced by `[prompt.file_includes]` have their mtime checked on each request build—reusing the cache when unchanged and reloading on change—supporting hot reload of both file contents and configured paths. The recommended `config/prompts/*.local.*` path is excluded from both Git and build artifacts.
+-   **Prompt structure safety**: Structured prompt and chat history injection uses `src/Undefined/utils/xml.py` for necessary XML escaping, reducing the risk of user input breaking structure or interfering with parsing.
 
 ---
 
-**架构图版本**: v3.8.1
-**更新日期**: 2026-07-14
-**基于代码版本**: 最新 main 分支
+**Architecture Version**: v3.8.1
+**Updated**: 2026-07-14
+**Based on Code Version**: Latest main branch

@@ -1,12 +1,18 @@
-# Tool Search 按需工具加载
+<p align="center">
+  <a href="tool-search.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="tool-search.zh-CN.md">简体中文</a></sub>
+</p>
 
-Tool Search 用于减少主 AI 每次请求携带的 function schema 数量。系统仍在本地保留完整、可执行的工具注册表，但只把配置为始终加载的工具和已经检索到的工具 schema 发送给模型；其余工具仅以名称目录注入 Prompt。
+# Tool Search On-Demand Tool Loading
 
-该功能默认关闭，关闭时行为与以往一致：主 AI 收到经过会话权限过滤后的完整工具列表。
+Tool Search reduces the number of function schemas carried on each request by the primary AI. The system still retains the complete, executable tool registry locally, but only sends schemas for tools configured as always-loaded plus those already retrieved via search to the model; the remaining tools are injected into the prompt solely as a name catalog.
 
-## 启用与配置
+This feature is disabled by default. When disabled, behavior remains identical to before: the primary AI receives the full list of tools filtered by session permissions.
 
-在 `config.toml` 中配置：
+## Enabling & Configuration
+
+Configure in `config.toml`:
 
 ```toml
 [skills]
@@ -15,77 +21,77 @@ tool_search_always_loaded = ["send_message", "end"]
 tool_search_max_results = 5
 ```
 
-| 配置项 | 默认值 | 说明 |
+| Config Key | Default | Description |
 |---|---:|---|
-| `tool_search_enabled` | `false` | 仅为主 AI 启用按需 schema 投影 |
-| `tool_search_always_loaded` | `["send_message", "end"]` | 每次主 AI 请求开始时直接暴露的注册表工具 |
-| `tool_search_max_results` | `5` | 单次搜索最多加载的 schema 数，最小为 `1` |
+| `tool_search_enabled` | `false` | Enables on-demand schema projection for the primary AI only |
+| `tool_search_always_loaded` | `["send_message", "end"]` | Registry tools exposed directly at the start of every primary AI request |
+| `tool_search_max_results` | `5` | Maximum number of schemas loaded per search; minimum `1` |
 
-环境变量分别为 `TOOL_SEARCH_ENABLED`、`TOOL_SEARCH_ALWAYS_LOADED` 和 `TOOL_SEARCH_MAX_RESULTS`；工具列表使用逗号分隔，例如 `send_message,end`。配置支持热更新，但只影响新的 `ask()`，不会改变已经运行中的请求快照。完整配置表见[配置说明](configuration.md)。
+The corresponding environment variables are `TOOL_SEARCH_ENABLED`, `TOOL_SEARCH_ALWAYS_LOADED`, and `TOOL_SEARCH_MAX_RESULTS`; tool lists are comma-separated, e.g. `send_message,end`. Configuration supports hot-reloading, though changes affect only new `ask()` calls and do not mutate snapshots of already-running requests. For the complete configuration table, see [Configuration Guide](configuration.md).
 
-## 工作流程
+## Workflow
 
-每次主 AI `ask()` 会创建独立的 `ToolSearchSession`：
+Each primary AI `ask()` call creates an isolated `ToolSearchSession`:
 
-1. 先应用当前会话的权限与功能过滤，再从过滤结果建立工具快照；未授权工具不会进入名称目录或搜索索引。
-2. 首轮只发送 `tool_search`、`tool_search_always_loaded` 中存在的工具，以及未配置隐藏或预取失败的工具 schema。
-3. 其余规范工具名按稳定顺序写入 `<available_deferred_tools>`；目录不含描述、参数或 schema。
-4. 模型调用 `tool_search` 后，命中的 schema 加入本次请求的已加载集合。
-5. 新加载工具从下一轮模型请求开始可调用。搜索和目标工具不能在同一轮调用。
+1. Apply current session permission and feature filters first, then build a tool snapshot from the filtered results; unauthorized tools never enter the name catalog or search index.
+2. On the first round, send only `tool_search`, tools present in `tool_search_always_loaded`, and schemas of tools not configured to hide or whose prefetch failed.
+3. Remaining canonical tool names are written into `<available_deferred_tools>` in deterministic order; the catalog contains no descriptions, parameters, or schemas.
+4. Once the model calls `tool_search`, matched schemas are added to the loaded set for this request.
+5. Newly loaded tools become callable starting from the next model round. Searching and calling the target tool cannot happen in the same round.
 
-已加载集合在一次 `ask()` 内只增不减；新的用户请求会重新创建最小集合。工具注册表或 MCP 热重载也只影响下一次 `ask()`。
+The loaded set only grows within a single `ask()`; a new user request recreates the minimal initial set. Tool registry or MCP hot reloads also take effect only on the next `ask()`.
 
-`tool_search` 只是 schema 加载器，不会代替目标工具执行任何业务操作，也不会查询业务数据、下载文件、登记附件或发送消息。返回值中的 `loaded` 仅表示对应工具会在下一轮可调用；模型仍须在后续轮次调用目标工具完成用户请求，不能把“加载成功”当成任务成功并直接结束。
+`tool_search` is purely a schema loader—it performs no business operations on behalf of target tools, nor does it query business data, download files, register attachments, or send messages. `loaded` in its return payload only indicates that the corresponding tools will be callable in the next round; the model must still invoke the target tools in subsequent rounds to fulfill the user's request and must not treat "loaded successfully" as task completion and stop immediately.
 
-当 `[easter_egg].agent_call_message_enabled` 启用调用提示时，虚拟 `tool_search` 按普通 Tool 处理：`tools`、`clean`、`all` 模式会发送“tool_search，我调用你了”提示，`none`、`agent` 模式不发送。加载 schema 和下一轮真正执行目标工具是两个独立调用，因此启用对应模式时两者会分别提示；`clean` 模式下的 `easter_egg_silent` 上下文仍会抑制提示。
+When `[easter_egg].agent_call_message_enabled` enables call notifications, the virtual `tool_search` is handled like an ordinary Tool: `tools`, `clean`, and `all` modes send the `"tool_search，我调用你了"` notice, whereas `none` and `agent` modes do not. Loading schemas and actually executing the target tool in the next round are two separate calls, so both emit notices when an applicable mode is active; the `easter_egg_silent` context in `clean` mode still suppresses notices.
 
-## 查询语法
+## Query Syntax
 
-虚拟工具接口为：
+The virtual tool interface is:
 
 ```text
 tool_search(query: string, max_results?: integer)
 ```
 
-支持以下查询方式：
+Supported query forms:
 
-| 查询 | 行为 |
+| Query | Behavior |
 |---|---|
-| `select:web_agent,info_agent` | 按规范名称精确加载多个工具；优先匹配目录中的精确拼写，再按大小写不敏感方式解析并去重 |
-| `group.get_member_info` | 完整名称精确匹配，优先于关键词搜索 |
-| `member_info` | 关键词中的点号、下划线和连字符会与工具名使用相同规则拆分，可匹配 `group.get_member_info` |
-| `member avatar` | 按空格分词，在工具名、参数名、工具描述和参数描述中搜索 |
-| `member +user` | `+user` 为必需词；名称、参数名或描述均不包含该词的候选会先被排除 |
+| `select:web_agent,info_agent` | Precisely loads multiple tools by canonical name; matches exact spelling in the catalog first, then resolves case-insensitively and deduplicates |
+| `group.get_member_info` | Exact full-name match, prioritized over keyword search |
+| `member_info` | Dots, underscores, and hyphens in keywords split using the same rules as tool names, matching `group.get_member_info` |
+| `member avatar` | Tokenizes by whitespace and searches across tool names, parameter names, tool descriptions, and parameter descriptions |
+| `member +user` | `+user` is a required term; candidates lacking it in name, parameter names, or descriptions are excluded up front |
 
-关键词中的 `.`、`_`、`-` 与工具名索引使用一致的分隔规则，例如 `search_songs` 可以匹配 `music.search_songs`，不会误命中仅在描述中引用该名称的工具。结果按名称命中优先，其次考虑参数名和描述；最终按得分降序、规范名称升序稳定排序。`max_results` 只能缩小配置上限，不能扩大单次加载数量，`select:` 也受同一上限约束。
+Dots (`.`), underscores (`_`), and hyphens (`-`) in keywords follow the same tokenization rules as the tool-name index—for instance, `search_songs` matches `music.search_songs` without falsely hitting tools that merely mention that name in their descriptions. Results prioritize name hits, followed by parameter names and descriptions, and are stably sorted by descending score then ascending canonical name. `max_results` can only narrow the configured upper bound and cannot expand per-search loading; `select:` is subject to the same cap.
 
-工具返回固定 JSON 字段：
+The tool returns fixed JSON fields:
 
-| 字段 | 说明 |
+| Field | Description |
 |---|---|
-| `loaded` | 本次新加载、将在下一轮可见的规范工具名 |
-| `already_loaded` | 已经加载的匹配项，包括 `tool_search` 本身 |
-| `not_found` | 精确选择中不存在的名称，或完全无命中的关键词查询 |
-| `truncated` | 匹配数是否超过本次结果上限 |
-| `total_deferred_tools` | 本次请求最初的延迟工具总数，不是剩余数量 |
+| `loaded` | Canonical tool names newly loaded this call that will become visible in the next round |
+| `already_loaded` | Matching tools that were already loaded, including `tool_search` itself |
+| `not_found` | Names missing from an exact selection, or keyword queries with zero matches |
+| `truncated` | Whether total matches exceeded the per-search result cap |
+| `total_deferred_tools` | Initial total count of deferred tools for this request, not the remaining count |
 
-模型应优先使用目录中的准确名称执行 `select:`，并始终以新一轮实际收到的 tools schema 及名称为准。工具名中的点号可能在发往特定模型服务时编码为配置的分隔符，该映射不改变本地规范名称。
+The model should prefer `select:` with exact names from the catalog, and always treat the actual tools schemas and names received in the new round as authoritative. Dots in tool names may be encoded into a configured separator when sent to certain model providers; that mapping does not alter local canonical names.
 
-## 边界与兼容性
+## Boundaries & Compatibility
 
-- Tool Search 只作用于主 AI；子 Agent 仍使用各自完整且经过白名单过滤的私有工具集。
-- 它不改变工具注册、执行、别名、MCP 连接或 Runtime Tool Invoke API，只改变发给模型的 schema 投影。
-- `prefetch_tools_hide = true` 的工具仅在预取成功后隐藏；抛出异常或返回“未找到”时，本次 `ask()` 不会自动重试预取，并会持续向模型暴露其 schema，允许模型按需调用。为 `false` 时无论预取结果如何都会随首轮工具一起暴露。
-- 如果完整注册表已经存在名为 `tool_search` 的真实工具，该请求记录错误并回退全量工具，且因不生成 `<available_deferred_tools>` 目录而禁用 Tool Search Prompt 规则，避免模型把真实工具误当作虚拟加载器。
-- 当权限过滤后没有延迟工具时，请求直接使用全量可用工具，不额外保留无意义的搜索会话。
-- Chat Completions 与 Responses 使用同一套普通 function tool 逐轮扩展逻辑，不依赖服务商专属 Tool Search 协议。
-- 主 AI 从模型普通文本中兼容恢复工具调用时，仍只接受本轮已经暴露的工具名；延迟工具必须先经 `tool_search` 加载并等到下一轮，文本封包不能绕过 schema 投影。支持格式与失败回退规则见 [模型 API 与兼容层](model-compatibility.md#文本-tool-call-后备解析)。
+- Tool Search applies only to the primary AI; sub-agents continue using their own complete, whitelist-filtered private toolsets.
+- It does not alter tool registration, execution, aliases, MCP connections, or the Runtime Tool Invoke API—only the schema projection sent to the model.
+- Tools with `prefetch_tools_hide = true` are hidden only after prefetch succeeds; if prefetch raises an exception or returns "not found", the current `ask()` does not automatically retry prefetch and continues exposing their schemas to the model so they can be called on demand. When `false`, their schemas are exposed in the first round regardless of prefetch outcome.
+- If a real tool named `tool_search` already exists in the full registry, the request logs an error, falls back to exposing all tools, and disables Tool Search prompt rules by omitting `<available_deferred_tools>` so the model never confuses the real tool with the virtual loader.
+- When no deferred tools remain after permission filtering, the request uses the full set of available tools directly without keeping a pointless search session.
+- Chat Completions and Responses share the same round-by-round ordinary function-tool expansion logic without relying on provider-specific Tool Search protocols.
+- When the primary AI compatibly recovers tool calls from plain model text, it still accepts only tool names already exposed in the current round; deferred tools must first be loaded via `tool_search` and wait for the next round—text wrappers cannot bypass schema projection. Supported formats and fallback rules are documented in [Model API & Compatibility Layer](model-compatibility.md#text-tool-call-fallback-parsing).
 
-## 与 handler 延迟导入的区别
+## Difference from Handler Lazy Importing
 
-两种“延迟加载”发生在不同层：
+These two forms of "lazy loading" operate at different layers:
 
-- 注册表延迟导入：启动时读取 `config.json` 建立本地 schema，首次执行工具时才导入对应 `handler.py`，用于降低启动成本。
-- Tool Search 按需投影：完整 schema 和可执行注册项已存在于本地注册表，但模型初始只看到少量 schema，用于降低 Prompt 与请求体积。
+- Registry lazy importing: Reads `config.json` at startup to build local schemas and imports the corresponding `handler.py` only when a tool is executed for the first time, reducing startup cost.
+- Tool Search on-demand projection: Full schemas and executable registry entries already exist in the local registry, while the model initially sees only a small subset of schemas, reducing prompt and request payload size.
 
-两者可以同时生效。Tool Search 命中某个工具只会让其 schema 在下一轮对模型可见；真正调用该工具时，注册表才按原机制导入并执行 handler。
+Both can be active simultaneously. A Tool Search hit on a tool only makes its schema visible to the model on the next round; only when the tool is actually invoked does the registry import and execute its handler under the existing mechanism.

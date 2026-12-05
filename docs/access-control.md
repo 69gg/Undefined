@@ -1,8 +1,14 @@
-# 访问控制配置说明
+<p align="center">
+  <a href="access-control.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="access-control.zh-CN.md">简体中文</a></sub>
+</p>
 
-本文档说明 `config.toml` 中 `[access]` 的访问控制能力，包括模式开关、群/私聊黑白名单，以及 superadmin 的私聊绕过策略。
+# Access Control Configuration
 
-## 配置项
+This document describes the `[access]` access control settings in `config.toml`, including mode switches, group/private allowlists and blocklists, and superadmin private chat bypass policies.
+
+## Configuration Options
 
 ```toml
 [access]
@@ -18,41 +24,41 @@ superadmin_bypass_allowlist = true
 superadmin_bypass_private_blacklist = false
 ```
 
-## mode 行为
+## `mode` Behavior
 
-| mode | 行为 |
+| mode | Behavior |
 | --- | --- |
-| `off` | 关闭访问控制；不按黑白名单拦截 |
-| `blacklist` | 仅按黑名单拦截：`blocked_group_ids` / `blocked_private_ids` |
-| `allowlist` | 仅按白名单放行：`allowed_group_ids` / `allowed_private_ids` |
+| `off` | Disables access control; no allowlist or blocklist filtering |
+| `blacklist` | Blocks only according to the blocklist: `blocked_group_ids` / `blocked_private_ids` |
+| `allowlist` | Allows only according to the allowlist: `allowed_group_ids` / `allowed_private_ids` |
 
-说明：
-- `mode=blacklist` 时，`allowed_*` 不参与判定。
-- `mode=allowlist` 时，`blocked_*` 不参与判定。
-- `mode=allowlist` 时，群/私聊按各自列表独立生效：
-  - `allowed_group_ids=[]` 表示群聊不限制。
-  - `allowed_private_ids=[]` 表示私聊不限制。
-- 若 `mode` 未配置且已有黑/白名单字段，系统会进入兼容模式（legacy）以保持旧版本行为。建议尽快显式设置 `mode`。
+Notes:
+- When `mode=blacklist`, `allowed_*` fields are not evaluated.
+- When `mode=allowlist`, `blocked_*` fields are not evaluated.
+- When `mode=allowlist`, group and private lists take effect independently:
+  - `allowed_group_ids=[]` means no restriction on group chats.
+  - `allowed_private_ids=[]` means no restriction on private chats.
+- If `mode` is not configured while blocklist/allowlist fields already exist, the system enters legacy compatibility mode to preserve prior behavior. Explicitly setting `mode` as soon as possible is recommended.
 
-## superadmin 私聊绕过
+## Superadmin Private Chat Bypass
 
-仅影响私聊判定，不影响群聊判定：
+Affects only private chat evaluation, not group chat evaluation:
 
 - `superadmin_bypass_allowlist=true`  
-  在 `mode=allowlist` 时，superadmin 可绕过 `allowed_private_ids`。
+  When `mode=allowlist`, superadmins can bypass `allowed_private_ids`.
 - `superadmin_bypass_private_blacklist=true`  
-  在 `mode=blacklist` 时，superadmin 可绕过 `blocked_private_ids`。
+  When `mode=blacklist`, superadmins can bypass `blocked_private_ids`.
 
-## 常见示例
+## Common Examples
 
-### 1) 关闭访问控制
+### 1) Disable Access Control
 
 ```toml
 [access]
 mode = "off"
 ```
 
-### 2) 黑名单模式（屏蔽指定群和私聊）
+### 2) Blacklist Mode (Block Specific Groups and Private Chats)
 
 ```toml
 [access]
@@ -62,7 +68,7 @@ blocked_private_ids = [1122334455]
 superadmin_bypass_private_blacklist = false
 ```
 
-### 3) 白名单模式（只放行指定群和私聊）
+### 3) Allowlist Mode (Allow Only Specific Groups and Private Chats)
 
 ```toml
 [access]
@@ -72,17 +78,17 @@ allowed_private_ids = [1122334455]
 superadmin_bypass_allowlist = true
 ```
 
-## 适用范围
+## Scope
 
-访问控制同时作用于：
-- 入站消息处理（群聊、私聊、拍一拍）
-- 出站消息发送（文本、文件、拍一拍）
-- 工具调用和自动化发送链路
+Access control applies simultaneously to:
+- Inbound message handling (group chats, private chats, pokes)
+- Outbound message delivery (text, files, pokes)
+- Tool calls and automation delivery paths
 
-因此，配置可统一约束“收消息”和“发消息”。
+Therefore, this configuration uniformly governs both receiving and sending messages.
 
-微信 iLink 私聊按其绑定的逻辑 QQ 号参与 `allowed_private_ids` / `blocked_private_ids` 判定。绑定不会绕过名单；若逻辑 QQ 是 superadmin，则继续遵循本页两个 superadmin 绕过开关。未知微信来源会在访问控制和消息处理之前隔离，详见 [微信 iLink 接入](wechat-ilink.md)。
+WeChat iLink private chats participate in `allowed_private_ids` / `blocked_private_ids` evaluation using their bound logical QQ number. Binding does not bypass the lists; if the logical QQ is a superadmin, it continues to follow the two superadmin bypass toggles on this page. Unknown WeChat senders are quarantined before access control and message handling; see [WeChat iLink Integration](wechat-ilink.md).
 
-## 与 Naga 会话策略的关系
+## Relationship to Naga Session Policy
 
-全局 `[access]` 控制机器人整体能否收发消息。Naga 另有独立的会话策略（`[naga].mode` + 群/私聊名单），用于在 Naga 总闸打开后，按群/私聊决定是否启用 NagaAgent 提示词/工具与外部网关（`/naga`、绑定、回调投递）。模式名与本节相同（`off` / `blacklist` / `allowlist`），但 **Naga 的 allowlist 空名单为 fail closed（拒绝全部）**，与本节「空名单不限制」不同；详见 [configuration.md §4.28](configuration.md)。
+Global `[access]` controls whether the bot as a whole can receive and send messages. Naga has a separate session policy (`[naga].mode` + group/private lists) that, once the Naga master switch is enabled, decides per group/private chat whether to enable NagaAgent prompts/tools and external gateway features (`/naga`, bindings, callback delivery). The mode names are the same as in this section (`off` / `blacklist` / `allowlist`), except **an empty Naga allowlist is fail-closed (denies all)**, unlike "empty list means unrestricted" here; see [configuration.md §4.28](configuration.md).

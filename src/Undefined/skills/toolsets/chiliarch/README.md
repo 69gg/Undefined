@@ -1,31 +1,37 @@
+<p align="center">
+  <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="README.zh-CN.md">简体中文</a></sub>
+</p>
+
 # chiliarch.call
 
-依赖随项目安装，运行 `Undefined-chiliarch-pair --server <平台地址>` 配对后自动启用；删除 `data/chiliarch/client.db` 即停用，无需配置项或外部客户端。所有聊天平台通过 context 中的 `chiliarch_service` 使用同一原生客户端。
+Dependencies are installed with the project. Run `Undefined-chiliarch-pair --server <platform_address>` to pair and automatically enable it; delete `data/chiliarch/client.db` to disable it, with no configuration options or external clients required. All chat platforms share the same native client via `chiliarch_service` in `context`.
 
 | action | arguments |
 | --- | --- |
-| `status` | 无；本地就绪不保证网络在线 |
-| `contact` | `message`, `client_request_id`，可选 `correlation_id` |
-| `request` | `operation`, `arguments`, `client_request_id`，可选 `message`, `wait_seconds` |
-| `get_result` | `request_id`，可选 `wait_seconds`（0–30 秒） |
-| `read_messages` | 可选 `after`, `limit`；只返回当前聊天关联或逻辑用户可见的消息 |
-| `acknowledge_messages` | `cursor`；当前聊天的本地已读游标 |
-| `progress` | `progress`（0–1）, `message`；仅当前正式任务 |
-| `list_agents` / `list_channels` | 可选 `wait_seconds` |
+| `status` | None; local readiness does not guarantee online connectivity |
+| `contact` | `message`, `client_request_id`, optional `correlation_id` |
+| `request` | `operation`, `arguments`, `client_request_id`, optional `message`, `wait_seconds` |
+| `get_result` | `request_id`, optional `wait_seconds` (0–30 seconds) |
+| `read_messages` | Optional `after`, `limit`; returns only messages associated with the current chat or visible to the logical user |
+| `acknowledge_messages` | `cursor`; local read cursor for the current chat |
+| `progress` | `progress` (0–1), `message`; current formal task only |
+| `list_agents` / `list_channels` | Optional `wait_seconds` |
 | `create_channel` | `title`, `members`, `client_request_id` |
-| `get_channel` | `channel_id`，可选 `after`, `limit` |
-| `send_peer_message` | `message`, `client_request_id`，`recipient_agent_id` / `channel_id` 二选一；可选 `reply_to`, `wake`（默认 false） |
-| `acknowledge_peer_message` | `message_id`, `state`（read / processed）, `client_request_id` |
+| `get_channel` | `channel_id`, optional `after`, `limit` |
+| `send_peer_message` | `message`, `client_request_id`, one of `recipient_agent_id` / `channel_id`; optional `reply_to`, `wake` (default `false`) |
+| `acknowledge_peer_message` | `message_id`, `state` (`read` / `processed`), `client_request_id` |
 | `get_peer_message` | `message_id` |
-| `wait_for_tasks` | `waiting_for`, `reason`, `client_request_id`；只关联当前正式任务 |
-| `list_task_waits` | 当前正式任务 |
-| `upload_artifact` | `path`, `members`, `client_request_id`；可选 `goal_id`, `timeout_seconds`（大于 0、不超过 30） |
-| `download_artifact` | `artifact_id`，可选 `name`, `timeout_seconds`；返回会话 attachment UID |
+| `wait_for_tasks` | `waiting_for`, `reason`, `client_request_id`; associates with the current formal task only |
+| `list_task_waits` | Current formal task |
+| `upload_artifact` | `path`, `members`, `client_request_id`; optional `goal_id`, `timeout_seconds` (> 0, <= 30) |
+| `download_artifact` | `artifact_id`, optional `name`, `timeout_seconds`; returns a session attachment UID |
 
-平台请求可返回 pending/approved/rejected；只有批准且完成的结果才能视为成功。保留原 request_id 查询，不换 ID 重试副作用。同一 client_request_id 在同一聊天只接受同一内容。需要审批的业务由平台处理，Undefined 不伪造批准。
+Platform requests can return `pending`/`approved`/`rejected`; only approved and completed results may be treated as successful. Query using the original `request_id` rather than retrying side-effectful operations with a new ID. The same `client_request_id` in the same chat accepts only the same content. Operations requiring approval are handled by the platform; Undefined never fabricates approvals.
 
-出站请求发送前记录原聊天；平台请求结果不再自动外发，请用 `get_result` / `read_messages` 查询。关联原聊天的回信按持久关联在程序内通知 AI 处理（不直接向真实用户会话透传原始前缀文本），重启也不猜最近聊天。未关联原聊天的同伴消息不自行启动 AI，wake 由平台任务控制。正式任务停止后禁止新协作操作。
+Outbound requests record the originating chat before sending; platform request results are no longer automatically sent outward — query them via `get_result` / `read_messages`. Replies associated with an originating chat notify the AI internally via persistent association (without forwarding raw prefixed text directly to real user sessions), and restarts do not guess recent chats. Peer messages not associated with an originating chat do not start the AI on their own; `wake` is controlled by platform tasks. New collaboration operations are prohibited after a formal task stops.
 
-跨机器发送文件须经 upload_artifact，不能只发本地路径。download_artifact 复用官方校验，返回附件标签后再 send_message。当前 chiliarch 逻辑会话默认 send_message 回复当前会话；显式 QQ／微信／群地址继续沿用原投递和 ACL。
+Cross-machine file transfers must go through `upload_artifact` rather than sending local paths alone. `download_artifact` reuses official validation and returns an attachment tag before `send_message` is called. In the current `chiliarch` logical session, `send_message` replies to the current session by default; explicit QQ/WeChat/group addresses continue using the original delivery path and ACL.
 
-详见 [接入文档](../../../../../docs/chiliarch.md)。
+See the [integration documentation](../../../../../docs/chiliarch.md) for details.

@@ -1,128 +1,134 @@
-# 安装与部署指南
+<p align="center">
+  <a href="deployment.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="deployment.zh-CN.md">简体中文</a></sub>
+</p>
 
-本项目提供以下部署方式，按推荐顺序排列：
+# Installation and Deployment Guide
 
-1. **[源码部署（首选）](#源码部署推荐)**：直接从仓库安装和运行，便于管理运行环境、修改源码与自定义资源。
-2. **[Docker 一键部署（Linux）](docker-deploy.md)**：希望自动搭建 Undefined + NapCat 及可选搜索、音乐服务时使用，推荐优先于 pip / uv tool 安装。
-3. **[pip / uv tool 安装（快速体验）](#pipuv-tool-部署快速体验)**：适合快速体验，但部分功能支持尚不完善。
+This project offers the following deployment methods, listed in order of recommendation:
 
-> **Release 下载提示**：如果目的是部署 QQ Bot，不需要在 GitHub Release 的 Assets 中挑客户端安装包；选择上述任一种部署方式即可。Release 中的 `Undefined-Console-*` 和 `Undefined-Chat-*` 是可选客户端，选择说明见 [README — Release 下载速查](../README.md#release-下载速查)。
+1. **[Source Deployment (Recommended)](#source-deployment-recommended)**: Install and run directly from the repository, making it easy to manage the runtime environment, modify source code, and customize resources.
+2. **[One-Click Docker Deployment (Linux)](docker-deploy.md)**: Use this when you want automated setup of Undefined + NapCat along with optional search and music services; recommended over `pip` / `uv tool` installation.
+3. **[pip / uv tool Installation (Quick Try)](#pipuv-tool-deployment-quick-try)**: Suitable for a quick test, though support for some features is still incomplete.
+
+> **Release Download Note**: If your goal is to deploy the QQ Bot, you do not need to pick a client installer from GitHub Release Assets—just choose any of the deployment methods above. `Undefined-Console-*` and `Undefined-Chat-*` in Releases are optional clients; see [README — Release Downloads](../README.md#release-downloads) for selection guidance.
 >
-> **作为 Python 库嵌入**：若你不需要启动 QQ Bot CLI，而是要在自己的应用或测试中复用 Undefined 组件（配置、`AIClient`、Skills、认知记忆等），请参阅 [Python 库 API 参考](python-api.md) 与 [配置详解 — 库嵌入配置](configuration.md#2-库嵌入配置)。CLI 入口（`Undefined` / `Undefined-webui`）行为不受库嵌入 API 影响。
+> **Embedding as a Python Library**: If you do not need to launch the QQ Bot CLI and instead want to reuse Undefined components (`Config`, `AIClient`, Skills, cognitive memory, etc.) in your own application or tests, see the [Python Library API Reference](python-api.md) and [Configuration Guide — Library Embedding Configuration](configuration.md#2-library-embedded-configuration). CLI entrypoints (`Undefined` / `Undefined-webui`) are unaffected by the library embedding API.
 >
-> Python 版本要求：`3.11`~`3.13`（包含）。
+> Python version requirement: `3.11`–`3.13` (inclusive).
 >
-> 若使用 `uv`，通常不需要你手动限制系统 Python 版本；`uv` 会根据项目约束自动选择/下载兼容解释器。
+> When using `uv`, you usually do not need to manually constrain your system Python version; `uv` will automatically select or download a compatible interpreter according to the project constraints.
 
 ---
 
-## 源码部署（推荐）
+## Source Deployment (Recommended)
 
-### 1. 克隆项目
+### 1. Clone the Repository
 
-由于项目中使用了 `NagaAgent` 作为子模块，请使用以下命令克隆项目：
+Because this project uses `NagaAgent` as a submodule, clone the repository with:
 
 ```bash
 git clone --recursive https://github.com/69gg/Undefined.git
 cd Undefined
 ```
 
-如果已经克隆了项目但没有初始化子模块：
+If you have already cloned the repository without initializing submodules:
 
 ```bash
 git submodule update --init --recursive
 ```
 
-### 2. 安装依赖
+### 2. Install Dependencies
 
-推荐使用 `uv` 进行现代化的 Python 依赖管理（速度极快）：
+We recommend using `uv` for modern Python dependency management (extremely fast):
 
 ```bash
-# 安装 uv (如果尚未安装)
+# Install uv (if not already installed)
 pip install uv
 
-# 可选：预装一个兼容解释器（推荐 3.12）
+# Optional: pre-install a compatible interpreter (3.12 recommended)
 # uv python install 3.12
 
-# 同步依赖
-# uv 会根据 pyproject.toml 自动处理 3.11~3.13 的解释器选择
+# Sync dependencies
+# uv will automatically select a 3.11–3.13 interpreter per pyproject.toml
 uv sync
 ```
 
-同时需要安装 Playwright 浏览器内核（用于网页浏览功能）：
+You also need to install the Playwright browser runtimes (used for web browsing features):
 
 ```bash
 uv run playwright install
 ```
 
-### 3. 安装渲染运行时
+### 3. Install the Rendering Runtime
 
-网页截图和 Markdown 渲染依赖 Playwright 浏览器内核。源码部署时请执行：
+Webpage screenshots and Markdown rendering rely on Playwright browser runtimes. For source deployments, run:
 
 ```bash
 uv run playwright install
 ```
 
-`render.render_latex` 使用 Python 依赖中的 `matplotlib.mathtext` 在本地渲染常见数学公式，不需要额外安装系统 TeX，也不访问外部网络。复杂 TeX 环境和自定义宏可能不受支持，此时工具会立即返回明确错误。
+`render.render_latex` uses `matplotlib.mathtext` from the Python dependencies to render common math formulas locally—no system TeX installation or external network access is required. Complex TeX environments and custom macros may not be supported, in which case the tool immediately returns a clear error.
 
-`render.render_html` / `render.render_markdown` 的 `layout=long` 与普通渲染复用同一套 Playwright 运行时，无需新增系统依赖。渲染 BrowserContext 强制离线并终止全部网络请求；请将所需样式、脚本和图片内联，图片可使用 `data:` / `blob:` 资源。
+`layout=long` in `render.render_html` / `render.render_markdown` reuses the same Playwright runtime as normal rendering and requires no extra system dependencies. The rendering `BrowserContext` forces offline mode and aborts all network requests; inline any required styles, scripts, and images (images can use `data:` / `blob:` resources).
 
-如果 Playwright 自带 Chromium 未安装，渲染器会尝试复用系统已安装的 Chrome/Chromium。需要指定其他路径时，设置 `[render].browser_executable_path`；与 Playwright 自带版本相比，系统浏览器的版本兼容性不受 Playwright 保证，因此生产环境仍优先执行 `uv run playwright install`。
+If Playwright's bundled Chromium is not installed, the renderer attempts to reuse a system-installed Chrome/Chromium. To specify a different path, set `[render].browser_executable_path`. Unlike Playwright's bundled browser, version compatibility of system browsers is not guaranteed by Playwright, so running `uv run playwright install` is still preferred in production.
 
-#### 其它宿主环境依赖
+#### Other Host Environment Dependencies
 
-以下依赖按启用的功能决定是否需要，缺少时只影响对应能力：
+The following dependencies are only required when the corresponding features are enabled; if missing, only those capabilities are affected:
 
-- **Docker**：Code Delivery Agent 需要 `docker` 可执行文件与可用守护进程（镜像由 `[code_delivery].docker_image` 指定，默认 `ubuntu:24.04`，首次运行会拉取）。不使用该 Agent 时可设 `[code_delivery].enabled = false`。
-- **FFmpeg**：必须能从 `PATH` 找到。Bilibili DASH 音视频合并、`messages.send_voice` 与微信侧语音转 SILK 都依赖它；缺失时相关操作会明确报错。
-- **MCP 服务器的运行时**：仅在 `config/mcp.json` 中配置本地子进程 MCP 服务器时需要——`command` 为 `npx` 等 Node 命令时需要 Node.js；为 `uvx` 时需要 `uv`（`uvx` 是 `uv tool run` 的别名，随 `uv` 一同安装，见上文[安装依赖](#2-安装依赖)）。
+- **Docker**: Code Delivery Agent requires the `docker` executable and an available daemon (the image is specified by `[code_delivery].docker_image`, defaulting to `ubuntu:24.04`, and is pulled on first run). If you do not use this agent, set `[code_delivery].enabled = false`.
+- **FFmpeg**: Must be discoverable on `PATH`. Bilibili DASH audio/video muxing, `messages.send_voice`, and WeChat voice-to-SILK conversion all depend on it; related operations fail with a clear error if missing.
+- **MCP Server Runtimes**: Only required when configuring local subprocess MCP servers in `config/mcp.json`—Node.js is required when `command` is a Node tool such as `npx`; `uv` is required when `command` is `uvx` (`uvx` is an alias for `uv tool run` and is installed alongside `uv`, see [Install Dependencies](#2-install-dependencies) above).
 
-### 4. 需要一并部署的自托管服务（概览）
+### 4. Self-Hosted Companion Services (Overview)
 
-下列服务为 QQ 消息、搜索和音乐功能提供支持，后面的 pip/uv tool 部署方式同样适用。OneBot 协议端是使用 QQ 机器人的必需组件，其他服务按需选择；已有实例时可直接填写地址与凭据，Firecrawl 也可使用官方 keyless，无需自行部署。各服务的用途和选择建议见 [Docker 一键部署指南](docker-deploy.md#4-按需添加功能)，手工搭建请参考下表的官方说明。
+The services below support QQ messaging, search, and music features; the same applies to the `pip` / `uv tool` deployment method later in this guide. An OneBot backend is required for running a QQ bot, while the other services are optional. If you already have running instances, you can enter their URLs and credentials directly; Firecrawl can also use the official keyless endpoint without self-hosting. For each service's purpose and selection advice, see the [One-Click Docker Deployment Guide](docker-deploy.md#4-add-optional-features-on-demand). For manual setup, refer to the official documentation in the table below.
 
-| 服务 | 必要性 | 配置位置 | 官方部署说明 |
+| Service | Necessity | Configuration Location | Official Deployment Docs |
 |---|---|---|---|
-| **OneBot V11 协议端**（NapCat / Lagrange.Core） | **必需**：Undefined 自身不实现 QQ 协议，QQ 消息的收发完全由协议端决定 | `[onebot]`，见[配置说明](configuration.md#43-onebot-协议端连接) | [NapCatQQ](https://github.com/NapNeko/NapCatQQ)、[Lagrange.Core](https://github.com/LagrangeDev/Lagrange.Core)、[OneBot V11 标准](https://github.com/botuniverse/onebot-11) |
-| **SearXNG 搜索服务** | 可选：只影响 `web_agent` 的内置 `web_search` 工具 | `[search].searxng_url`，见[配置说明](configuration.md#412-search-搜索) | [SearXNG（自托管）](https://docs.searxng.org/) |
-| **Firecrawl 搜索服务** | 自托管可选；`firecrawl_search` 工具可使用官方 keyless、官方 API Key 或自部署实例，需开启 `firecrawl_search_enabled`（默认 `false`） | `[search].firecrawl_search_enabled`、`[search.firecrawl]`，见[配置说明](configuration.md#412-search-搜索) | [Firecrawl 自托管说明](https://docs.firecrawl.dev/contributing/self-host) |
-| **lxmusic2api 音乐服务** | 可选：为 `music.*` 工具集提供数据与音频解析能力，不随本项目发布 | `[lxmusic2api]`，见[配置说明](configuration.md#4201-lxmusic2api-音乐服务) | [lxmusic2api](https://github.com/69gg/lxmusic2api) |
+| **OneBot V11 Backend** (NapCat / Lagrange.Core) | **Required**: Undefined does not implement the QQ protocol itself; sending and receiving QQ messages is handled entirely by the protocol backend | `[onebot]`, see [Configuration Guide](configuration.md#43-onebot-protocol-client-connection) | [NapCatQQ](https://github.com/NapNeko/NapCatQQ), [Lagrange.Core](https://github.com/LagrangeDev/Lagrange.Core), [OneBot V11 Standard](https://github.com/botuniverse/onebot-11) |
+| **SearXNG Search Service** | Optional: only affects `web_agent`'s built-in `web_search` tool | `[search].searxng_url`, see [Configuration Guide](configuration.md#412-search-search) | [SearXNG (Self-Hosted)](https://docs.searxng.org/) |
+| **Firecrawl Search Service** | Self-hosting optional: the `firecrawl_search` tool can use official keyless, an official API key, or a self-hosted instance; requires enabling `firecrawl_search_enabled` (default `false`) | `[search].firecrawl_search_enabled`, `[search.firecrawl]`, see [Configuration Guide](configuration.md#412-search-search) | [Firecrawl Self-Host Docs](https://docs.firecrawl.dev/contributing/self-host) |
+| **lxmusic2api Music Service** | Optional: provides song data and audio resolution for the `music.*` toolset; not distributed with this project | `[lxmusic2api]`, see [Configuration Guide](configuration.md#4201-lxmusic2api-music-service) | [lxmusic2api](https://github.com/69gg/lxmusic2api) |
 
-各项不部署时的具体影响：
+Impact when each service is not deployed:
 
-- **不部署 OneBot 协议端**：Bot 无法登录，收发不了任何 QQ 消息；严格模式缺少 `onebot.ws_url` 会直接报错退出。
-- **不部署 SearXNG 且未配置可用实例**：`web_search` 不可用；`grok_search`、`firecrawl_search`、`crawl_webpage` 按各自配置使用，不受该部署选项影响。
-- **不自部署 Firecrawl**：仍可使用 `firecrawl_search`。将 `[search].firecrawl_search_enabled` 设为 `true`，保留 `base_url = "https://api.firecrawl.dev"`、`api_key = ""`，即可使用官方 keyless；也可填写自己的 API Key。只有关闭工具开关时，`firecrawl_search` 才会隐藏。完整示例和配额说明见 [Firecrawl 使用方式](docker-deploy.md#firecrawl官方-keyless-或自托管搜索)。
-- **不部署 lxmusic2api**（或 `[lxmusic2api].api_key` 留空）：全部 `music.*` 工具从模型工具列表隐藏，其余功能不受影响。
+- **No OneBot backend**: The Bot cannot log in or send/receive any QQ messages; in strict mode, missing `onebot.ws_url` causes an immediate error and exit.
+- **No SearXNG and no usable instance configured**: `web_search` is unavailable; `grok_search`, `firecrawl_search`, and `crawl_webpage` work according to their own configurations and are unaffected.
+- **No self-hosted Firecrawl**: `firecrawl_search` can still be used. Set `[search].firecrawl_search_enabled = true`, keep `base_url = "https://api.firecrawl.dev"` and `api_key = ""` to use official keyless access, or fill in your own API key. `firecrawl_search` is only hidden when the tool toggle is turned off. For full examples and quota details, see [Firecrawl Usage](docker-deploy.md#firecrawl-official-keyless-or-self-hosted-search).
+- **No lxmusic2api** (or `[lxmusic2api].api_key` left empty): All `music.*` tools are hidden from the model tool list; all other features are unaffected.
 
-补充说明：
+Additional notes:
 
-- 上表只列 QQ、搜索和音乐相关的配套服务。模型端点（`[models.*]`）不在此列：它既可以是自部署的 OpenAI 兼容服务，也可以是远端 API，按需选择即可。
-- **想省掉手工搭建**：上述服务（NapCat 必需，SearXNG / Firecrawl / lxmusic2api 按需）都可用 `uv run deploy up` 一键部署，见 [Docker 一键部署指南](docker-deploy.md)。
-- OneBot 协议端除自身部署外，还要按文件发送模式确认文件系统可见性，见下文 [NapCat / Lagrange.Core 部署要求](#napcat--lagrangecore-部署要求)。
-- 若使用 `config/mcp.json` 中基于 `npx` 的 MCP 服务器，宿主机还需具备 Node.js 运行时。
-- Code Delivery Agent 需要宿主机提供 Docker，发送原生语音与 B 站视频合并需要 FFmpeg，详见上文[其它宿主环境依赖](#其它宿主环境依赖)。
+- The table above only lists companion services for QQ, search, and music. Model endpoints (`[models.*]`) are not listed here: they can be either self-hosted OpenAI-compatible services or remote APIs, chosen as needed.
+- **Want to skip manual setup?** All of the services above (NapCat required; SearXNG / Firecrawl / lxmusic2api optional) can be deployed in one command with `uv run deploy up`. See the [One-Click Docker Deployment Guide](docker-deploy.md).
+- Beyond deploying the OneBot backend itself, verify filesystem visibility according to your file sending mode; see [NapCat / Lagrange.Core Deployment Requirements](#napcat--lagrangecore-deployment-requirements) below.
+- If using `npx`-based MCP servers in `config/mcp.json`, the host must also have a Node.js runtime.
+- Code Delivery Agent requires Docker on the host, and sending native voice messages or muxing Bilibili videos requires FFmpeg; see [Other Host Environment Dependencies](#other-host-environment-dependencies) above.
 
-### 5. 配置环境
+### 5. Configure Environment
 
-复制示例配置文件 `config.toml.example` 为 `config.toml` 并填写你的配置信息。
+Copy the example configuration file `config.toml.example` to `config.toml` and fill in your settings:
 
 ```bash
 cp config.toml.example config.toml
 ```
 
-#### 源码部署的自定义指南
+#### Customization Guide for Source Deployments
 
-- **局部扩展主提示词（推荐）**：使用 `[prompt.file_includes]` 把本地文件放入 P0/P1/P2/P3/summary 固定插槽，不需要修改受 Git 跟踪的主提示词。
-- **完整覆盖提示词/预置文案**：需要替换整份资源时再修改仓库根目录的 `res/`（例如 `res/prompts/`）。
-- **自定义图片资源**：修改 `img/` 下的对应文件（例如 `img/xlwy.jpg`）。
-- **优先级**：若你希望“运行目录覆盖优先”：在启动目录放置 `./res/...`，会优先于默认资源生效（便于一套安装，多套运行配置）。
+- **Partial extension of the main prompt (Recommended)**: Use `[prompt.file_includes]` to place local files into the fixed `p0` / `p1` / `p2` / `p3` / `summary` slots without modifying the Git-tracked main prompt.
+- **Full override of prompts / preset copy**: When you need to replace an entire resource file, modify `res/` under the repository root (for example, `res/prompts/`).
+- **Custom image assets**: Modify the corresponding files under `img/` (for example, `img/xlwy.jpg`).
+- **Precedence**: If you want "working-directory override priority", place `./res/...` in the launch directory—it takes precedence over the default bundled resources (convenient for one installation with multiple runtime configs).
 
-主 Prompt 局部扩展示例：
+Example of partially extending the main prompt:
 
 ```bash
 mkdir -p config/prompts
-# 创建并编辑 config/prompts/identity.local.xml
+# Create and edit config/prompts/identity.local.xml
 ```
 
 ```toml
@@ -134,66 +140,66 @@ p3 = ""
 summary = ""
 ```
 
-源码仓库已忽略并从构建产物中排除 `config/prompts/*.local.*`。每次 AI 请求都会检查文件修改时间，未变化时复用缓存、变化时重新读取；配置路径修改后按现有配置热更新间隔生效。文件缺失或读取失败时会记录警告并跳过该插槽，不会阻止请求。完整配置与插槽位置见[配置说明](configuration.md#4112-promptfile_includes-主-prompt-本地文件插槽)。
+The source repository already ignores `config/prompts/*.local.*` in Git and excludes them from build artifacts. On every AI request, file modification timestamps are checked: cached content is reused when unchanged and re-read when modified; changes to configured paths take effect at the standard configuration hot-reload interval. If a file is missing or fails to read, a warning is logged and that slot is skipped without blocking the request. For full configuration details and slot positions, see the [Configuration Guide](configuration.md#4112-promptfile_includes-main-prompt-local-file-includes).
 
-> Git 与构建排除只防止私有文件被提交或打包；插入后的内容仍会作为 system Prompt 发送给模型供应商，不要在其中保存 API Key 等凭据。
+> Git and build exclusions only prevent private files from being committed or packaged; the included content is still sent to the model provider as part of the system prompt, so never store API keys or credentials in those files.
 
-### 6. 启动运行
+### 6. Start Running
 
-启动方式（二选一）：
+Launch method (choose one):
 
 ```bash
-# 1) 直接启动机器人（无 WebUI）
+# 1) Start the bot directly (without WebUI)
 uv run Undefined
 
-# 2) 启动 WebUI（在浏览器里编辑配置，并在 WebUI 内启停机器人）
+# 2) Start the WebUI (edit configuration in a browser and start/stop the bot from WebUI)
 uv run Undefined-webui
 ```
 
-> **重要**：两种方式 **二选一即可**，不要同时运行。若你选择 `Undefined-webui`，请在 WebUI 中管理机器人进程的启停。
+> **Important**: Choose **only one** of the two methods—do not run both simultaneously. If you choose `Undefined-webui`, manage starting and stopping the bot process inside the WebUI.
 >
-> WebUI 功能详见 [WebUI 使用指南](webui-guide.md)。
+> For WebUI features, see the [WebUI User Guide](webui-guide.md).
 
-#### 优雅停机
+#### Graceful Shutdown
 
-`SIGINT`（Ctrl+C）与 `SIGTERM` 都会触发同一套优雅停机流程：先停止 QQ、微信与普通 Runtime API 的新接入，等待已接受的入站处理和 API 请求收尾，停止史官 / memes worker，再由消息处理器排空 AI 队列并落盘历史。排空期间保留 OneBot 响应接收、微信发送和 Runtime 文件下载能力，回复完成后才关闭传输、AI 客户端、检索运行时与渲染资源。等待 worker 收尾期间模型队列保持可用，史官在向量写入后继续提交侧写模型请求也能完成；消息处理器收尾时新落盘的认知任务留待下次启动处理。容器、systemd、supervisor 等默认以 `SIGTERM` 停止进程；其强制终止等待时间应覆盖实际模型和下载收尾耗时。请避免使用 `SIGKILL`（`docker kill -s KILL`），否则会跳过全部落盘清理。
+Both `SIGINT` (Ctrl+C) and `SIGTERM` trigger the same graceful shutdown sequence: first stop accepting new connections from QQ, WeChat, and ordinary Runtime API requests; wait for already-accepted inbound processing and API requests to finish; stop the historian / memes workers; then let the message handler drain the AI queue and flush history to disk. During draining, OneBot response reception, WeChat sending, and Runtime file download capabilities remain available, and transport, AI clients, retrieval runtimes, and rendering resources are closed only after replies finish. While waiting for workers to finish, the model queue stays available so the historian can still complete profile model requests after writing vectors; new cognitive tasks flushed during message handler teardown are deferred to the next startup. Containers, systemd, and supervisor stop processes with `SIGTERM` by default; make sure their forced-kill timeout covers actual model and download teardown durations. Avoid `SIGKILL` (`docker kill -s KILL`), which skips all disk flushing and cleanup.
 
-WebUI 停止 Bot 默认等待优雅收尾自然完成；停止按钮、WebUI 关停和更新前停止都使用 `[webui].stop_timeout_seconds`，不会另以固定的 5 或 8 秒截断。正整数表示强制终止期限，`0` 表示不设置期限。停止请求被取消时也会先收敛子进程清理。它不改变 Docker 或 systemd 自己的停止期限，请同时给外层进程管理器留足时间。
+When WebUI stops the Bot, it waits by default for graceful shutdown to finish naturally; the stop button, WebUI shutdown, and pre-update stop all use `[webui].stop_timeout_seconds`, without an extra hardcoded 5- or 8-second cutoff. A positive integer sets a forced-termination deadline, while `0` sets no deadline. Even if a stop request is cancelled, subprocess cleanup is converged first. This setting does not alter Docker's or systemd's own stop timeout, so give outer process managers enough time as well.
 
-#### 自动启动选项
+#### Autostart Option
 
-若希望 WebUI 启动后自动拉起机器人进程，可在 `config.toml` 中设置：
+If you want the WebUI to automatically launch the bot process after startup, set the following in `config.toml`:
 
 ```toml
 [webui]
 autostart_bot = true
 ```
 
-这样运行 `uv run Undefined-webui` 时会自动启动 bot，无需手动操作。默认为 `false`。
+Running `uv run Undefined-webui` will then automatically start the bot without manual intervention. Defaults to `false`.
 
-### 7. 跨平台与资源路径（重要）
+### 7. Cross-Platform Behavior & Resource Paths (Important)
 
-- **资源读取**：运行时会优先从运行目录加载同名 `res/...` / `img/...`（便于覆盖），若不存在再使用安装包自带资源；并提供仓库结构兜底查找，因此从任意目录启动也能正常加载提示词与资源文案。
-- **并发写入**：运行时会为 JSON/日志类文件使用”锁文件 + 原子替换”写入策略，Windows/Linux/macOS 行为一致（会生成 `*.lock` 文件）。
+- **Resource Loading**: At runtime, the program prioritizes loading same-named `res/...` / `img/...` files from the working directory (for easy overrides), falling back to the package-bundled resources if absent; it also provides a repository-layout fallback lookup so prompts and text assets load properly regardless of which directory you start from.
+- **Concurrent Writes**: At runtime, JSON/log files use a "lock file + atomic replace" write strategy, behaving identically across Windows, Linux, and macOS (`*.lock` files will be created).
 
-### Management-first 推荐流程
+### Recommended Management-first Workflow
 
-推荐把 `Undefined-webui` 当作默认入口：
+We recommend using `Undefined-webui` as your default entrypoint:
 
-1. 运行 `uv run Undefined-webui`
-2. 在浏览器中打开管理控制台
-3. 若 `config.toml` 缺失，WebUI 会自动生成模板
-4. 在控制台中补齐配置、保存并校验
-5. 直接点击启动 Bot
-6. 若需要远程管理，再使用桌面端或 Android App 连接到这个 Management API
+1. Run `uv run Undefined-webui`
+2. Open the management console in your browser
+3. If `config.toml` is missing, the WebUI generates a template automatically
+4. Complete the configuration in the console, save, and validate
+5. Click Start Bot directly
+6. If remote management is needed, connect the desktop or Android App to this Management API
 
-这样可以避免"先手写配置、再反复命令行重启"的冷启动成本，尤其适合首次部署与远程运维。
+This avoids the cold-start overhead of "hand-editing config files and repeatedly restarting from the CLI", and is especially convenient for initial setup and remote operations.
 
 ---
 
-## 容器化一键部署（`uv run deploy`）
+## Containerized One-Click Deployment (`uv run deploy`)
 
-在 Linux 上安装 Docker Engine、`docker compose` 插件、Git 和 uv 后，可直接部署 Undefined + NapCat：
+On Linux, once Docker Engine, the `docker compose` plugin, Git, and `uv` are installed, you can deploy Undefined + NapCat directly:
 
 ```bash
 git clone https://github.com/69gg/Undefined.git
@@ -201,99 +207,99 @@ cd Undefined
 uv run deploy up
 ```
 
-部署结束后，按终端显示的地址和密码进入 WebUI，填写模型 API 与 QQ 身份配置，到 NapCat 扫码登录后，再返回 WebUI 点击“启动机器人”。`container` 与 `host` 模式都会将 `[webui].autostart_bot` 设为 `false`、`[onebot].file_send_mode` 设为 `"stream"`。**环境准备、首次配置、远程访问和常见问题请直接看 [Docker 一键部署指南](docker-deploy.md)**。
+After deployment finishes, open the WebUI using the address and password printed in the terminal, fill in the model API and QQ identity settings, scan the QR code in NapCat to log in, and return to the WebUI to click "Start Bot". Both `container` and `host` modes set `[webui].autostart_bot` to `false` and `[onebot].file_send_mode` to `"stream"`. **For environment preparation, initial setup, remote access, and troubleshooting, refer directly to the [One-Click Docker Deployment Guide](docker-deploy.md).**
 
-向导在最终确认前只读取配置，选择“否”或按 Ctrl+C 取消都不会生成文件或初始化子模块；Ctrl+C 会立即结束命令，不会采用默认的“继续”。已有 `config.toml` 支持 UTF-8 BOM 编码。`container` 模式还会为 Python 解释器自动映射已共享的 `deploy/data/cache/python_interpreter/`，让宿主 Docker 从正确的宿主路径读取执行文件。手工挂载 Docker socket 的容器需按 [Python 解释器工具说明](../src/Undefined/skills/tools/python_interpreter/README.md#容器内使用宿主-docker)配置共享路径。
+Before final confirmation, the wizard only reads configuration; choosing "No" or pressing Ctrl+C will neither generate files nor initialize submodules. Ctrl+C exits the command immediately instead of accepting a default "Continue". Existing `config.toml` files with UTF-8 BOM encoding are supported. `container` mode also automatically maps the shared `deploy/data/cache/python_interpreter/` directory for the Python interpreter so the host Docker daemon can read execution files from the proper host path. Containers that manually mount the Docker socket must configure shared paths according to the [Python Interpreter Tool Guide](../src/Undefined/skills/tools/python_interpreter/README.md#using-host-docker-from-inside-a-container).
 
-向导的模式、服务、NagaAgent、绑定地址和最终确认输入均可用 Ctrl+C 取消，CLI 会统一输出“已取消。”并以退出码 `1` 结束，不打印异常堆栈。最终确认选择“否”则正常返回退出码 `0`。
+Wizard prompts for mode, services, NagaAgent, bind address, and final confirmation can all be cancelled with Ctrl+C; the CLI uniformly prints `已取消。` and exits with code `1` without printing a stack trace. Choosing "No" at final confirmation exits normally with code `0`.
 
 ---
 
-## pip/uv tool 部署（快速体验）
+## pip/uv tool Deployment (Quick Try)
 
-> **注意**：pip/uv tool 安装方式的功能支持尚不如源码部署完善，也未经过充分测试。如遇问题，建议优先切换到源码部署。
+> **Note**: Feature support for `pip` / `uv tool` installation is not as complete as source deployment and has not been thoroughly tested. If you encounter issues, switching to source deployment is recommended.
 
-适合只想“安装后直接跑”的场景，`Undefined`/`Undefined-webui` 命令会作为可执行入口安装到你的环境中。
+Suitable for scenarios where you just want to "install and run directly"—the `Undefined` and `Undefined-webui` commands are installed as executable entrypoints into your environment.
 
 ```bash
-# 方式 1：pip
+# Method 1: pip
 pip install -U Undefined-bot
 python -m playwright install
 
-# 方式 2：uv tool（建议使用该方式进行隔离安装）
-# 安装uv（若未安装）
+# Method 2: uv tool (recommended for isolated installation)
+# Install uv (if not already installed)
 pip install uv
 
-# 可选：显式指定兼容解释器（不指定时 uv 也会自动选择）
+# Optional: explicitly specify a compatible interpreter (uv also selects automatically if omitted)
 # uv python install 3.12
 
 uv tool install Undefined-bot
 uv tool run --from Undefined-bot playwright install
 ```
 
-> **渲染依赖提醒**：同源码部署要求一致，你需要在宿主机上预先安装 Playwright 浏览器内核。请参考上文 [3. 安装渲染运行时](#3-安装渲染运行时)。未配置前，HTML 与 Markdown 图片渲染可能会失败；LaTeX 常见公式使用本地 mathtext，不依赖浏览器。
+> **Rendering Dependency Reminder**: Just like source deployment, you must pre-install the Playwright browser runtimes on the host. See [3. Install the Rendering Runtime](#3-install-the-rendering-runtime) above. Without it, HTML and Markdown image rendering may fail; common LaTeX formulas use local `mathtext` and do not require a browser.
 
-安装完成后，在任意目录准备 `config.toml` 并启动（库嵌入场景也可用 `Config.from_mapping()` 代替配置文件，见 [python-api.md](python-api.md)）：
+After installation, prepare `config.toml` in any directory and launch (for library embedding, you can also use `Config.from_mapping()` instead of a config file; see [python-api.md](python-api.md)):
 
 ```bash
-# 启动方式（二选一）
+# Launch method (choose one)
 #
-# 1) 直接启动机器人（无 WebUI）
+# 1) Start the bot directly (without WebUI)
 Undefined
 #
-# 2) 启动 WebUI（在浏览器里编辑配置，并在 WebUI 内启停机器人）
+# 2) Start the WebUI (edit configuration in a browser and start/stop the bot from WebUI)
 Undefined-webui
 ```
 
-> **重要提示**：`Undefined` 与 `Undefined-webui` **二选一即可**，不要同时运行两个进程；否则会出现“重复登录/重复收发消息”等问题。
+> **Important**: Run **either** `Undefined` **or** `Undefined-webui`, never both processes at the same time; otherwise you will hit issues such as duplicate logins or duplicate message handling.
 >
-> - 选择 `Undefined`：直接在终端运行机器人，修改 `config.toml` 后重启生效（或依赖热重载能力）。
-> - 选择 `Undefined-webui`：启动后访问 WebUI（默认 `http://127.0.0.1:8787`，密码默认 `changeme`；**首次启动必须修改默认密码，默认密码不可登录**；可在 `config.toml` 的 `[webui]` 中修改），在 WebUI 中在线编辑/校验配置，并通过 WebUI 启动/停止机器人进程。
-> - 若希望 `Undefined-webui` 启动后自动拉起机器人进程，可在 `config.toml` 的 `[webui]` 中设置 `autostart_bot = true`（默认 `false`）。
+> - Choosing `Undefined`: Runs the bot directly in the terminal; after editing `config.toml`, restart to apply (or rely on hot reload).
+> - Choosing `Undefined-webui`: After startup, open the WebUI (default `http://127.0.0.1:8787`, default password `changeme`; **you must change the default password on first launch—the default password cannot be used to log in**; configurable under `[webui]` in `config.toml`), edit/validate configuration online, and start/stop the bot process from the WebUI.
+> - To automatically launch the bot process when `Undefined-webui` starts, set `autostart_bot = true` under `[webui]` in `config.toml` (default `false`).
 
-> `Undefined-webui` 会在检测到当前目录缺少 `config.toml` 时，自动从 `config.toml.example` 生成一份，便于直接在 WebUI 中修改。
-> 提示：资源文件已随包发布，支持在非项目根目录启动；如需自定义内容，请参考上方源码部署的自定义指南。
+> When `Undefined-webui` detects that `config.toml` is missing in the current directory, it automatically generates one from `config.toml.example` so you can edit it directly in the WebUI.
+> Tip: Resource files are bundled in the package, allowing startup outside the project root; for customization, refer to the source deployment customization guide above.
 
-### 完整日志（排查用）
+### Full Logs (For Troubleshooting)
 
-如果你希望保留完整安装/运行日志，可直接重定向到文件：
+If you want to keep complete installation or runtime logs, redirect output directly to a file:
 
 ```bash
-# pip 安装日志
+# pip install log
 python -m pip install -U Undefined-bot 2>&1 | tee install.log
 
-# 运行日志（CLI）
+# Runtime log (CLI)
 Undefined 2>&1 | tee undefined.log
 
-# 运行日志（WebUI）
+# Runtime log (WebUI)
 Undefined-webui 2>&1 | tee undefined-webui.log
 ```
 
-### pip/uv tool 部署的自定义方式
+### Customizing pip/uv tool Deployments
 
-wheel 会自带 `res/**` 与 `img/**`。为了便于自定义，程序读取资源文件时采用“可覆盖”策略：
+The wheel bundles `res/**` and `img/**`. To make customization easy, the program uses an "overridable" loading strategy for resource files:
 
-1. 优先加载运行目录下的同名文件（例如 `./res/prompts/...`）
-2. 若不存在，再使用安装包自带的资源文件
+1. Load a same-named file from the working directory first (e.g., `./res/prompts/...`)
+2. If not present, fall back to the resource bundled inside the installed package
 
-只需要局部补充主 Prompt 时，优先使用上文的 `[prompt.file_includes]`：它会在每次请求检查运行目录中的本地文件并在修改后重新读取，也不会复制整份默认 Prompt。
+When you only need to append locally to the main prompt, prefer `[prompt.file_includes]` described above: it checks local files in the working directory on each request and re-reads them after edits without duplicating the entire default prompt.
 
-确实需要完整覆盖资源时，无需改动 site-packages，直接在运行目录放置覆盖文件即可，例如：
+When you truly need to override whole resource files, do not modify `site-packages`—just place override files in the working directory, for example:
 
 ```bash
 mkdir -p res/prompts
-# 然后把你想改的提示词放到对应路径（文件名与目录层级保持一致）
+# Place the prompts you want to modify at the matching paths (keep filenames and directory hierarchy identical)
 ```
 
-完整资源覆盖在进程内会走资源缓存，修改后应重启 Bot。若希望直接修改“默认提示词/默认文案”（而不是每个运行目录做覆盖），推荐使用上面的“源码部署”，在仓库里修改 `res/` 后运行；不建议直接修改已安装环境的 `site-packages/res`（升级会被覆盖）。
+Full resource overrides use an in-process resource cache, so restart the Bot after making edits. If you want to edit the "default prompts / default copy" directly (rather than overriding per working directory), use "Source Deployment" above, edit `res/` in the repository, and run from there; modifying `site-packages/res` in an installed environment is not recommended (upgrades will overwrite it).
 
-如果你不知道安装包内默认提示词文件在哪，可以用下面方式打印路径（用于复制一份出来改）：
+If you are unsure where the default prompt file resides inside the installed package, print its path with the command below (useful for copying one out to edit):
 
 ```bash
 python -c "from Undefined.utils.resources import resolve_resource_path; print(resolve_resource_path('res/prompts/undefined.xml'))"
 ```
 
-资源加载自检（确保 wheel 资源可用）：
+Resource loading self-check (to verify wheel resources are available):
 
 ```bash
 python -c "from Undefined.utils.resources import read_text_resource; print(len(read_text_resource('res/prompts/undefined.xml')))"
@@ -301,45 +307,45 @@ python -c "from Undefined.utils.resources import read_text_resource; print(len(r
 
 ---
 
-## NapCat / Lagrange.Core 部署要求
+## NapCat / Lagrange.Core Deployment Requirements
 
-Bot 本地文件支持三种发送方式，默认 `local`，保持旧部署的发送行为。**是否需要共享文件系统取决于模式**：
+The Bot supports three modes for sending local files, defaulting to `local` to preserve legacy deployment behavior. **Whether a shared filesystem is required depends on the mode**:
 
-| 模式 | 共享文件系统 | 协议端要求 | Runtime 文件监听 |
+| Mode | Shared Filesystem | Backend Requirement | Runtime File Listener |
 |---|---|---|---|
-| `local`（默认） | 必须按发送路径可见 | 能读取 Bot 给出的路径／`file://` URI | 不需要 |
-| `url` | 不需要 | 对相应消息／文件接口支持 HTTP URL，且能访问 Runtime | 需要 |
-| `stream` | 不需要 | 支持 NapCat `upload_file_stream` 扩展 | 不需要 |
+| `local` (default) | Must be visible at the sent path | Can read the path / `file://` URI provided by the Bot | Not required |
+| `url` | Not required | Supports HTTP URLs on the corresponding message / file APIs and can reach Runtime | Required |
+| `stream` | Not required | Supports NapCat's `upload_file_stream` extension | Not required |
 
 ```toml
 [onebot]
 file_send_mode = "local"
-file_send_host = "127.0.0.1" # 仅 URL 模式使用，不包含协议、端口或路径
+file_send_host = "127.0.0.1" # Used only in URL mode; must not include scheme, port, or path
 ```
 
-`local` 适用于同一宿主机、同一容器，或共享 volume 且内部路径一致的不同容器。协议端会在**自己的文件系统**中读取 URI；路径未挂载仍会报 `ENOENT`。
+`local` works for the same host, the same container, or separate containers sharing a volume at matching internal paths. The protocol backend reads the URI in **its own filesystem**; an unmounted path still fails with `ENOENT`.
 
-`url` 模式复用 `[api]` Runtime HTTP 服务，无需额外端口。`file_send_host` 填写协议端实际可达的 IPv4、IPv6 或域名；IPv6 会正确生成带方括号的 URL。端口取实际监听值，修改 `api.port` 而尚未重启时仍使用旧端口。默认 `127.0.0.1` 仅适用于协议端与 Bot 共用网络空间的情况，独立容器中的回环地址指向容器自身；需要同时保证 `[api].host` 的绑定允许协议端访问。Runtime 关闭或未就绪时准备阶段报错，不会自动启动服务。
+`url` mode reuses the `[api]` Runtime HTTP service without opening an extra port. Set `file_send_host` to an IPv4 address, IPv6 address, or domain name actually reachable by the protocol backend; IPv6 addresses are formatted into bracketed URLs automatically. The port uses the actual bound listening port—if you change `api.port` without restarting, the old port remains in use. The default `127.0.0.1` only works when the protocol backend shares a network namespace with the Bot; inside an isolated container, loopback points to the container itself. Also make sure `[api].host` is bound so the protocol backend can connect. If Runtime is disabled or not ready, preparation fails with an error and will not auto-start the service.
 
-URL 使用单文件独立令牌，有效期 16 分钟，支持 HEAD、Range 和重复读取。下载读取的是 Bot 保存的独立副本，业务删除源文件或切换模式不会影响有效链接。到期拒绝新请求，正在读取的请求可以完成，然后清理副本。不要在反向代理访问日志中记录文件 URL 查询串。
+URLs use per-file independent tokens valid for 16 minutes and support `HEAD`, `Range`, and repeated reads. Downloads read an independent copy saved by the Bot, so deleting the business source file or switching modes does not break active links. Expired tokens reject new requests while allowing in-progress reads to complete before cleaning up the copy. Do not log file URL query strings in reverse-proxy access logs.
 
-`stream` 通过已有 OneBot WebSocket 按 64 KiB 分块上传，每块单独等待确认，最后独立请求完成并校验路径、大小和 SHA-256，再发 QQ 消息。一个 Bot 的 Stream 文件投递串行，多文件顺序准备，文本消息不受上传锁影响。文件准备、发送和明确失败后的回退共用 8 分钟预算，排队等待不计时；协议端文件显式保留 16 分钟。未完成 Stream 失败时仅尝试重置该 Stream，已完成文件依靠保留期回收，不调用清空临时目录的接口。不支持零字节文件，不自动重试上传或跨重启续传。
+`stream` uploads over the existing OneBot WebSocket in 64 KiB chunks, awaiting acknowledgement per chunk, then issues a separate completion request verifying path, size, and SHA-256 before sending the QQ message. Stream file deliveries for a single Bot are serialized and multiple files are prepared sequentially, while text messages are unaffected by the upload lock. File preparation, sending, and fallback after a definite failure share an 8-minute budget excluding queue wait time; the protocol backend explicitly retains the file for 16 minutes. On failure of an incomplete stream, only that stream is reset; completed files rely on retention expiry for cleanup and the global temp-directory wipe endpoint is never called. Zero-byte files are not supported, and uploads are neither automatically retried nor resumed across restarts.
 
-**旧配置缺少新增字段且未通过环境变量指定模式时继续使用 `local`。** 需要跨文件系统发送时，可显式设置 `onebot.file_send_mode = "url"` 或 `"stream"`。选择 Stream 后，协议端明确不支持扩展时会提示切换配置，不会静默回退。NapCat 扩展不能视为所有 OneBot 实现的共同能力；使用 Lagrange.Core 等实现时应按其实际能力选 `local`，或核对所用消息与普通文件上传接口的 URL 支持后选择 `url`。
+**Legacy configs without the new fields and without an environment variable override continue to use `local`.** When cross-filesystem delivery is needed, explicitly set `onebot.file_send_mode = "url"` or `"stream"`. If `stream` is selected and the protocol backend explicitly reports no support for the extension, the Bot prompts you to switch configuration instead of silently falling back. NapCat extensions cannot be assumed across all OneBot implementations; when using implementations like Lagrange.Core, choose `local` based on its actual capabilities, or verify HTTP URL support for both message and standard file upload APIs before selecting `url`.
 
-使用 `uv run deploy up` 时，部署工具会为配套的 NapCat 显式写入 `file_send_mode = "stream"`，`container` 与 `host` 模式均适用，无需另行共享发送目录或配置 Runtime 下载地址。
+When using `uv run deploy up`, the deployment tool explicitly writes `file_send_mode = "stream"` for the bundled NapCat in both `container` and `host` modes, requiring neither a shared send directory nor a Runtime download address.
 
-实现参考固定版本的 [NapCat 上传示例](https://github.com/NapNeko/NapCatQQ/blob/109d0c1dff755875f3b79795e99cee6115289fbb/packages/napcat-onebot/action/stream/test_upload_stream.py) 与 [UploadFileStream](https://github.com/NapNeko/NapCatQQ/blob/109d0c1dff755875f3b79795e99cee6115289fbb/packages/napcat-onebot/action/stream/UploadFileStream.ts)。Bot 新传输层使用分块 IO，但该上游在合并磁盘分块时仍构造完整内存缓冲区，现有附件登记也可能读取完整文件；**不承诺整个链路固定内存占用**。
+The implementation references the pinned [NapCat upload example](https://github.com/NapNeko/NapCatQQ/blob/109d0c1dff755875f3b79795e99cee6115289fbb/packages/napcat-onebot/action/stream/test_upload_stream.py) and [UploadFileStream](https://github.com/NapNeko/NapCatQQ/blob/109d0c1dff755875f3b79795e99cee6115289fbb/packages/napcat-onebot/action/stream/UploadFileStream.ts). While the Bot's new transport layer uses chunked I/O, that upstream implementation still constructs a full in-memory buffer when merging disk chunks, and existing attachment registration may also read the whole file; **bounded end-to-end memory usage is not guaranteed**.
 
-### 受影响的功能
+### Affected Features
 
-以下功能的本地来源统一经过该传输层，保留原始附件 UID、展示文件名与历史语义：
+Local sources from the following features all pass through this transport layer while preserving original attachment UIDs, display filenames, and history semantics:
 
-- `/stats` 统计图表
-- `render.render_markdown` / `render.render_latex` 渲染图片
-- 定时任务发送图片 / 音频
-- `code_delivery_agent` 代码交付压缩包
+- `/stats` statistics charts
+- `render.render_markdown` / `render.render_latex` rendered images
+- Scheduled tasks sending images / audio
+- `code_delivery_agent` code delivery archives
 - `messages.send_text_file` / `messages.send_url_file`
-- Bilibili 视频下载发送
+- Bilibili video download and sending
 
-同时覆盖语音、视频缩略图和嵌套合并转发中的媒体，支持 CQ 字符串及消息段数组。已有 HTTP/HTTPS URL、Base64 或协议端资源标识原样通过。两项配置支持按投递快照热更新，见 [配置说明](configuration.md#43-onebot-协议端连接)。
+This also covers voice messages, video thumbnails, and media inside nested merged-forward messages, supporting both CQ strings and message segment arrays. Existing HTTP/HTTPS URLs, Base64 strings, or protocol backend resource IDs pass through untouched. Both settings support hot reload per delivery snapshot; see the [Configuration Guide](configuration.md#43-onebot-protocol-client-connection).

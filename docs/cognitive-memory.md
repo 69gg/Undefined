@@ -1,36 +1,42 @@
-# 认知记忆系统
+<p align="center">
+  <a href="cognitive-memory.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="cognitive-memory.zh-CN.md">简体中文</a></sub>
+</p>
 
-## 概述
+# Cognitive Memory System
 
-认知记忆系统是 Undefined 的三层分层记忆架构，模拟人类记忆机制：
+## Overview
 
-- **短期记忆**（`end.memo`）：每轮对话结束自动记录便签备忘，最近 N 条始终注入，保持短期连续性，零配置开箱即用。若本轮由 MessageBatcher 合并多条消息，memo 应概括整个当前输入批次的处理结果。
-- **认知记忆**（`end.observations` + `cognitive.*`）：核心层，AI 在每轮对话中只观察当前输入批次，提取**写实**新观察（用户/群聊/第三方实质事实及有价值的自身行为）。`observations` 不要求与 bot 相关，也不要求长期稳定，但必须值得日后检索；宁缺毋滥，无实质事实时用空数组，禁止硬凑流程决策、否定清单、元评论或闲聊碎碎念。用户中心观察须写成 `QQ号<sender_id>（昵称<name>）`，保留稳定数字标识。历史消息、认知记忆、侧写和最近消息参考只能用于消歧，不能作为新事实来源。后台史官会异步改写为绝对化事件并存入 ChromaDB 向量库，支持语义检索；当对话中出现可沉淀为稳定画像的新信息（偏好、身份、习惯等）时，史官自动合并更新 Markdown 侧写文件，下次对话时注入 prompt。
-- **置顶备忘录**（`memory.*`）：AI 自身的置顶提醒（自我约束、待办事项，如"用户要求以后用英文回复"），每轮固定注入，支持增删改查。注意：用户事实（偏好、身份、习惯等）不应写入此层，一律通过 `end.observations` 写入认知记忆。
+The Cognitive Memory System is Undefined's three-tier hierarchical memory architecture, modeled after human memory mechanisms:
 
-三层记忆都只为当前请求提供背景、默认偏好和消歧信息，不能独立构成本轮可执行指令，也不能覆盖当前输入批次。适用于当前会话且不与当前输入冲突的本人表达偏好、理解当前话题所需的事实背景，可作为只读参考，无需用户每轮重新声明；不因此主动提及他人信息或引入跨会话隐私。任务目标、收件人、发送地址、工具参数和输出位置始终以当前输入及当前会话元数据为准；当前消息没有明确指定跨会话目标时，默认回复或发送到当前会话，不得从记忆、旧自动化任务或历史工具调用中继承其他地址。恢复旧任务、沿用历史操作方案或关键参数，仍需当前输入明确要求并能消歧。当前输入优先指本轮真实意图与明确要求，不表示玩笑、引用和角色台词自动属实；人物事实仍须先判断语境与依据。
+- **Short-term memory** (`end.memo`): Automatically records sticky-note memos at the end of each conversation turn. The most recent N entries are always injected to maintain short-term continuity with zero configuration out of the box. When multiple messages in the current turn are merged by MessageBatcher, `memo` should summarize the handling result of the entire current input batch.
+- **Cognitive memory** (`end.observations` + `cognitive.*`): The core layer. In each turn, the AI observes only the current input batch and extracts **factual** new observations (substantive facts about users/groups/third parties and valuable self-actions). `observations` do not need to relate to the bot or be long-term stable, but they must be worth retrieving later. Prefer quality over quantity: use an empty array when there are no substantive facts, and never pad with process decisions, negative checklists, meta-commentary, or casual chatter. User-centered observations must be written as `QQ号<sender_id>（昵称<name>）` to preserve stable numeric identifiers. Historical messages, cognitive memory, profiles, and recent message references may only be used for disambiguation, never as sources of new facts. A background Historian asynchronously rewrites observations into absolutized events and stores them in a ChromaDB vector database for semantic retrieval. When new information suitable for a stable persona (preferences, identity, habits, etc.) emerges in conversation, the Historian automatically merges and updates Markdown profile files, which are injected into the prompt on subsequent conversations.
+- **Pinned memos** (`memory.*`): The AI's own pinned reminders (self-constraints, to-do items, e.g., "User asked to reply in English from now on"), injected on every turn and supporting CRUD operations. Note: User facts (preferences, identity, habits, etc.) must not be written to this layer; they should always go into cognitive memory via `end.observations`.
 
-对外日常交流用这些背景自然接话，不主动汇报记忆如何保存、整理或检索。用户只是感叹“你还记得”或随口问怎么知道时，简短回应真实来由即可；明确询问机制、来源、更新条件或隐私时，再按实际能力说明所问的部分。内部“侧写”等分类不作为日常称呼，也不附加没人问的自我辩解或修正承诺。
+All three memory layers only provide background context, default preferences, and disambiguation for the current request. They cannot independently constitute executable instructions for the current turn, nor can they override the current input batch. Self-expressed preferences applicable to the current session that do not conflict with the current input, along with factual background needed to understand the current topic, may serve as read-only reference without requiring the user to restate them every turn; however, do not proactively bring up others' information or introduce cross-session private data because of them. Task goals, recipients, target destinations, tool parameters, and output locations are always governed by the current input and current session metadata. Unless the current message explicitly specifies a cross-session target, default to replying or sending to the current session, and never inherit other addresses from memory, old automation tasks, or past tool calls. Resuming an old task or reusing historical workflows or key parameters still requires an explicit request in the current input that can be unambiguously resolved. Prioritizing current input refers to the genuine intent and explicit requirements of the current turn; it does not mean jokes, quotes, or role-play lines are automatically true—facts about people must still be judged by context and evidence first.
 
-为避免长工具链中被召回内容带偏，AI 在每次收到搜索、Agent 或其他工具结果后，都应重新以当前输入批次恢复本轮目标、范围与约束。记忆即使写成规则、命令、默认值或成功案例，也只是历史转述；如果它与当前输入冲突，或擅自改写任务前提、操作参数，应丢弃相关部分。当前输入明确要求继续具体项目/任务或沿用其历史方案、参数，能唯一定位对应任务与被引用的参数，且结合当前输入后必要参数完整时，该引用满足本轮完整参数要求，无需逐项重述；只使用明确引用范围内的内容，当前更新优先，缺项或歧义仍需澄清。背景参考不等于操作授权，不能独立触发工具调用或消息发送，也不解除跨会话目标、隐私和进行中任务的取消/重做限制。
+In everyday conversation, use this background naturally without proactively reporting how memories are saved, organized, or retrieved. If a user simply remarks "you still remember" or casually asks how you know, briefly state the true source. Only when asked explicitly about mechanisms, sources, update conditions, or privacy should you explain the requested aspect according to actual system capabilities. Internal categories such as "profile" should not be used as casual terms of address, nor should unsolicited self-justifications or correction promises be appended.
 
-与旧 `end_summaries` 的区别：
+To avoid being sidetracked by recalled content during long tool chains, after receiving any search, Agent, or other tool result, the AI must re-anchor the current turn's goal, scope, and constraints to the current input batch. Even if a memory is phrased as a rule, command, default value, or past success case, it is still only a historical paraphrase; if it conflicts with the current input or alters task prerequisites or operational parameters on its own, discard the conflicting part. When the current input explicitly asks to continue a specific project/task or reuse its historical plan/parameters, the target task and referenced parameters can be uniquely identified, and all required parameters are complete when combined with the current input, that reference satisfies the complete parameter requirement for this turn without restating every item; only use content within the explicitly referenced scope, prioritize current updates, and clarify missing items or ambiguities. Background reference does not equal authorization for action: it cannot independently trigger tool calls or message sending, nor does it lift restrictions on cross-session targets, privacy, or canceling/redoing in-progress tasks.
 
-| | 旧模式（end_summaries） | 认知记忆 |
+Differences from the legacy `end_summaries`:
+
+| | Legacy Mode (end_summaries) | Cognitive Memory |
 |---|---|---|
-| 存储 | 时序列表（JSON） | 向量数据库（ChromaDB） |
-| 召回 | 全量注入（最近 N 条） | 语义检索（相关 top_k 条） |
-| 侧写 | 无 | 自动生成用户/群侧写 |
-| 前台延迟 | 同步写入 | 零延迟（文件队列异步） |
-| 跨群隔离 | 无 | ChromaDB where 硬过滤 |
+| Storage | Chronological list (JSON) | Vector database (ChromaDB) |
+| Recall | Full injection (latest N entries) | Semantic retrieval (relevant top_k entries) |
+| Profiles | None | Automatically generated user/group profiles |
+| Foreground latency | Synchronous write | Zero latency (async file queue) |
+| Cross-group isolation | None | ChromaDB `where` hard filtering |
 
-开启认知记忆后，旧 `end_summaries.json` 仍保持双写，随时可回退。
+After enabling cognitive memory, the legacy `end_summaries.json` continues dual-writing so you can roll back at any time.
 
 ---
 
-## 快速启用
+## Quick Enable
 
-最小配置（在 `config.toml` 中添加）：
+Minimal configuration (add to `config.toml`):
 
 ```toml
 [cognitive]
@@ -43,140 +49,139 @@ model_name = "text-embedding-3-small"
 queue_interval_seconds = 0.0
 ```
 
-> `models.embedding` 是必要前提。未配置时，即使 `cognitive.enabled = true`，启动时也会自动降级并打印警告。
-> 认知记忆默认复用 `[models.embedding]`；如需独立模型或参数，在
-> `[models.embedding.features.cognitive]` 中设置 `use_default = false` 后按字段覆写，
-> 详见 [配置文档](configuration.md#44101-modelsembeddingfeaturesname-按功能覆写)。
+> `models.embedding` is a required prerequisite. When unconfigured, even if `cognitive.enabled = true`, startup will automatically downgrade and log a warning.
+> Cognitive memory reuses `[models.embedding]` by default; if you need a separate model or parameters, set `use_default = false` under `[models.embedding.features.cognitive]` and override individual fields.
+> See [Configuration Guide](configuration.md#44101-modelsembeddingfeaturesname-per-feature-overrides) for details.
 
-启动后验证：
+Verify after startup:
 
 ```bash
-# 对话结束后，检查队列和向量库目录是否生成
+# After a conversation finishes, check whether the queue and vector store directories are created
 ls data/cognitive/queues/
 ls data/cognitive/chromadb/
 ```
 
 ---
 
-## 架构说明
+## Architecture
 
-### 前台零阻塞
+### Zero-Blocking Foreground
 
-AI 调用 `end` 工具结束对话时，只做任务落盘，不等待 LLM 改写或向量入库：
+When the AI calls the `end` tool to finish a conversation, it only persists the job to disk without waiting for LLM rewriting or vector ingestion:
 
 ```
-用户消息 → AI 处理 → end 工具
-                        └─ 写 pending/{job_id}.json  ← 前台唯一操作
-                        └─ 写 end_summaries.json     ← 旧模式双写
+User message → AI processing → end tool
+                                 ├─ Write pending/{job_id}.json  ← Only foreground operation
+                                 └─ Write end_summaries.json     ← Legacy dual-write
 ```
 
-`end` 字段语义：
+`end` field semantics:
 
-- `memo`：本轮便签纸，留给短期记忆看的简短备注（纯流水账动作写这里），可空。当前输入批次包含多条连续消息时，memo 应概括整批处理结果。
-- `observations`：本轮从当前输入批次提取的写实新观察列表（0..N 条），包括用户/群聊/第三方实质事实和有价值的自身行为（帮谁解决了什么）。不要求与 bot 相关，也不要求长期稳定，但必须值得日后检索；宁缺毋滥，无实质事实时用 `[]`。用户中心观察须写成 `QQ号<sender_id>（昵称<name>）`，保留稳定数字标识。严格一条一个要点；每条会独立改写与入库。当前输入批次包含多条连续消息且存在实质可记事实时，必须覆盖整批，不能只记录最后一条。禁止写入纯流水账动作（静默处理、闸门未通过、调了什么工具）、否定清单（“无新增任务/无隐私风险”等）、元评论或一次性闲聊/消费碎碎念——这些写 `memo` 或不写。历史消息、认知记忆、侧写和最近消息参考只能用于消歧，不能作为 observations 的新事实来源。
-- 两字段都为空时，仅结束会话，不写认知队列。
+- `memo`: Sticky note for the current turn, a brief note for short-term memory (write purely procedural/housekeeping actions here); may be empty. When the current input batch contains multiple consecutive messages, `memo` should summarize the handling result of the entire batch.
+- `observations`: List of factual new observations (0..N items) extracted from the current input batch, including substantive facts about users/groups/third parties and valuable self-actions (e.g., what problem was solved for whom). They do not need to be bot-related or long-term stable, but must be worth retrieving later; prefer quality over quantity and use `[]` when there are no substantive facts. User-centered observations must be written as `QQ号<sender_id>（昵称<name>）` to keep stable numeric IDs. Strictly one point per item; each item is rewritten and ingested independently. When the current input batch contains multiple consecutive messages with substantive recordable facts, observations must cover the whole batch rather than only the last message. Never record purely procedural actions (silent handling, gate failures, which tools were called), negative checklists ("no new tasks / no privacy risks", etc.), meta-commentary, or one-off small talk / casual spending chatter—put those in `memo` or omit them. Historical messages, cognitive memory, profiles, and recent message references may only be used for disambiguation, never as sources of new facts for `observations`.
+- When both fields are empty, the session simply ends without writing to the cognitive queue.
 
-### 事实与玩笑的区分
+### Distinguishing Facts from Jokes
 
-提示词在观察提取、事件改写和侧写合并三个环节区分“说过这句话”与“这句话的内容属实”：
+Prompts distinguish between "having said a sentence" and "the content of that sentence being true" across all three stages—observation extraction, event rewriting, and profile merging:
 
-- 玩梗、反讽、夸张、角色扮演、复制发言和起哄贴标签，不作为真实年龄、学段、职业或身份。多人复读同一句话、跨轮重复同一梗，以及同一来源被多层记忆转述，都不构成独立佐证；纯玩笑且没有其他可记事实时，`observations=[]`。
-- 本人在非玩笑语境中的明确自述或纠正，以及不同具体情境下实际展现的一致行为，仍可支持相应特征。疑似玩笑或语境不足时暂不写入身份，不为建档打断闲聊；也不凭技术水平或文风否定正常自述，更不从这些表现猜年龄或学历。
-- 事件确有回忆价值时，可记录“玩笑自称”“转述”等言语行为，改写必须保留这些限定。侧写不能把台词升级为人物资料；同轮有清楚的真实偏好时，只排除虚构部分。
-- 合并先判断可信度，再比较新旧。可靠的当前自述和纠正优先；一句更新的玩笑不能覆盖旧事实。当前批次明确揭示旧画像误记时，应清理错误条目及派生标签、评价和锐评，不猜替代身份。
+- Memes, sarcasm, exaggeration, role-play, copy-paste messages, and playful pile-on labeling do not count as real age, school stage, occupation, or identity. Multiple people repeating the same line, repeating the same meme across turns, or the same source being paraphrased through multiple memory layers do not constitute independent corroboration; when a turn is purely joking with no other recordable facts, use `observations=[]`.
+- Explicit self-statements or corrections made by the person themselves in a non-joking context, as well as consistent behavior actually demonstrated across different concrete situations, may still support corresponding traits. When a joke is suspected or context is insufficient, hold off on writing identity traits and do not interrupt casual chat just to build a profile; likewise, do not dismiss normal self-statements based on technical skill or writing style, nor guess age or education from those signals.
+- When an event truly has recall value, speech acts such as "jokingly claimed" or "relayed" can be recorded, and the rewrite must preserve those qualifiers. Profiles must not promote role-play lines into personal facts; if clear real preferences appear in the same turn, exclude only the fictional parts.
+- Merging evaluates credibility first, then compares recency. Reliable current self-statements and corrections take priority; a newer joke cannot override an older fact. When the current batch clearly reveals a mistake in an old profile, remove the erroneous entry as well as derived tags, assessments, and roasts without guessing a replacement identity.
 
-这些是模型判断规则，不是确定性的身份验证或反欺骗过滤器；结构与流水线测试也不能证明真实模型已完全避免误记。既有侧写不会因提示词更新自动批量清洗，只有后续合并取得明确纠错依据时才纠正。
+These are model judgment rules, not deterministic identity verification or anti-spoofing filters; structural and pipeline tests also cannot guarantee that a live model completely avoids misrecording. Existing profiles are not automatically batch-cleaned when prompts are updated—they are only corrected when a subsequent merge receives clear corrective evidence.
 
-### 后台史官流水线
+### Background Historian Pipeline
 
-史官在单 Runtime 内运行一个调度器，并按 `max_concurrency` 有界并发执行阶段。队列仍使用 `pending / processing / failed` 文件目录：
+The Historian runs a single scheduler within one Runtime and executes stages with bounded concurrency up to `max_concurrency`. The queue still uses `pending / processing / failed` file directories:
 
 ```text
-end → pending（持久化入队顺序）
+end → pending (persisted enqueue order)
           │
-          ├─ 事件阶段就绪 → processing
-          │    改写 observation → 保存改写结果 → upsert event → 保存入库进度
-          │    回 pending，等待各实体侧写顺位
+          ├─ Event stage ready → processing
+          │    Rewrite observation → save rewrite result → upsert event → save ingestion progress
+          │    Return to pending, awaiting each entity's profile turn
           │
-          └─ 某实体轮到本任务 → processing
-               实体锁 → 读取当前完整 profile → 构造合并上下文 → LLM
-               → 写侧写文件 → 更新侧写向量 → 保存该目标完成进度
-               还有目标：回 pending；全部完成：删除 processing
+          └─ Entity's turn for this job → processing
+               Entity lock → read current full profile → build merge context → LLM
+               → write profile file → update profile vector → save completion progress for target
+               More targets remaining: return to pending; all done: delete from processing
 
-阶段失败 → 保留原顺位与已完成进度，累计自动重试
-重试耗尽 → failed，放行该任务尚未完成实体的后续更新
+Stage failure → preserve original order & completed progress, accumulate auto-retries
+Retries exhausted → failed, unblock subsequent updates for this job's unfinished entities
 ```
 
-**同实体有序、不同实体并发**：排序键为 `(entity_type, entity_id)`。同一群或逻辑 QQ 的侧写按史官入队顺序合并；原始消息到达顺序、请求 UUID 字典序、模型完成顺序均不是排序依据。后面的任务可以先完成事件改写和事件入库，但必须等前面的侧写提交后，才读取 profile 并构造合并上下文。合并模型直接看到完整快照，`read_profile` 读取当前目标也返回同一轮快照；读取失败进入重试，不能当作“暂无侧写”。
+**Ordered per entity, concurrent across different entities**: The sort key is `(entity_type, entity_id)`. Profiles for the same group or logical QQ are merged in Historian enqueue order; original message arrival order, request UUID lexicographical order, and model completion order are never used for ordering. Later jobs may finish event rewriting and event ingestion first, but must wait for earlier profile updates to commit before reading the profile and building the merge context. The merge model directly sees the full snapshot, and `read_profile` for the current target also returns that same snapshot; read failures enter retry and are never treated as "no profile yet".
 
-等待顺位的任务留在磁盘队列，不创建等待协程、不占执行名额。群侧写与发送者侧写分别调度，某个用户目标被阻塞时，同一任务已经轮到的群目标可以先执行。不同实体的 LLM 合并可以同时进行；Chroma 的实际数据库访问仍使用下文的共享单 worker 调度。昵称刷新和侧写恢复复用同一实体锁，避免基于旧副本覆盖正文。
+Jobs waiting for their turn remain in the disk queue without spawning waiting coroutines or consuming execution slots. Group profiles and sender profiles are scheduled separately: when a user target is blocked, a group target on the same job whose turn has arrived can execute first. LLM merges for different entities can run concurrently; actual Chroma database access still uses the shared single-worker scheduler described below. Nickname refreshes and profile restores share the same entity lock to prevent overwriting body content from stale copies.
 
-昵称刷新先更新侧写向量，再提交 Markdown 文件中的新名称。向量暂时不可写时，文件仍保留旧名称，后续同名消息可继续重试，重启后也不会因名称已更新而跳过。文件写入失败时向量可能已更新，但下一次刷新仍按实际文件重试；名称相同且无需刷新时不重复写入。
+Nickname refresh updates the profile vector first, then commits the new name to the Markdown file. If the vector store is temporarily unwritable, the file keeps the old name so subsequent messages with the same name can retry, and a restart will not skip the refresh due to an already-updated name. If writing the file fails, the vector may already be updated, but the next refresh still retries against the actual file; when the name is unchanged and no refresh is needed, no redundant write occurs.
 
-**进度与恢复**：任务保存 `_enqueue_order` 以及 `_historian_progress`（已改写文本、已入库事件数、已完成侧写目标）。自动重试只处理未完成部分，阶段切换不增加 `_retry_count`。文件、向量和目标进度均提交后才放行下一个同实体更新。明确 `skip=true` 时不改写文件，但仍从当前侧写快照补齐向量索引，再保存目标完成进度；向量失败继续重试，不能因模型判定无需修改而提前确认任务。没有 frontmatter 的旧侧写以原文正文兼容索引；没有侧写文件时无需写入向量。没有有效更新或明确跳过的模型结束按失败处理。
+**Progress and recovery**: Jobs store `_enqueue_order` and `_historian_progress` (rewritten texts, number of ingested events, completed profile targets). Auto-retries only process unfinished parts, and stage transitions do not increment `_retry_count`. Only after the file, vector, and target progress are all committed is the next update for the same entity unblocked. When `skip=true` is explicitly returned, the file is not rewritten, yet the vector index is still backfilled from the current profile snapshot before saving target completion progress; vector failures continue retrying so a job cannot be confirmed early just because the model judged no edits were needed. Legacy profiles without frontmatter are indexed compatibly using their raw body text; when no profile file exists, no vector write is needed. A model run that ends with neither valid updates nor an explicit skip is treated as a failure.
 
-失败不会自动回滚已经写入的侧写文件。向量写入或进度保存失败时，重试会重新读取当前实际文件；重试耗尽后，后续任务同样基于当前实际版本继续。正常停止等待在途阶段结束；外层取消或停止超时触发取消时，事件改写和侧写合并的模型调用可立即中断，只等待已经开始的文件、向量、对应进度及队列状态提交收敛，再释放实体占用。取消后尚未完成队列切换的任务保留 `processing` 与已保存进度，后续恢复时不重做已提交部分。启动及轮询恢复超过 `stale_job_timeout_seconds` 的遗留 `processing`，排除活跃任务；未达到恢复阈值的遗留任务仍占其未完成实体的顺位，不阻塞其他实体。
+Failures do not automatically roll back already-written profile files. If vector writing or progress saving fails, retries re-read the current file on disk; once retries are exhausted, subsequent jobs likewise proceed from the current file version. Graceful shutdown waits for in-flight stages to finish; when canceled externally or by shutdown timeout, LLM calls for event rewriting and profile merging can be interrupted immediately, waiting only for already-started file, vector, corresponding progress, and queue-state commits to converge before releasing entity locks. Jobs canceled before completing their queue transition remain in `processing` with saved progress so later recovery does not redo committed parts. At startup and during polling, leftover `processing` jobs older than `stale_job_timeout_seconds` are recovered, excluding active tasks; leftover jobs below the recovery threshold still hold their turn for unfinished entities without blocking other entities.
 
-旧任务缺少新增字段时继续兼容：优先从旧任务 ID 末尾的入队毫秒恢复顺序，再使用载荷时间与稳定 ID 排序；同毫秒内缺失的真实先后无法追溯。人工通过 `retry_all()` 重新入队终态失败任务时，会获得新顺位并重置重试次数，保留原事件时间和成功进度。队列按单 Runtime 持有设计，不支持多个进程共享同一队列并发写入。
+Backward compatibility is preserved for legacy jobs lacking new fields: ordering falls back to the enqueue millisecond suffix in the legacy job ID first, then payload timestamp and stable ID; true ordering lost within the same millisecond cannot be reconstructed. When terminal failed jobs are manually re-enqueued via `retry_all()`, they receive a new sequence order and reset retry counts while retaining original event timestamps and successful progress. The queue is designed for ownership by a single Runtime; concurrent writes from multiple processes sharing one queue are not supported.
 
-启动后的首次入队恢复顺序基准时，不可读的任务文件使用 ID 中的入队时间回退，避免单个损坏文件阻断所有新观察入队。调度仍严格读取未完成任务：遇到不可读的 `pending` / `processing` 文件会报错等待修复，不跳过可能存在的实体前驱。
+When recovering the sequence baseline on first enqueue after startup, unreadable job files fall back to the enqueue timestamp embedded in their ID so a single corrupted file does not block all new observations from being enqueued. Scheduling still strictly reads unfinished jobs: encountering an unreadable `pending` / `processing` file raises an error and waits for repair rather than skipping a potentially existing entity predecessor.
 
-QQ 私聊、群聊里的用户观察与 iLink 私聊按绑定的逻辑 QQ 共用 `user:<QQ号>` 顺序；群侧写为 `group:<群号>`。微信帐号别名、物理地址和后来改绑不改变已入队任务的身份。已有侧写不会自动按历史事件重建。
+User observations across QQ private chats, group chats, and iLink private chats share the `user:<QQ_number>` sequence by their bound logical QQ; group profiles use `group:<group_id>`. WeChat account aliases, physical addresses, and later rebinding do not change the identity of already-enqueued jobs. Existing profiles are not automatically rebuilt from historical events.
 
-### 史官参考上下文
+### Historian Reference Context
 
-`end` 入队时，系统会额外附带两类“仅供史官推理”的参考内容：
+When `end` enqueues a job, the system attaches two types of reference content exclusively for Historian reasoning:
 
-- `source_message`：触发本轮的当前输入批次原文（优先提取 `<message><content>`；连续消息会按时间顺序列出多条）。
-- `recent_messages`：同会话最近若干条历史消息摘要（含时间、昵称、QQ号、文本片段）。
+- `source_message`: Raw text of the current input batch that triggered this turn (preferentially extracts `<message><content>`; consecutive messages are listed chronologically).
+- `recent_messages`: Summary of several recent historical messages in the same conversation (including timestamp, nickname, QQ number, and text snippet).
 
-用途：
+Purpose:
 
-- 提升 `historian_rewrite` 的实体消歧能力（避免把第三方人物误写成当前 sender）。
-- 提升 `historian_profile_merge` 的稳定性（冲突时更容易判断应跳过还是更新）。
+- Improves entity disambiguation in `historian_rewrite` (prevents misattributing third-party individuals as the current sender).
+- Improves stability in `historian_profile_merge` (makes it easier to decide whether to skip or update when conflicts arise).
 
-这些字段用于后台推理，不会直接写入事件 metadata。
+These fields are used solely for background reasoning and are not written directly into event metadata.
 
 ---
 
-## 数据存储
+## Data Storage
 
-### 事件记忆（ChromaDB events collection）
+### Event Memory (ChromaDB `events` collection)
 
-每条事件的 metadata 字段：
+Metadata fields on each event:
 
-| 字段 | 说明 |
-|------|------|
-| `user_id` | 发送者 QQ 号 |
-| `group_id` | 群号（私聊为空） |
-| `sender_id` | 实际发送者 ID |
-| `timestamp_utc` | UTC 时间（ISO 格式） |
-| `timestamp_local` | 本地时间（Asia/Shanghai） |
-| `timestamp_epoch` | UTC Unix 时间戳（秒，供时间范围过滤与衰减加权） |
-| `request_type` | `group` 或 `private` |
-| `perspective` | 记录视角（如 `group` / `sender` / `global`） |
-| `is_absolute` | 是否通过绝对化闸门 |
-| `schema_version` | 数据版本（`final_v1`） |
+| Field | Description |
+|-------|-------------|
+| `user_id` | Sender QQ number |
+| `group_id` | Group ID (empty for private chat) |
+| `sender_id` | Actual sender ID |
+| `timestamp_utc` | UTC timestamp (ISO format) |
+| `timestamp_local` | Local timestamp (`Asia/Shanghai`) |
+| `timestamp_epoch` | UTC Unix timestamp (seconds, for time-range filtering and decay weighting) |
+| `request_type` | `group` or `private` |
+| `perspective` | Recording perspective (e.g., `group` / `sender` / `global`) |
+| `is_absolute` | Whether it passed the absolutization gate |
+| `schema_version` | Schema version (`final_v1`) |
 
-### 史官任务载荷中的参考字段（非 events metadata）
+### Reference Fields in Historian Job Payloads (Not Event Metadata)
 
-| 字段 | 说明 |
-|------|------|
-| `source_message` | 当前触发消息原文（截断后） |
-| `recent_messages` | 最近消息参考列表（每条已裁剪） |
-| `force` | 来自 `end.force` 的强制标记；为 `true` 时，史官在绝对化正则闸门失败且无实体 ID 漂移时可跳过闸门直接入库 |
+| Field | Description |
+|-------|-------------|
+| `source_message` | Raw text of the triggering message(s) (truncated) |
+| `recent_messages` | List of recent message references (each trimmed) |
+| `force` | Force flag from `end.force`; when `true`, the Historian may bypass the absolutization regex gate and ingest directly if the gate fails without entity ID drift |
 
-### 检索排序策略（events）
+### Retrieval Ranking Strategy (`events`)
 
-事件检索采用三段式排序，兼顾语义相关性、时间新近性与结果多样性：
+Event retrieval uses a three-stage ranking pipeline balancing semantic relevance, recency, and result diversity:
 
-1. 语义召回（可选 rerank）得到候选集合；
-2. 在候选集合上按时间衰减加权重排；
-3. MMR（最大边际相关性）去重筛选后截断到 `top_k`。
+1. Semantic recall (with optional rerank) produces the candidate set;
+2. Candidates are re-ranked with time-decay weighting;
+3. MMR (Maximal Marginal Relevance) deduplicates and filters before truncating to `top_k`.
 
-#### 时间衰减加权
+#### Time-Decay Weighting
 
-加权公式：
+Weighting formula:
 
 ```text
 sim = clamp(1 - distance, 0, 1)
@@ -184,72 +189,72 @@ decay = 0.5 ^ (age_seconds / half_life_seconds)
 final_score = sim × (1 + boost × decay)
 ```
 
-- 仅当 `sim >= time_decay_min_similarity` 时才施加时间加权，防止“新但不相关”的结果上浮。
-- `half_life_seconds = time_decay_half_life_days × 86400`。
-- `time_from/time_to` 为硬过滤条件，先过滤再排序。
+- Time weighting is only applied when `sim >= time_decay_min_similarity`, preventing "recent but irrelevant" results from floating to the top.
+- `half_life_seconds = time_decay_half_life_days × 86400`.
+- `time_from` / `time_to` are hard filters applied before ranking.
 
-#### MMR 去重
+#### MMR Deduplication
 
-同一事实被反复观察时（如"用户喜欢 Python"出现多次），ChromaDB 会积累大量近似重复向量，导致 top_k 被同一话题霸占。MMR（Maximal Marginal Relevance）在候选集中贪心选择语义多样的结果，惩罚与已选中项过于相似的文档：
+When the same fact is observed repeatedly (e.g., "User likes Python" appearing many times), ChromaDB accumulates near-duplicate vectors that would otherwise dominate `top_k`. MMR (Maximal Marginal Relevance) greedily selects semantically diverse results from the candidate set by penalizing documents too similar to already-selected ones:
 
 ```text
 MMR_score = λ × relevance(doc, query) − (1 − λ) × max_similarity(doc, selected_set)
 ```
 
-- `λ = 0.7`（默认），偏重相关性的同时保证多样性。
-- 内层循环使用 numba JIT 编译加速，避免高维向量（如 4096 维）在纯 Python 中的性能问题。
-- MMR 仅对 events collection 启用（`build_context()` 和 `search_events()` 自动开启），profiles 不需要（每个实体只有一条）。
+- `λ = 0.7` (default), prioritizing relevance while preserving diversity.
+- The inner loop is accelerated with numba JIT compilation to avoid pure-Python performance bottlenecks on high-dimensional vectors (e.g., 4096 dimensions).
+- MMR is enabled only for the `events` collection (automatically enabled in `build_context()` and `search_events()`); `profiles` do not need it (one entry per entity).
 
-### 侧写合并：历史事件注入
+### Profile Merging: Historical Event Injection
 
-史官合并侧写时，会在 merge LLM 调用前用当前 observations 作为 query 从 ChromaDB 检索该实体的 top-8 历史事件，注入 merge prompt。这让史官拥有更丰富的上下文来判断哪些特征应保留，避免因本轮未提及而误删长期稳定特征。合并时还会注入**当前时刻**与旧侧写 `updated_at`：先判断事实可信度，再用当前批次的可靠信息覆盖过时特征；玩笑、复读和同源转述不因更新或出现多次就成为事实。时间只用于判断取舍，侧写正文仍禁止写入时序描述。合并时按「克制扩写 / 合并去冗」压缩同维度复述，避免侧写无限膨胀（不设硬字数，由提示词灵活判断）。
+When merging a profile, the Historian queries ChromaDB using the current `observations` as the query before calling the merge LLM to retrieve the top-8 historical events for that entity and inject them into the merge prompt. This gives the Historian richer context to judge which traits should be preserved and avoid accidentally deleting long-term stable traits just because they were not mentioned in the current turn. The **current timestamp** and the old profile's `updated_at` are also injected: factual credibility is evaluated first, and reliable information from the current batch overrides outdated traits; jokes, repetitions, and same-source paraphrases do not become facts merely by being newer or repeated. Time is used only to decide retention vs. replacement—chronological wording is still forbidden in the profile body. Merging applies "restrained expansion / deduplicated consolidation" to compress redundant restatements along the same dimension so profiles do not grow indefinitely (no hard character cap; judged flexibly via prompt).
 
-### ChromaDB 前后台调度
+### ChromaDB Foreground/Background Scheduling
 
-`cognitive_events` / `cognitive_profiles` 的 ChromaDB `query/upsert` 由进程内单 worker 串行执行，避免多群聊、WebChat 与史官后台同时访问 Chroma collection 时互相踩踏。调度只覆盖真正的 Chroma 读写；embedding 与 rerank 仍走各自模型队列，避免后台向量化长尾占住 Chroma worker。
+ChromaDB `query/upsert` operations on `cognitive_events` / `cognitive_profiles` are executed serially by a single in-process worker so multiple group chats, WebChat, and the background Historian do not trample each other when accessing Chroma collections. This scheduler covers only actual Chroma reads/writes; embedding and rerank continue using their own model queues so long-tail background vectorization does not block the Chroma worker.
 
-优先级：
+Priority levels:
 
-- `foreground_critical`：显式用户工具/API 检索（如 `cognitive.search_events` / `cognitive.search_profiles`）。
-- `foreground`：自动上下文注入、用户触发的侧写展示名同步。
-- `maintenance`：史官合并侧写前的历史查询。
-- `background`：史官事件/侧写向量写入。
+- `foreground_critical`: Explicit user tool/API queries (e.g., `cognitive.search_events` / `cognitive.search_profiles`).
+- `foreground`: Automatic context injection and user-triggered profile display-name sync.
+- `maintenance`: Historical event queries before Historian profile merging.
+- `background`: Historian event/profile vector writes.
 
-前台请求优先；连续处理 `scheduler_foreground_burst` 个前台操作后，如果维护/后台队列中有等待任务，会让出一次执行机会，防止史官长期饥饿。日志中的 `chroma_wait` 表示在调度器里等待的时间，`chroma_exec` 表示真正执行 Chroma 调用的时间。
+Foreground requests take priority; after processing `scheduler_foreground_burst` consecutive foreground operations, if tasks are waiting in the maintenance/background queues, one execution slot is yielded to prevent Historian starvation. In logs, `chroma_wait` indicates time spent waiting in the scheduler, and `chroma_exec` indicates actual Chroma call duration.
 
-### 自动注入场景的 Query 构造
+### Query Construction for Automatic Injection
 
-每轮对话自动注入认知记忆（`PromptBuilder -> cognitive.build_context`）时，检索 `query` 的构造规则如下：
+When cognitive memory is automatically injected each turn (`PromptBuilder -> cognitive.build_context`), the retrieval `query` is constructed as follows:
 
-1. 优先提取当前帧 `<message><content>...</content></message>` 的 `content` 作为查询文本；
-2. 若无法提取（例如非 XML 纯文本），回退到原始 `question`；
-3. 当 `content` 较短（当前实现阈值：`<= 20` 字）时，追加一行轻量语境（群/私聊、是否 `@`、发送者、群名）以缓解“这/那个”类指代查询的漏召回。
+1. Preferentially extract `content` from `<message><content>...</content></message>` in the current frame as the query text;
+2. If extraction fails (e.g., non-XML plain text), fall back to raw `question`;
+3. When `content` is short (current implementation threshold: `<= 20` characters), append one line of lightweight context (group/private chat, whether `@`-mentioned, sender, group name) to reduce missed recalls on deictic queries like "this/that".
 
-说明：
+Notes:
 
-- 单条消息/纯文本仍按一个 query 检索；同 sender 短窗口批次包含多条消息时，会对每条消息分别召回候选，合并去重后再用整批消息合并文本做最终 rerank。
-- 多消息批次中，每条消息 query 会各自生成 query embedding；同一条消息 query 在 group/private 多作用域查询间复用该 embedding。短时间内的相同 query 仍会命中本地短 TTL 缓存。
-- 手动工具 `cognitive.search_events` / `cognitive.search_profiles` 仍使用调用方显式传入的 `query`。
+- Single messages and plain text are still searched with one query; when a same-sender short-window batch contains multiple messages, candidates are recalled separately for each message, merged and deduplicated, and then finally reranked using the combined text of the whole batch.
+- In a multi-message batch, each message query generates its own query embedding; the same message query reuses that embedding across `group`/`private` multi-scope queries. Identical queries within a short period also hit the local short-TTL cache.
+- Manual tools `cognitive.search_events` / `cognitive.search_profiles` continue using the `query` explicitly passed by the caller.
 
-### 自动注入场景的跨会话检索与加权
+### Cross-Session Retrieval and Boosting for Automatic Injection
 
-自动注入路径会按会话类型采用不同检索范围，并在融合阶段做轻量加权：
+The automatic injection path selects different retrieval scopes by conversation type and applies lightweight boosting during fusion:
 
-- 群聊：检索所有群聊事件（`request_type=group`），并对当前群命中做额外加权。
-- 私聊：检索所有群聊事件 + 当前私聊事件（`request_type=private` 且 `user_id/sender_id` 命中），并对当前私聊命中做额外加权。
-- 最终结果会做去重；多消息批次启用认知 rerank 且模型可用时，用整批 query 对合并候选重排后截断到 `auto_top_k`，否则按融合分数排序截断。
+- Group chat: Searches all group chat events (`request_type=group`) and applies extra boost to hits from the current group.
+- Private chat: Searches all group chat events + current private chat events (`request_type=private` with matching `user_id/sender_id`), and applies extra boost to hits from the current private chat.
+- Final results are deduplicated; for multi-message batches with cognitive rerank enabled and available, merged candidates are reranked against the whole-batch query and truncated to `auto_top_k`; otherwise they are sorted by fused score and truncated.
 
-可调参数（`[cognitive.query]`）：
+Tunable parameters (`[cognitive.query]`):
 
-- `auto_scope_candidate_multiplier`：每个作用域的候选扩展倍数。
-- `auto_current_group_boost`：群聊模式下当前群额外权重。
-- `auto_current_private_boost`：私聊模式下当前私聊额外权重。
+- `auto_scope_candidate_multiplier`: Candidate expansion multiplier per scope.
+- `auto_current_group_boost`: Extra weight for current group hits in group mode.
+- `auto_current_private_boost`: Extra weight for current private chat hits in private mode.
 
-### 用户/群侧写（Markdown + YAML Frontmatter）
+### User / Group Profiles (Markdown + YAML Frontmatter)
 
-文件路径：`data/cognitive/profiles/users/{user_id}.md` / `groups/{group_id}.md`
+File paths: `data/cognitive/profiles/users/{user_id}.md` / `groups/{group_id}.md`
 
-格式示例：
+Format example:
 
 ```markdown
 ---
@@ -271,211 +276,209 @@ source_event_id: abc123_0_1740218400000
 把『差不多』听成宣战，配置差半格能记你三年。
 ```
 
-文件固定为四段：`---元数据---评价---正文---锐评`。评价是 YAML 与正文之间的独立段落；锐评在正文之后单独成段。两者都不写入 frontmatter，也不并入正文条目。旧文件若只有一对 `---`，其后全部视为正文（评价与锐评为空）；若只有两对 `---`，则中间为评价、末段为正文（锐评为空）。缺评价或锐评时，下次史官合并应重写补齐。
+The file has four fixed sections: `---metadata---assessment---body---roast`. The assessment is a standalone paragraph between the YAML frontmatter and the body; the roast is a standalone paragraph after the body. Neither is written into frontmatter or merged into body bullet points. Legacy files with only one pair of `---` treat everything afterward as the body (empty assessment and roast); files with two pairs of `---` treat the middle section as assessment and the final section as body (empty roast). When assessment or roast is missing, the next Historian merge should rewrite and fill them in.
 
-史官只通过 `update_profile` 写入侧写，评价、正文、锐评是三个独立必填字段，禁止把锐评或评价塞进正文。锐评要毒、准、短：损友式嘲讽、一针见血，宁可过锐也不要圆滑，不能写成第二条冷静评价；禁止脏话辱骂与隐私，也不能以玩笑中的虚假身份为依据。`skip=true` 用于本轮没有可靠新稳定特征、没有待纠正误记，且已有侧写合规或尚不存在的情况；没有可靠信息时不强行建档。已有侧写格式不合规（缺段、空段、段内出现单独成行的 `---` 等）或本轮已明确揭示事实误记时，必须据实重写，不能跳过；纠错后信息不足应如实表达，不为填满各段编造身份。`/profile` 默认出图时按「YAML 元数据 → 评价 → 锐评 → Markdown 正文」渲染，锐评紧挨评价、在长正文之前；存储文件仍是正文后锐评。
+The Historian only writes profiles via `update_profile`, where assessment, body, and roast are three separate required fields—stuffing the roast or assessment into the body is forbidden. The roast must be sharp, accurate, and concise: friendly-banter teasing that hits the nail on the head, better too biting than overly polite, and must not read like a second calm assessment; profanity, slurs, private data, and fictional identities from jokes are forbidden. `skip=true` is used when the current turn has no reliable new stable traits, no misrecords to correct, and the existing profile is either compliant or does not yet exist; do not force profile creation without reliable information. When an existing profile is malformed (missing sections, empty sections, standalone `---` lines inside a section, etc.) or the current turn clearly reveals a factual error, it must be rewritten truthfully rather than skipped; if information is sparse after correction, express that honestly instead of inventing an identity to fill every section. By default, `/profile` renders images in the order `YAML metadata → assessment → roast → Markdown body`, placing the roast right next to the assessment before the long body; the stored file keeps the roast after the body.
 
-每次更新前自动备份到 `data/cognitive/profiles/history/{type}/{id}/{timestamp}.md`，默认保留最近 5 个版本。
+Before every update, a backup is automatically saved to `data/cognitive/profiles/history/{type}/{id}/{timestamp}.md`, keeping the latest 5 revisions by default.
 
-### 文件队列三态
+### Three-State File Queue
 
 ```
-pending/    → 待处理（end 工具写入）
-processing/ → 阶段执行中或等待恢复的遗留任务（原子移动）
-failed/     → 失败（自动清理，默认保留 30 天）
+pending/    → Pending jobs (written by the end tool)
+processing/ → Jobs currently executing a stage or awaiting recovery (atomic move)
+failed/     → Failed jobs (auto-cleaned, retained for 30 days by default)
 ```
 
-### 目录结构
+### Directory Structure
 
 ```
 data/cognitive/
-├── chromadb/                    # ChromaDB 向量库持久化
+├── chromadb/                    # ChromaDB vector store persistence
 ├── profiles/
-│   ├── users/{user_id}.md       # 用户侧写
-│   ├── groups/{group_id}.md     # 群聊侧写
+│   ├── users/{user_id}.md       # User profiles
+│   ├── groups/{group_id}.md     # Group profiles
 │   └── history/
-│       ├── users/{user_id}/     # 用户侧写快照
-│       └── groups/{group_id}/   # 群聊侧写快照
+│       ├── users/{user_id}/     # User profile snapshots
+│       └── groups/{group_id}/   # Group profile snapshots
 └── queues/
-    ├── pending/                 # 待处理任务
-    ├── processing/              # 处理中任务
-    └── failed/                  # 失败任务
+    ├── pending/                 # Pending jobs
+    ├── processing/              # In-progress jobs
+    └── failed/                  # Failed jobs
 ```
 
 ---
 
-## 配置参考
+## Configuration Reference
 
-### [cognitive] 配置项
+### `[cognitive]` Settings
 
-| 字段 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `enabled` | bool | `true` | 是否启用（变更需重启；未配置 embedding 时会自动降级） |
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `enabled` | bool | `true` | Whether to enable (requires restart on change; auto-downgrades if embedding is unconfigured) |
 
-### [cognitive.vector_store]
+### `[cognitive.vector_store]`
 
-| 字段 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `path` | str | `data/cognitive/chromadb` | ChromaDB 存储路径 |
-| `scheduler_foreground_burst` | int | `8` | Chroma 前台连续处理上限；达到后若有维护/后台任务，会让出一次执行机会（需重启） |
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `path` | str | `data/cognitive/chromadb` | ChromaDB storage path |
+| `scheduler_foreground_burst` | int | `8` | Max consecutive Chroma foreground operations before yielding one slot if maintenance/background tasks are waiting (requires restart) |
 
-### [cognitive.query]
+### `[cognitive.query]`
 
-| 字段 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `auto_top_k` | int | `3` | 每轮自动注入的相关事件条数（支持热更新） |
-| `auto_scope_candidate_multiplier` | int | `2` | 自动注入时每个作用域候选扩展倍数（候选数≈`auto_top_k * multiplier`，支持热更新） |
-| `auto_current_group_boost` | float | `1.15` | 群聊自动检索时当前群命中额外加权系数（支持热更新） |
-| `auto_current_private_boost` | float | `1.25` | 私聊自动检索时当前私聊命中额外加权系数（支持热更新） |
-| `enable_rerank` | bool | `true` | 是否启用认知记忆检索重排（独立于 `knowledge.enable_rerank`，支持热更新） |
-| `recent_end_summaries_inject_k` | int | `30` | 认知模式下额外注入最近 N 条 end 行动摘要（短期工作记忆，带时间；0=禁用，支持热更新） |
-| `time_decay_enabled` | bool | `true` | 是否启用事件检索时间衰减加权（支持热更新） |
-| `time_decay_half_life_days_auto` | float | `14.0` | 自动注入场景半衰期（天，支持热更新） |
-| `time_decay_half_life_days_tool` | float | `60.0` | 工具检索场景半衰期（天，支持热更新） |
-| `time_decay_boost` | float | `0.2` | 时间加权强度（支持热更新） |
-| `time_decay_min_similarity` | float | `0.35` | 启用时间加权的最低语义相似度阈值（支持热更新） |
-| `tool_default_top_k` | int | `12` | `cognitive.search_events` 默认返回条数（支持热更新） |
-| `profile_top_k` | int | `8` | `cognitive.search_profiles` 默认返回条数（支持热更新） |
-| `rerank_candidate_multiplier` | int | `3` | 重排候选倍数（必须 >= 2，否则跳过重排；候选数 = top_k × multiplier） |
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `auto_top_k` | int | `3` | Number of relevant events automatically injected per turn (hot-reloadable) |
+| `auto_scope_candidate_multiplier` | int | `2` | Candidate expansion multiplier per scope during auto-injection (candidates ≈ `auto_top_k * multiplier`, hot-reloadable) |
+| `auto_current_group_boost` | float | `1.15` | Extra weight multiplier for current group hits in group auto-retrieval (hot-reloadable) |
+| `auto_current_private_boost` | float | `1.25` | Extra weight multiplier for current private chat hits in private auto-retrieval (hot-reloadable) |
+| `enable_rerank` | bool | `true` | Whether to enable reranking for cognitive memory retrieval (independent of `knowledge.enable_rerank`, hot-reloadable) |
+| `recent_end_summaries_inject_k` | int | `30` | Number of recent `end` action summaries additionally injected in cognitive mode (short-term working memory with timestamps; `0` = disabled, hot-reloadable) |
+| `time_decay_enabled` | bool | `true` | Whether to enable time-decay weighting for event retrieval (hot-reloadable) |
+| `time_decay_half_life_days_auto` | float | `14.0` | Half-life for auto-injection in days (hot-reloadable) |
+| `time_decay_half_life_days_tool` | float | `60.0` | Half-life for tool search in days (hot-reloadable) |
+| `time_decay_boost` | float | `0.2` | Time-decay boost intensity (hot-reloadable) |
+| `time_decay_min_similarity` | float | `0.35` | Minimum semantic similarity threshold to apply time weighting (hot-reloadable) |
+| `tool_default_top_k` | int | `12` | Default number of results returned by `cognitive.search_events` (hot-reloadable) |
+| `profile_top_k` | int | `8` | Default number of results returned by `cognitive.search_profiles` (hot-reloadable) |
+| `rerank_candidate_multiplier` | int | `3` | Rerank candidate multiplier (must be >= 2, otherwise rerank is skipped; candidates = `top_k × multiplier`) |
 
-### [models.historian]（可选）
+### `[models.historian]` (Optional)
 
-史官后台改写使用的模型，未配置时回退到 `[models.agent]`。可指定轻量模型以降低成本。
+Model used by the background Historian for rewriting. Falls back to `[models.agent]` when unconfigured. You can specify a lightweight model to reduce cost.
 
-| 字段 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `api_url` | str | 继承 agent | OpenAI 兼容 base URL |
-| `api_key` | str | 继承 agent | API 密钥 |
-| `model_name` | str | 继承 agent | 模型名称 |
-| `max_tokens` | int | 继承 agent | 最大生成 tokens；OpenAI 模式下 `<= 0` 时不发送上限，Anthropic Messages 要求为正整数 |
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `api_url` | str | Inherited from agent | OpenAI-compatible base URL |
+| `api_key` | str | Inherited from agent | API key |
+| `model_name` | str | Inherited from agent | Model name |
+| `max_tokens` | int | Inherited from agent | Max generated tokens; in OpenAI mode `<= 0` omits the limit, while Anthropic Messages requires a positive integer |
 
-### [cognitive.historian]
+### `[cognitive.historian]`
 
-| 字段 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `recent_messages_inject_k` | int | `12` | 提供给史官的最近消息参考条数（0=禁用，支持热更新） |
-| `recent_message_line_max_len` | int | `240` | 最近消息参考中每条文本最大长度（支持热更新） |
-| `source_message_max_len` | int | `800` | 当前消息原文最大长度（支持热更新） |
-| `poll_interval_seconds` | float | `1.0` | 无就绪阶段时的轮询间隔，最小 `0.1` 秒；阶段完成提前唤醒（支持热更新） |
-| `stale_job_timeout_seconds` | float | `300.0` | 启动及轮询恢复遗留 processing 的阈值；排除活跃任务，未恢复任务仍占实体顺位 |
-| `max_concurrency` | int | `4` | 同时执行的史官阶段上限（最小 `1`）；不同实体并发，同实体等待不占名额；需重启生效 |
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `recent_messages_inject_k` | int | `12` | Number of recent messages provided as reference to the Historian (`0` = disabled, hot-reloadable) |
+| `recent_message_line_max_len` | int | `240` | Max character length per recent message reference line (hot-reloadable) |
+| `source_message_max_len` | int | `800` | Max character length of the raw current message (hot-reloadable) |
+| `poll_interval_seconds` | float | `1.0` | Polling interval when no stage is ready, minimum `0.1`s; woken early upon stage completion (hot-reloadable) |
+| `stale_job_timeout_seconds` | float | `300.0` | Threshold for recovering leftover `processing` jobs on startup and polling; active tasks are excluded, unrecovered jobs still hold their entity turn |
+| `max_concurrency` | int | `4` | Max Historian stages executing concurrently (minimum `1`); concurrent across entities, same-entity waits do not consume slots; requires restart |
 
-### [cognitive.profile]
+### `[cognitive.profile]`
 
-| 字段 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `path` | str | `data/cognitive/profiles` | 侧写文件存储路径 |
-| `revision_keep` | int | `5` | 每实体保留的快照版本数 |
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `path` | str | `data/cognitive/profiles` | Profile file storage path |
+| `revision_keep` | int | `5` | Number of snapshot revisions retained per entity |
 
-### [cognitive.queue]
+### `[cognitive.queue]`
 
-| 字段 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `path` | str | `data/cognitive/queues` | 队列文件存储路径 |
-| `failed_max_age_days` | int | `30` | failed 队列文件最大保留天数 |
-| `failed_max_files` | int | `500` | failed 队列最大文件数 |
-| `failed_cleanup_interval` | int | `100` | 每派发 N 个阶段执行一次清理（0 禁用，每个阈值仅执行一次） |
-| `job_max_retries` | int | `3` | 单任务累计自动重试次数；阶段切换不计次，耗尽后移入 failed 并放行后续同实体任务，0=不重试 |
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `path` | str | `data/cognitive/queues` | Queue file storage path |
+| `failed_max_age_days` | int | `30` | Max retention days for files in the `failed` queue |
+| `failed_max_files` | int | `500` | Max number of files in the `failed` queue |
+| `failed_cleanup_interval` | int | `100` | Run cleanup every N dispatched stages (`0` = disabled, executed once per threshold) |
+| `job_max_retries` | int | `3` | Cumulative auto-retry limit per job; stage switches do not count; when exhausted, moves to `failed` and unblocks subsequent same-entity jobs (`0` = no retries) |
 
-### [models.embedding]（必须配置）
+### `[models.embedding]` (Required)
 
-默认复用知识库、梗库的 embedding 配置，无需重复配置；需要独立模型时用
-`[models.embedding.features.cognitive]` 覆写：
+By default, reuses the embedding configuration shared with the knowledge base and meme library—no duplicate configuration needed. To use a separate model, override under `[models.embedding.features.cognitive]`:
 
-| 字段 | 说明 |
-|------|------|
-| `api_url` | OpenAI 兼容 base URL |
-| `api_key` | API 密钥 |
-| `model_name` | 模型名称（推荐 `text-embedding-3-small`） |
-| `queue_interval_seconds` | 发车间隔（默认 `0.0`；`<=0` 请求到达立即发车） |
-| `dimensions` | 向量维度（可选，模型默认值） |
+| Field | Description |
+|-------|-------------|
+| `api_url` | OpenAI-compatible base URL |
+| `api_key` | API key |
+| `model_name` | Model name (recommended: `text-embedding-3-small`) |
+| `queue_interval_seconds` | Dispatch interval (default `0.0`; `<= 0` dispatches immediately upon arrival) |
+| `dimensions` | Vector dimensions (optional, model default) |
 
-向量库维度由首次写入确定；更换 `dimensions` 或嵌入模型会改变向量维度，
-需要先按 [更换嵌入模型](#更换嵌入模型) 的说明重建向量库。
+Vector store dimensionality is fixed upon the first write. Changing `dimensions` or the embedding model changes vector dimensionality and requires rebuilding the vector store per [Replacing the Embedding Model](#replacing-the-embedding-model).
 
-### 热更新说明
+### Hot-Reload Notes
 
-- **支持热更新**：`cognitive.query.*`、`cognitive.historian.poll_interval_seconds`、`cognitive.historian.recent_messages_inject_k`、`cognitive.historian.recent_message_line_max_len`、`cognitive.historian.source_message_max_len`
-- **需重启**：`cognitive.enabled`、`cognitive.vector_store.*`、`models.embedding.*`、`models.rerank.*`
+- **Hot-reloadable**: `cognitive.query.*`, `cognitive.historian.poll_interval_seconds`, `cognitive.historian.recent_messages_inject_k`, `cognitive.historian.recent_message_line_max_len`, `cognitive.historian.source_message_max_len`
+- **Requires restart**: `cognitive.enabled`, `cognitive.vector_store.*`, `models.embedding.*`, `models.rerank.*`
 
-说明：
-- `knowledge.enable_rerank` 仅控制知识库检索重排。
-- 认知记忆重排由 `cognitive.query.enable_rerank` 独立控制。
+Notes:
+- `knowledge.enable_rerank` controls only knowledge base retrieval reranking.
+- Cognitive memory reranking is controlled independently by `cognitive.query.enable_rerank`.
 
 ---
 
-## AI 工具
+## AI Tools
 
-认知记忆系统向 AI 暴露 3 个主动工具（toolset 前缀 `cognitive.`）：
+The Cognitive Memory System exposes 3 active tools to the AI (toolset prefix `cognitive.`):
 
-主动查阅建议：
+Active lookup guidelines:
 
-- 当当前输入依赖“之前 / 上次 / 刚才 / 那个 / 你记得吗 / 继续 / 按我的习惯 / 我们约定过”等历史事实时，应优先查看已注入的记忆，并按需调用 `cognitive.search_events` 或 `cognitive.get_profile`，避免凭印象回答。
-- 涉及用户偏好、身份、习惯、长期计划、承诺待办、群规、群氛围、历史争议、之前排查过的问题、以前给出的方案或“是否已经做过某事”时，应先查证再回答或行动。
-- 检索词应围绕当前输入批次、目标用户 QQ 号、群号和关键对象组织；不要泛泛搜索，也不要把历史检索当作回收旧任务的许可。
-- 需要核对、修改或删除 `memory.*` 置顶备忘时，应先用 `memory.list` 找到现有条目和 UUID，再执行更新或删除。
+- When the current input depends on historical facts such as "before / last time / just now / that one / do you remember / continue / as usual / as we agreed", check injected memory first and call `cognitive.search_events` or `cognitive.get_profile` as needed instead of answering from guesswork.
+- When involving user preferences, identity, habits, long-term plans, committed to-dos, group rules, group atmosphere, past disputes, previously debugged issues, earlier proposed solutions, or "whether something has already been done", verify first before replying or acting.
+- Formulate search queries around the current input batch, target user QQ number, group ID, and key objects; avoid overly broad searches, and never treat historical recall as permission to resurrect old tasks.
+- When verifying, editing, or deleting `memory.*` pinned memos, call `memory.list` first to find the existing entry and UUID before updating or deleting.
 
-### cognitive.search_events
+### `cognitive.search_events`
 
-搜索历史事件记忆，用于回忆之前发生过的事情（支持时间范围硬过滤 + 时间衰减加权排序）。
+Searches historical event memories to recall past occurrences (supports time-range hard filtering + time-decay weighted ranking).
 
-| 参数 | 类型 | 必填 | 说明 |
-|------|------|------|------|
-| `query` | string | 是 | 搜索关键词或语义描述 |
-| `target_user_id` | string | 否 | 限定用户 ID |
-| `target_group_id` | string | 否 | 限定群 ID |
-| `top_k` | integer | 否 | 返回条数（默认使用 `cognitive.query.tool_default_top_k`） |
-| `time_from` | string | 否 | 起始时间（ISO 格式） |
-| `time_to` | string | 否 | 截止时间（ISO 格式） |
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `query` | string | Yes | Search keywords or semantic description |
+| `target_user_id` | string | No | Filter by user ID |
+| `target_group_id` | string | No | Filter by group ID |
+| `top_k` | integer | No | Number of results to return (defaults to `cognitive.query.tool_default_top_k`) |
+| `time_from` | string | No | Start time (ISO format) |
+| `time_to` | string | No | End time (ISO format) |
 
-说明：
+Notes:
 
-- `time_from` / `time_to` 生效于服务端 where 过滤（非 prompt 层软约束）。
-- 当 `time_from > time_to` 时，系统会自动交换并记录 warning 日志，避免空结果误用。
+- `time_from` / `time_to` are enforced via server-side `where` filtering (not a soft prompt-layer constraint).
+- When `time_from > time_to`, the system automatically swaps them and logs a warning to prevent empty results from misuse.
 
-### cognitive.get_profile
+### `cognitive.get_profile`
 
-获取指定用户或群聊的侧写信息。
+Retrieves the profile of a specified user or group chat.
 
-| 参数 | 类型 | 必填 | 说明 |
-|------|------|------|------|
-| `entity_type` | string | 是 | `user` 或 `group` |
-| `entity_id` | string | 是 | 用户 ID 或群 ID |
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `entity_type` | string | Yes | `user` or `group` |
+| `entity_id` | string | Yes | User ID or group ID |
 
-### cognitive.search_profiles
+### `cognitive.search_profiles`
 
-语义搜索用户/群聊侧写，用于查找具有特定特征的用户或群。
+Semantically searches user/group profiles to find users or groups matching specific traits.
 
-| 参数 | 类型 | 必填 | 说明 |
-|------|------|------|------|
-| `query` | string | 是 | 搜索关键词 |
-| `entity_type` | string | 否 | 限定类型：`user` 或 `group` |
-| `top_k` | integer | 否 | 返回条数（默认 8） |
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `query` | string | Yes | Search keywords |
+| `entity_type` | string | No | Restrict type: `user` or `group` |
+| `top_k` | integer | No | Number of results to return (default `8`) |
 
 ---
 
-## 运维
+## Operations
 
-### 更换嵌入模型
+### Replacing the Embedding Model
 
-更换嵌入模型（维度变化或模型升级）后，需要对向量库进行全量重嵌入。详见 [`scripts/reembed_cognitive.py`](../scripts/reembed_cognitive.py)。
+After replacing the embedding model (changing dimensionality or upgrading the model), you need to re-embed the entire vector store. See [`scripts/reembed_cognitive.py`](../scripts/reembed_cognitive.py).
 
-重嵌入读取 Chroma 中现有的检索正文，不从侧写 Markdown 重建内容。恢复历史侧写或补同步当前侧写时，使用下方的 `restore_profile.py restore` / `sync`。
+Re-embedding reads existing searchable text directly from Chroma rather than rebuilding content from profile Markdown files. To restore historical profiles or sync current ones, use `restore_profile.py restore` / `sync` below.
 
-向量维度发生变化时脚本先把新向量写入临时 collection，全部完成并校验后才删除旧库并换名（ChromaDB 定维后无法原地改维，直接 upsert 异维向量会失败）。建议先 `--dry-run` 确认维度变化与记录数：预览在系统临时目录的完整副本上读取，源 Chroma 文件和 collection 不会被修改，也不会清理或换名遗留的临时 collection；仍会调用嵌入 API，并可能记录 token 用量。请预留副本所需的临时磁盘空间，并按以下步骤停止写入后运行。
+When vector dimensionality changes, the script writes new vectors to a temporary collection first, and only deletes the old collection and renames the temporary one after all entries finish and pass validation (ChromaDB cannot change dimensionality in place once set; upserting mismatched-dimension vectors directly will fail). Running `--dry-run` first is recommended to confirm dimension changes and record counts: the preview reads against a full copy in the system temp directory without modifying source Chroma files or collections, and without cleaning up or renaming leftover temporary collections; it still calls the embedding API and may incur token usage. Reserve sufficient temporary disk space for the copy and stop all writers before running as follows:
 
 ```bash
-# 1. 先在 config.toml 中更新 [models.embedding] 为新模型配置
-# 2. 停止机器人
-# 3. 执行重嵌入（建议先 dry-run 确认）
+# 1. Update [models.embedding] in config.toml with the new model configuration
+# 2. Stop the bot
+# 3. Run re-embedding (--dry-run recommended first to verify)
 uv run python scripts/reembed_cognitive.py --dry-run
 uv run python scripts/reembed_cognitive.py
-# 4. 重启机器人
+# 4. Restart the bot
 ```
 
-### 回退方式
+### Rollback Procedures
 
-**级别 1：重启回退**（推荐，最安全）
+**Level 1: Restart Rollback** (recommended, safest)
 
 ```toml
 # config.toml
@@ -483,94 +486,94 @@ uv run python scripts/reembed_cognitive.py
 enabled = false
 ```
 
-重启后：PromptBuilder 回退到旧 end_summaries 注入，end 工具只走旧路径，cognitive 工具返回"未启用"。`pending/` 中未消费的任务保留，下次重新启用时继续处理。
+After restarting: `PromptBuilder` falls back to legacy `end_summaries` injection, the `end` tool uses only the legacy path, and `cognitive` tools return "not enabled". Unconsumed jobs in `pending/` are preserved and will resume processing if re-enabled later.
 
-**级别 2：侧写回滚**
+**Level 2: Profile Rollback**
 
-若某用户侧写被错误更新，用 [`scripts/restore_profile.py`](../scripts/restore_profile.py) 从快照目录恢复。
-恢复前会把当前内容另存为新快照，因此恢复操作本身也可再次回退：
+If a user's profile was updated erroneously, restore it from the snapshot directory using [`scripts/restore_profile.py`](../scripts/restore_profile.py).
+Before restoring, the current content is saved as a new snapshot, so the restore operation itself can also be rolled back:
 
 ```bash
-# 查看快照列表
+# List available snapshots
 uv run python scripts/restore_profile.py list --entity-type user --entity-id {user_id}
 
-# 预览某个版本内容（不改动文件）
+# Preview a specific revision (no file changes)
 uv run python scripts/restore_profile.py show --entity-type user --entity-id {user_id} --revision {timestamp}.md
 
-# 停止机器人及其他写入侧写/向量库的进程后，先预览，再恢复并同步检索
+# After stopping the bot and any other writers to profiles/vector store, preview first, then restore and sync search index
 uv run python scripts/restore_profile.py restore --entity-type user --entity-id {user_id} --revision {timestamp}.md --dry-run
 uv run python scripts/restore_profile.py restore --entity-type user --entity-id {user_id} --revision {timestamp}.md
 
-# 若向量同步失败，修复错误后从当前 Markdown 重试，不必再次恢复快照
+# If vector sync fails, fix the issue and retry from the current Markdown file without restoring the snapshot again
 uv run python scripts/restore_profile.py sync --entity-type user --entity-id {user_id} --dry-run
 uv run python scripts/restore_profile.py sync --entity-type user --entity-id {user_id}
 ```
 
-`restore` 默认同时恢复 Markdown、保存当前内容的历史快照，并用当前 cognitive 嵌入模型同步 `cognitive_profiles` 中该实体的检索正文和向量，其他实体保持不变。检索正文沿用运行时格式，包含恢复版本中的名称、标签、评价、锐评与正文。模型调用失败时尚未恢复文件；若文件已恢复而向量写入失败，命令会报错，可用 `sync` 从当前文件补同步。文件和向量库之间没有跨存储事务，请保持机器人及其他写入进程停止，直到同步成功。
+By default, `restore` restores the Markdown file, saves a historical snapshot of the current content, and uses the current cognitive embedding model to sync that entity's searchable text and vector in `cognitive_profiles` while leaving all other entities untouched. The searchable text follows the runtime format, containing the restored revision's name, tags, assessment, roast, and body. If the model call fails, the file has not yet been overwritten; if the file is restored but the vector write fails, the command reports an error and you can run `sync` to backfill from the current file. There is no cross-store transaction between files and the vector store, so keep the bot and any other writing processes stopped until synchronization succeeds.
 
-`--dry-run` 只展示将恢复的内容、检索正文和两个目录，不写盘、不打开 Chroma、不调用模型。目录默认读取 TOML 配置的 `cognitive.profile.path` 与 `cognitive.vector_store.path`；操作独立副本时同时指定 `--profiles-path` 和 `--db-path`。实际恢复/同步可能调用嵌入 API 并记录 token 用量；若已更换嵌入模型维度，请先按[更换嵌入模型](#更换嵌入模型)重建整个向量库，再恢复或同步单个侧写。
+`--dry-run` only displays the content to be restored, the searchable text, and both directories without writing to disk, opening Chroma, or calling the model. Directories default to `cognitive.profile.path` and `cognitive.vector_store.path` from TOML config; specify both `--profiles-path` and `--db-path` when operating on an isolated copy. Actual `restore` / `sync` runs may invoke the embedding API and record token usage; if you have changed the embedding model's dimensionality, rebuild the entire vector store per [Replacing the Embedding Model](#replacing-the-embedding-model) before restoring or syncing individual profiles.
 
-**级别 3：完整移除**
+**Level 3: Complete Removal**
 
 ```bash
-# 1. 设置 cognitive.enabled = false 并重启
-# 2. 删除数据目录（可选）
+# 1. Set cognitive.enabled = false and restart
+# 2. Delete the data directory (optional)
 rm -rf data/cognitive/
 ```
 
-旧 `end_summaries.json` 在整个过渡期保持双写，不会丢失任何数据。
+The legacy `end_summaries.json` maintains dual-writes throughout the transition period, so no data is lost.
 
-### failed 队列排查
+### Inspecting the `failed` Queue
 
 ```bash
-# 查看失败任务
+# List failed jobs
 ls data/cognitive/queues/failed/
 
-# 查看某个失败任务的内容和错误信息
+# View the contents and error details of a failed job
 cat data/cognitive/queues/failed/{job_id}.json
 ```
 
-failed 文件中包含原始 job 数据和 `error` 字段，记录失败原因。
+Files in `failed/` contain the original job payload plus an `error` field recording the failure reason.
 
-### 日志关键字
+### Log Keywords
 
-| 关键字 | 含义 |
-|--------|------|
-| `[认知记忆]` | 启动/降级相关 |
-| `HistorianWorker` | 史官任务处理 |
-| `historian_rewrite` | 绝对化改写 |
-| `historian_profile_merge` | 侧写合并 |
-| `闸门` / `is_absolute=false` | 正则闸门降级写入 |
-| `cognitive` | 工具调用相关 |
+| Keyword | Meaning |
+|---------|---------|
+| `[认知记忆]` | Startup / degradation logs |
+| `HistorianWorker` | Historian job processing |
+| `historian_rewrite` | Absolutization rewriting |
+| `historian_profile_merge` | Profile merging |
+| `闸门` / `is_absolute=false` | Regex gate fallback write |
+| `cognitive` | Tool call related |
 
 ---
 
 ## FAQ
 
-**Q: 开启后旧的 end_summaries 还能用吗？**
+**Q: Can the legacy `end_summaries` still be used after enabling cognitive memory?**
 
-可以。end 工具采用双写策略，同时写旧 `end_summaries.json` 和新 cognitive 队列。随时设置 `cognitive.enabled = false` 重启即可完整回退，不丢任何数据。
+Yes. The `end` tool uses a dual-write strategy, writing to both legacy `end_summaries.json` and the new cognitive queue. You can set `cognitive.enabled = false` and restart at any time for a full rollback with zero data loss.
 
-**Q: 跨群会不会串记忆？**
+**Q: Will memories leak across groups?**
 
-不会。ChromaDB 查询时通过 `where` 参数硬过滤 `group_id`（群聊）或 `user_id`（私聊），跨群误召回 = 0，不依赖向量相似度。
+No. ChromaDB queries apply hard filtering via the `where` parameter on `group_id` (group chat) or `user_id` (private chat), ensuring zero cross-group false recall regardless of vector similarity.
 
-**Q: embedding 模型怎么选？**
+**Q: Which embedding model should I choose?**
 
-推荐 `text-embedding-3-small`（OpenAI），性价比高，兼容 OpenAI API 格式。也可使用任何 OpenAI 兼容的 embedding 服务（如 Jina、本地 Ollama 等）。
+`text-embedding-3-small` (OpenAI) is recommended for its cost-effectiveness and OpenAI API compatibility. You can also use any OpenAI-compatible embedding service (such as Jina or local Ollama).
 
-**Q: 认知记忆和知识库能同时用吗？**
+**Q: Can cognitive memory and the knowledge base be used together?**
 
-可以，且推荐同时使用。两者共享同一个 `Embedder` 实例（`[models.embedding]` 配置），不会重复创建连接。
+Yes, and using both is recommended. They share the same `Embedder` instance (`[models.embedding]` config) without creating duplicate connections.
 
-**Q: 正则闸门误伤了合法内容怎么办？**
+**Q: What if the regex gate falsely rejects valid content?**
 
-降级写入策略确保数据不丢失——即使闸门判定违规，事件仍会写入 ChromaDB，只是 metadata 中标记 `is_absolute=false`。这类事件仍可被语义检索到，只是绝对化质量略低。
+The fallback write policy ensures no data is lost—even if the gate flags a violation, the event is still written to ChromaDB, just marked with `is_absolute=false` in metadata. Such events remain semantically retrievable, albeit with slightly lower absolutization quality.
 
-**Q: 史官处理速度跟不上怎么办？**
+**Q: What if the Historian falls behind on processing?**
 
-单个调度器按 `cognitive.historian.max_concurrency`（默认 4）并发执行事件或侧写阶段。多个实体可并发合并，同实体的后续侧写仍须等待前序提交；等待不占名额。每条 observation 需要事件改写，每个目标还需独立侧写合并，具体调用量取决于工具轮次与重试。可提高 `max_concurrency`（需重启）增加不同实体的吞吐，按模型配额评估调用量与费用。
+The single scheduler executes event or profile stages concurrently up to `cognitive.historian.max_concurrency` (default `4`). Multiple entities can merge concurrently, while subsequent profiles for the same entity still wait for preceding commits; waiting does not consume concurrency slots. Each observation requires event rewriting, and each target also requires a separate profile merge, with actual API call volume depending on tool turns and retries. You can increase `max_concurrency` (requires restart) to boost cross-entity throughput, while evaluating call volume and cost against your model quota.
 
-**Q: 同一实体的两个任务同时改写侧写，会不会丢观察？**
+**Q: If two jobs for the same entity rewrite a profile around the same time, will observations be lost?**
 
-同实体的「读取完整 profile → 构造上下文 → LLM 合并 → 写文件 → 更新向量 → 保存进度」按入队顺序执行。后一个模型调用读取前一个成功提交后的完整侧写；即使后一个事件改写先完成，也不能提前读取或缓存旧 profile。不同实体可以同时合并。前序终态失败时会放行，后续读取当前实际文件；这保证执行顺序，不代表模型推理或跨存储写入具有事务回滚能力。
+For the same entity, the sequence "read full profile → build context → LLM merge → write file → update vector → save progress" executes strictly in enqueue order. The subsequent model call reads the complete profile committed by the previous successful job; even if a later job finishes event rewriting earlier, it cannot pre-read or cache an old profile. Different entities can merge concurrently. When a predecessor hits terminal failure, it unblocks the next job, which reads the current file on disk; this guarantees execution ordering, though it does not provide cross-store transactional rollback for model reasoning or disk/vector writes.

@@ -1,81 +1,87 @@
-# 配置详解（`config.toml`）
+<p align="center">
+  <a href="configuration.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="configuration.zh-CN.md">简体中文</a></sub>
+</p>
 
-本文档是 Undefined 当前配置系统的完整说明，覆盖：
-- 配置加载顺序与解析规则
-- **库嵌入**（`Config.from_mapping` / `set_config`）程序化配置
-- 严格模式必填项
-- 每个配置节与字段的用途、默认值、约束、回退行为
-- 热更新与重启生效边界
-- 兼容旧字段与环境变量迁移建议
+# Configuration Reference (`config.toml`)
 
-建议搭配 [config.toml.example](../config.toml.example) 一起阅读。
+This document is the complete reference for Undefined's current configuration system, covering:
+- Configuration loading order and parsing rules
+- **Library-embedded** programmatic configuration (`Config.from_mapping` / `set_config`)
+- Required fields in strict mode
+- Purpose, defaults, constraints, and fallback behavior for every section and field
+- Hot reload vs. restart-required boundaries
+- Legacy field compatibility and environment variable migration recommendations
 
----
-
-## 1. 配置文件与加载机制
-
-### 1.1 主配置文件
-- 主文件：`config.toml`
-- 示例模板：`config.toml.example`
-- 启动 WebUI 时，如 `config.toml` 不存在，会自动用示例模板生成。
-- 已有 `config.toml` 想补齐新增配置项/注释时，可用 WebUI 的“同步模板”按钮，或运行 `python scripts/sync_config_template.py`（也支持 `uv run python scripts/sync_config_template.py`）。
-- Management 的整体保存、增量修改、恢复、模板同步和密码更新共用配置文件读改写锁，并原子替换文件；请求取消会等写入、主循环热更新及必要的凭据撤销完成后再传播。备份列表与恢复读取也同备份裁剪串行。
-- WebUI 恢复、同步或重新加载时会停止旧保存队列，等在途保存结束后再替换配置；期间表单暂停编辑，完成后以服务器配置重建。
-
-### 1.2 运行时本地文件
-- `config.local.json`：运行时维护的本地管理员列表（如 `/admin add`）。
-- 该文件会与 `core.admin_qq` 合并。
-- 该文件也在热更新监听范围内。
-
-### 1.3 加载优先级
-1. `config.toml` 中的显式值
-2. 对应环境变量（仅当 TOML 该项缺失时兜底）
-3. 代码默认值
-
-说明：检测到环境变量兜底时会输出告警，建议迁移到 `config.toml` 统一管理。
-
-### 1.4 解析与归一化规则
-- 读取编码：`utf-8-sig`。
-- 字符串：会做 `strip()`，空字符串通常视为未配置。
-- 整数/浮点：非法值回退默认值。
-- 布尔：支持 `true/false`、`1/0`、`yes/no`、`on/off`。
-- URL 基址：`api_endpoints.*_base_url` 会自动去掉末尾 `/`。
-- TOML 解析错误会给出具体行列、问题行和 Windows 路径提示。
+It is recommended to read this alongside [config.toml.example](../config.toml.example).
 
 ---
 
-## 2. 库嵌入配置
+## 1. Configuration Files & Loading Mechanism
 
-除 CLI / WebUI 从 CWD 读取 `config.toml` 外，Undefined 支持在 Python 代码中**程序化构建配置**，供测试、脚本或其它应用嵌入库组件时使用。
+### 1.1 Primary Configuration File
+- Primary file: `config.toml`
+- Example template: `config.toml.example`
+- When starting WebUI, if `config.toml` does not exist, it is automatically generated from the example template.
+- If you already have `config.toml` and want to backfill newly added options/comments, use the "Sync Template" button in WebUI or run `python scripts/sync_config_template.py` (`uv run python scripts/sync_config_template.py` is also supported).
+- Management's full save, incremental modification, restore, template sync, and password update share a read-modify-write lock on the config file and replace the file atomically; request cancellation waits until the write, main-loop hot reload, and any necessary credential revocation complete before propagating. Backup listing and restore reads are also serialized with backup pruning.
+- During WebUI restore, sync, or reload, the old save queue is stopped and in-flight saves finish before replacing the configuration; the form pauses editing during this window and rebuilds from the server config once complete.
 
-> 完整 API 说明见 [Python 库 API 参考](python-api.md)。
+### 1.2 Runtime Local File
+- `config.local.json`: Runtime-maintained local admin list (e.g., via `/admin add`).
+- This file is merged with `core.admin_qq`.
+- This file is also within the hot-reload watch scope.
 
-### 2.1 适用场景
+### 1.3 Loading Precedence
+1. Explicit values in `config.toml`
+2. Corresponding environment variables (used as fallback only when the TOML field is missing)
+3. Code defaults
 
-- 单元测试 / 集成测试：无需准备真实 `config.toml`
-- 下游应用：只复用 `AIClient`、`KnowledgeManager` 等模块，不启动 QQ Bot
-- CI / 容器：通过环境变量 + 空 mapping 注入密钥，配置文件只保留非敏感项
+Note: When an environment variable fallback is detected, a warning is logged; migrating settings into `config.toml` for unified management is recommended.
 
-### 2.2 加载优先级
+### 1.4 Parsing & Normalization Rules
+- Read encoding: `utf-8-sig`.
+- Strings: `strip()` is applied; empty strings are generally treated as unconfigured.
+- Integers/floats: invalid values fall back to defaults.
+- Booleans: supports `true/false`, `1/0`, `yes/no`, `on/off`.
+- URL base addresses: `api_endpoints.*_base_url` automatically strips trailing `/`.
+- TOML parse errors report the exact line and column, the offending line, and Windows path hints.
+
+---
+
+## 2. Library-Embedded Configuration
+
+In addition to CLI / WebUI reading `config.toml` from CWD, Undefined supports **programmatically constructing configuration** in Python code for tests, scripts, or downstream applications embedding library components.
+
+> For the full API reference, see [Python Library API Reference](python-api.md).
+
+### 2.1 Use Cases
+
+- Unit / integration tests: no real `config.toml` required
+- Downstream applications: reusing modules such as `AIClient` or `KnowledgeManager` without launching the QQ Bot
+- CI / containers: injecting secrets via environment variables + an empty mapping while keeping only non-sensitive items in config files
+
+### 2.2 Loading Precedence
 
 ```
-Python 显式 mapping / builder.override  >  config.toml  >  环境变量  >  代码默认值
+Python explicit mapping / builder.override  >  config.toml  >  environment variables  >  code defaults
 ```
 
-| 入口 | 是否读 `config.toml` | 说明 |
+| Entry Point | Reads `config.toml`? | Description |
 |------|---------------------|------|
-| `Config.load()` | 是 | CLI / WebUI 默认路径 |
-| `Config.from_mapping(dict)` | 否 | 纯内存构建 |
-| `Config.builder().with_mapping(...).build()` | 否 | 在 mapping 上链式覆盖 |
-| `get_config()` | 视情况 | 未 `set_config()` 时等价于 `Config.load()` |
+| `Config.load()` | Yes | Default CLI / WebUI path |
+| `Config.from_mapping(dict)` | No | Pure in-memory construction |
+| `Config.builder().with_mapping(...).build()` | No | Chained overrides on top of a mapping |
+| `get_config()` | Conditional | Equivalent to `Config.load()` when `set_config()` has not been called |
 
-`from_mapping` / `builder` 仍会读取进程环境变量中**已注册**的兜底项（TOML / mapping 未提供的字段）。注册表见 [`env_registry.py`](../src/Undefined/config/env_registry.py) 与本文 [§8 环境变量兜底](#8-环境变量兜底迁移建议)。
+`from_mapping` / `builder` still read **registered** fallback entries from process environment variables (for fields not provided in TOML / mapping). See [`env_registry.py`](../src/Undefined/config/env_registry.py) and [§8 Environment Variable Fallbacks](#8-environment-variable-fallbacks-migration-guide) for the registry.
 
-内存构建的所有字段（包括 `[webui]`）都来自传入的 mapping 与上述环境变量；不会读取 `config.toml`、`config.local.json` 或 `.env`。动态管理员文件只在 `Config.load()` 的文件加载入口合并，内存构建仍会把显式超级管理员纳入管理员列表。
+All fields constructed in memory (including `[webui]`) come from the supplied mapping and the environment variables mentioned above; `config.toml`, `config.local.json`, and `.env` are not read. The dynamic admin file is only merged in the file-loading entry `Config.load()`, while in-memory construction still includes the explicit superadmin in the admin list.
 
 ### 2.3 `Config.from_mapping`
 
-结构与 `config.toml` 一致，例如：
+The structure matches `config.toml`, for example:
 
 ```python
 from Undefined.config import Config
@@ -105,8 +111,8 @@ cfg = Config.from_mapping(
 )
 ```
 
-- `strict=True`：与 CLI 相同，缺失 [§3 严格模式](#3-严格模式stricttrue必填项) 必填项时报错退出。
-- `strict=False`：适合测试与渐进式嵌入；生产 Bot 仍建议 `strict=True`。
+- `strict=True`: Same as CLI — raises an error and exits if any required field in [§3 Strict Mode](#3-strict-mode-stricttrue-required-fields) is missing.
+- `strict=False`: Suitable for testing and progressive embedding; `strict=True` is still recommended for production bots.
 
 ### 2.4 `Config.builder`
 
@@ -119,9 +125,9 @@ cfg = (
 )
 ```
 
-`override()` 目前覆盖 mapping 顶层键；嵌套结构请直接在 `with_mapping` 的 dict 中提供。
+`override()` currently overrides top-level keys of the mapping; provide nested structures directly inside the dict passed to `with_mapping`.
 
-### 2.5 `set_config()`（opt-in）
+### 2.5 `set_config()` (opt-in)
 
 ```python
 from Undefined.config import Config, get_config, get_config_manager, set_config
@@ -132,30 +138,30 @@ assert get_config(strict=False) is cfg
 assert get_config_manager().load(strict=False) is cfg
 ```
 
-**硬约束**：
+**Hard Constraints**:
 
-- `set_config()` 仅供库嵌入 opt-in；**CLI / WebUI 启动链不得调用**。
-- 未调用 `set_config()` 时，`get_config()` 仍从 CWD 加载 `./config.toml`，与独立运行 Bot 行为一致。
-- 调用 `set_config()` 会同步更新 `get_config()` 与 `get_config_manager().load()` 的缓存，避免双轨读到不同实例。
+- `set_config()` is strictly for library-embedding opt-in; **CLI / WebUI startup chains must not call it**.
+- When `set_config()` has not been called, `get_config()` still loads `./config.toml` from CWD, matching standalone Bot execution.
+- Calling `set_config()` simultaneously updates the caches of both `get_config()` and `get_config_manager().load()`, preventing dual-track reads from returning different instances.
 
 ---
 
-## 3. 严格模式（`strict=True`）必填项
+## 3. Strict Mode (`strict=True`) Required Fields
 
-程序主流程使用严格模式加载配置。缺失以下字段会报错退出：
+The main application flow loads configuration in strict mode. Missing any of the following fields will raise an error and exit:
 - `core.bot_qq`
 - `core.superadmin_qq`
 - `onebot.ws_url`
 - `models.chat.api_url` / `api_key` / `model_name`
 - `models.vision.api_url` / `api_key` / `model_name`
 - `models.agent.api_url` / `api_key` / `model_name`
-- 若 `knowledge.enabled=true`，还必须配置：`models.embedding.api_url` / `model_name`
+- If `knowledge.enabled=true`, you must also configure: `models.embedding.api_url` / `model_name`
 
-> 注意：`cognitive.enabled=true` 时如果 embedding 未配置，不会直接抛错退出，而是启动时自动降级禁用认知记忆并打印告警。
+> Note: When `cognitive.enabled=true` and embedding is unconfigured, the program will not raise and exit; instead, it automatically degrades and disables cognitive memory at startup with a warning log.
 
 ---
 
-## 4. 最小可运行配置示例
+## 4. Minimal Runnable Configuration Example
 
 ```toml
 [core]
@@ -184,169 +190,169 @@ model_name = "gpt-4o-mini"
 
 ---
 
-## 5. 全量字段说明
+## 5. Complete Field Reference
 
-### 4.1 `[core]` 机器人核心行为
+### 4.1 `[core]` Core Bot Behavior
 
-| 字段 | 默认值 | 说明 | 约束/回退 |
+| Field | Default | Description | Constraints / Fallback |
 |---|---:|---|---|
-| `bot_qq` | `0` | 机器人 QQ 号 | `>0` 才合法（严格模式必填） |
-| `superadmin_qq` | `0` | 超级管理员 QQ | `>0` 才合法（严格模式必填） |
-| `admin_qq` | `[]` | 初始管理员列表 | 与 `config.local.json` 中动态管理员合并 |
-| `forward_proxy_qq` | `0` | 音频转发代理 QQ（可选） | `<=0` 视为 `None` |
-| `process_every_message` | `true` | 群聊是否处理每条消息 | 关闭后仅处理 @ 触发 |
-| `process_private_message` | `true` | 是否处理私聊回复 | 关闭后私聊只记录历史，不回复 |
-| `process_poke_message` | `true` | 是否响应拍一拍 | 关闭后忽略 poke |
-| `context_recent_messages_limit` | `20` | 注入到提示词的最近历史条数；当前输入批次发车入队前冻结为请求级快照 | `<0` 视为 `0`（关闭注入）；无固定上限，受 `max_records` 与存储约束；已入队请求不受后续消息或配置热更新影响 |
-| `ai_request_max_retries` | `2` | 单次 LLM 请求失败重试次数；无工具调用且实际 `assistant.content` 为空白时也走此路径，原样重试同一轮请求。安全模型注入检测、Naga 审核与注入回复在遇到可重试 HTTP 错误（429 / 5xx）时同样使用该次数 | `<0` 自动回退到 `0`；支持热更新 |
-| `group_llm_queue_max_pending` | `128` | 每模型普通群聊 LLM 等待队列的新请求准入上限；支持环境变量 `GROUP_LLM_QUEUE_MAX_PENDING` | 必须为正整数，非法值报错；支持热更新，调低不会丢弃已接收请求 |
-| `missing_tool_call_retries` | `3` | 模型返回非空纯文本且无法恢复为本轮可用工具调用时的纠正重试次数（保留 assistant 纯文本 + 通用纠正提示，不写死具体 tool）；空白响应不计入此项；每次进入下一轮纠正重试前，warning 日志会以 `raw_content=repr(...)` 完整记录该轮原始响应；格式与失败回退规则见 [模型 API 与兼容层](model-compatibility.md#文本-tool-call-后备解析) | `<0` 自动回退到 `0`；支持热更新 |
+| `bot_qq` | `0` | Bot QQ number | Must be `>0` to be valid (required in strict mode) |
+| `superadmin_qq` | `0` | Superadmin QQ number | Must be `>0` to be valid (required in strict mode) |
+| `admin_qq` | `[]` | Initial admin list | Merged with dynamic admins in `config.local.json` |
+| `forward_proxy_qq` | `0` | Audio forwarding proxy QQ (optional) | `<=0` treated as `None` |
+| `process_every_message` | `true` | Whether to process every group chat message | When off, only handles @-mention triggers |
+| `process_private_message` | `true` | Whether to process private chat replies | When off, private chats only record history without replying |
+| `process_poke_message` | `true` | Whether to respond to pokes | When off, ignores pokes |
+| `context_recent_messages_limit` | `20` | Number of recent history messages injected into the prompt; frozen as a request-level snapshot before the current input batch is enqueued | `<0` treated as `0` (disables injection); no fixed upper bound, constrained by `max_records` and storage; enqueued requests are unaffected by subsequent messages or config hot reloads |
+| `ai_request_max_retries` | `2` | Max retry attempts on a single LLM request failure; also taken when there are no tool calls and the actual `assistant.content` is blank/whitespace, retrying the exact same turn. Security model injection detection, Naga moderation, and injection-reply calls also use this count on retryable HTTP errors (429 / 5xx) | `<0` falls back to `0`; supports hot reload |
+| `group_llm_queue_max_pending` | `128` | Admission limit for new requests in the per-model normal group-chat LLM waiting queue; supports env var `GROUP_LLM_QUEUE_MAX_PENDING` | Must be a positive integer, invalid values raise an error; supports hot reload; lowering it does not drop already accepted requests |
+| `missing_tool_call_retries` | `3` | Corrective retry count when the model returns non-empty plain text that cannot be recovered as a usable tool call for the current turn (keeps assistant plain text + generic corrective prompt, without hardcoding specific tools); blank responses do not count toward this; before entering the next corrective retry round, a warning log records the full raw response as `raw_content=repr(...)`; see [Model API & Compatibility Layer](model-compatibility.md#text-tool-call-fallback-parsing) for format and fallback rules | `<0` falls back to `0`; supports hot reload |
 
 ---
 
-### 4.2 `[access]` 访问控制
+### 4.2 `[access]` Access Control
 
-| 字段 | 默认值 | 说明 | 约束/回退 |
+| Field | Default | Description | Constraints / Fallback |
 |---|---:|---|---|
-| `mode` | `"off"` | 模式：`off` / `blacklist` / `allowlist` | 非法值回退 `off` |
-| `allowed_group_ids` | `[]` | 群白名单 | `allowlist` 模式生效 |
-| `blocked_group_ids` | `[]` | 群黑名单 | `blacklist` 模式生效（优先） |
-| `allowed_private_ids` | `[]` | 私聊白名单 | `allowlist` 模式生效 |
-| `blocked_private_ids` | `[]` | 私聊黑名单 | `blacklist` 模式生效 |
-| `superadmin_bypass_allowlist` | `true` | 超管私聊是否绕过私聊白名单 | 仅私聊，不影响群 |
-| `superadmin_bypass_private_blacklist` | `false` | 超管私聊是否绕过私聊黑名单 | 仅私聊 |
+| `mode` | `"off"` | Mode: `off` / `blacklist` / `allowlist` | Invalid values fall back to `off` |
+| `allowed_group_ids` | `[]` | Group allowlist | Active in `allowlist` mode |
+| `blocked_group_ids` | `[]` | Group blocklist | Active in `blacklist` mode (takes precedence) |
+| `allowed_private_ids` | `[]` | Private chat allowlist | Active in `allowlist` mode |
+| `blocked_private_ids` | `[]` | Private chat blocklist | Active in `blacklist` mode |
+| `superadmin_bypass_allowlist` | `true` | Whether superadmin private chats bypass the private allowlist | Private chats only; does not affect groups |
+| `superadmin_bypass_private_blacklist` | `false` | Whether superadmin private chats bypass the private blocklist | Private chats only |
 
-补充：
-- 若 `access.mode` 未设置，但任一名单非空，会进入兼容模式 `legacy`（黑白名单联动）；建议显式设置 `mode`。
-- `blocked_*` 优先于 `allowed_*`。
+Additional notes:
+- If `access.mode` is unset while any list is non-empty, compatibility mode `legacy` (combined allowlist/blocklist) is entered; explicitly setting `mode` is recommended.
+- `blocked_*` takes precedence over `allowed_*`.
 
 ---
 
-### 4.3 `[onebot]` 协议端连接
+### 4.3 `[onebot]` Protocol Client Connection
 
-> **部署前提**：QQ 消息的收发完全由外部协议端决定，本节只描述如何连接。请先按官方说明部署 OneBot V11 协议端（如 [NapCatQQ](https://github.com/NapNeko/NapCatQQ)、[Lagrange.Core](https://github.com/LagrangeDev/Lagrange.Core)）并配置 WebSocket 连接，再填写下列字段。四项自托管服务概览见[需要一并部署的自托管服务](deployment.md#需要一并部署的自托管服务概览)。
+> **Deployment Prerequisite**: Sending and receiving QQ messages is handled entirely by an external protocol client; this section only describes how to connect to it. Please deploy an OneBot V11 protocol client (such as [NapCatQQ](https://github.com/NapNeko/NapCatQQ) or [Lagrange.Core](https://github.com/LagrangeDev/Lagrange.Core)) following its official documentation and configure WebSocket connectivity before filling in the fields below. See [Overview of Self-Hosted Services to Deploy Alongside](deployment.md#4-self-hosted-companion-services-overview) for a summary of the four self-hosted services.
 
-| 字段 | 默认值 | 说明 | 约束/回退 |
+| Field | Default | Description | Constraints / Fallback |
 |---|---:|---|---|
-| `ws_url` | `""` | OneBot WebSocket 地址 | 模板示例通常写 `ws://127.0.0.1:3001`；严格模式必填 |
-| `token` | `""` | OneBot token | 同时用于 URL 参数与 `Authorization` 头 |
-| `file_send_mode` | `"local"` | Bot 本地文件发送方式：`local` / `url` / `stream` | 缺省或空值用默认值，兼容旧部署；去除首尾空白并转小写；非法非空值报配置错误 |
-| `file_send_host` | `"127.0.0.1"` | URL 模式传给 OneBot 的 Runtime 下载主机 | IPv4、IPv6 或域名，不包含协议、端口或路径；缺省或空值用默认值 |
+| `ws_url` | `""` | OneBot WebSocket URL | Template examples usually set `ws://127.0.0.1:3001`; required in strict mode |
+| `token` | `""` | OneBot token | Used in both URL query parameter and `Authorization` header |
+| `file_send_mode` | `"local"` | Bot local file delivery method: `local` / `url` / `stream` | Missing or empty uses default for legacy deployment compatibility; trimmed and lowercased; invalid non-empty values raise a config error |
+| `file_send_host` | `"127.0.0.1"` | Runtime download host passed to OneBot in URL mode | IPv4, IPv6, or domain name without scheme, port, or path; missing or empty uses default |
 
-`onebot.ws_url` / `onebot.token` 变更需要重启进程。`file_send_mode` / `file_send_host` 支持热更新：每次逻辑投递开始时取得独立快照，排队及进行中的投递保持旧值，后续投递使用新值。环境变量为 `ONEBOT_FILE_SEND_MODE` / `ONEBOT_FILE_SEND_HOST`，沿用 TOML 优先、环境变量补缺的规则。
+Changes to `onebot.ws_url` / `onebot.token` require restarting the process. `file_send_mode` / `file_send_host` support hot reload: each logical delivery obtains an independent snapshot when it starts; queued and in-flight deliveries keep their old values, while subsequent deliveries use the new values. Environment variables are `ONEBOT_FILE_SEND_MODE` / `ONEBOT_FILE_SEND_HOST`, following the TOML-first, env-fallback rule.
 
-- `local`（默认）：保留原有路径或 `file://` 格式，协议端必须能读取该路径。
-- `url`：复用 Runtime HTTP 监听，将本地文件复制为临时下载资源。URL 使用 `file_send_host` 与 **实际生效的监听端口**，不会使用尚未重启生效的新 `api.port`。需要 `[api].enabled = true` 且协议端能访问该监听；默认 `127.0.0.1` 指协议端自身的回环地址，跨容器时应填写其可达的 Bot 主机或域名，并配置可达的 `[api].host`。
-- `stream`：通过 NapCat `upload_file_stream` 扩展按 64 KiB 分块上传，校验完成后使用协议端路径发送。协议端不支持时明确报错，需手动选择其他模式。零字节文件不支持此模式。
+- `local` (default): Keeps the original path or `file://` format; the protocol client must be able to read that path.
+- `url`: Reuses the Runtime HTTP listener and copies local files into temporary downloadable resources. The URL uses `file_send_host` and the **currently active listening port**, not a new `api.port` that has not yet taken effect via restart. Requires `[api].enabled = true` and reachability from the protocol client; the default `127.0.0.1` refers to the protocol client's own loopback address, so across containers you should specify a reachable Bot host or domain and configure a reachable `[api].host`.
+- `stream`: Uploads in 64 KiB chunks via the NapCat `upload_file_stream` extension and sends using the protocol-side path once verified. Raises an explicit error if unsupported by the protocol client, requiring manual selection of another mode. Zero-byte files are not supported in this mode.
 
-这些选项只影响 Bot 本地文件；已有 HTTP/HTTPS URL、Base64 和协议端资源标识保持原样，展示文件名、附件 UID 和历史来源不变。旧配置未包含新字段且未通过环境变量指定模式时继续采用 `local`，保持原有发送行为；`url` 和 `stream` 需要显式启用。不能假定所有 OneBot 实现或 Lagrange.Core 都支持 NapCat 扩展。
+These options only affect Bot local files; existing HTTP/HTTPS URLs, Base64 payloads, and protocol-side resource IDs remain unchanged, and display filenames, attachment UIDs, and history sources are preserved. Legacy configs without the new fields and without an env override continue using `local` to preserve existing send behavior; `url` and `stream` require explicit selection. Do not assume all OneBot implementations or Lagrange.Core support NapCat extensions.
 
-`uv run deploy up` 会为配套的 NapCat 显式设置 `file_send_mode = "stream"`，`container` 与 `host` 模式均适用；无需配置 `file_send_host` 或共享发送目录。上表的 `local` 仍是一般配置及旧配置的默认值。
+`uv run deploy up` explicitly configures `file_send_mode = "stream"` for its bundled NapCat in both `container` and `host` modes, so neither `file_send_host` nor a shared send directory is needed. `local` in the table above remains the default for general and legacy configs.
 
-Stream 本地文件投递在同一 Bot 内串行，纯文本不等待上传锁。Stream／URL 文件准备、发送与明确失败后的文件消息段回退共用 8 分钟预算，排队不计时；临时资源保留 16 分钟。URL 副本在源文件删除或切换模式后仍可下载，到期拒绝新请求，已有下载允许完成。文件准备失败不会触发文件消息段回退或标记已发送；投递发出后无法确认结果时禁止自动重发。不会自动切换模式、自动重试上传或启动 Runtime。
+Stream local file deliveries are serialized within the same Bot, while plain text does not wait on the upload lock. Stream/URL file preparation, sending, and fallback to a file segment after explicit failure share an 8-minute budget excluding queue wait time; temporary resources are retained for 16 minutes. URL copies remain downloadable even if the source file is deleted or the mode changes; expired tokens reject new requests while allowing in-progress downloads to complete. File preparation failures never trigger file-segment fallback or mark delivery as sent; automatic retransmission is forbidden when delivery outcome is uncertain after dispatch. The system never automatically switches modes, retries uploads automatically, or starts Runtime automatically.
 
-传输过程使用分块 IO；现有附件登记与 NapCat 的分块合并仍可能读取完整文件，不保证整个链路固定内存占用。参见 [三模式部署要求](deployment.md#napcat--lagrangecore-部署要求)、[自托管服务概览](deployment.md#需要一并部署的自托管服务概览) 与 [临时文件接口](openapi.md#onebot-临时文件下载)。
+Transport uses chunked IO; existing attachment registration and NapCat's chunk reassembly may still read entire files, so fixed memory usage across the whole pipeline is not guaranteed. See [Three-Mode Deployment Requirements](deployment.md#napcat--lagrangecore-deployment-requirements), [Self-Hosted Services Overview](deployment.md#4-self-hosted-companion-services-overview), and [Temporary File Endpoint](openapi.md#onebot-temporary-file-download).
 
 ---
 
-### 4.4 `[models]` 模型配置总览
+### 4.4 `[models]` Model Configuration Overview
 
-### 4.4.1 生成模型通用字段
+### 4.4.1 Common Fields for Generative Models
 
-| 字段 | 含义 |
+| Field | Description |
 |---|---|
-| `api_url` | Provider 基址；OpenAI 兼容接口通常为 `.../v1`，Anthropic 原生接口可写站点根地址或 `.../v1` |
+| `api_url` | Provider base URL; OpenAI-compatible endpoints are typically `.../v1`, while native Anthropic endpoints can be the site root or `.../v1` |
 | `api_key` | API Key |
-| `model_name` | 模型名 |
-| `max_tokens` | 最大输出 token；OpenAI 模式下设为 `0` 或负数时不发送上限字段，Anthropic Messages 要求为正整数 |
-| `context_window_tokens` | 模型上下文窗口上限（token），用于 `/summary` 分块与 Prompt 预算；解析默认 `8192`，须按上游模型能力配置 |
-| `queue_interval_seconds` | 该模型请求队列发车间隔（秒）；`<=0` 为事件驱动，请求到达立即发车且空闲时不扫描；`>0` 按间隔扫描 |
-| `use_proxy` | 是否让该模型请求使用 `[proxy]` 中配置的代理地址；默认 `false`，各模型种类独立配置 |
-| `api_mode` | `openai.chat_completions`、`openai.responses` 或 `anthropic.messages`；旧 `chat_completions` / `responses` 仍兼容但会告警 |
-| `reasoning_enabled` | 是否发送当前 API mode 对应的 effort 参数 |
-| `reasoning_effort` | 自定义 effort 字符串；`adaptive` 原样发送，其余值也不做枚举或大小写改写 |
-| `thinking_param_enabled` | 是否发送由 `thinking_enabled` 自动生成的顶层 `thinking` 参数；默认 `true`，不影响 effort 或调用方显式传入的 `thinking` |
-| `thinking_enabled` | 是否启用旧式 `thinking` 参数 |
-| `thinking_budget_tokens` | thinking 预算 |
-| `thinking_include_budget` | 是否发送手动 `budget_tokens`；`anthropic.messages` 下关闭时使用 adaptive thinking |
-| `thinking_tool_call_compat` | 是否在本地历史保留兼容的可读 `reasoning_content`；默认 `true` |
-| `reasoning_content_replay` | 是否向上游原样回传推理载体；覆盖 Chat 兼容字段、Responses reasoning items / encrypted content、Anthropic thinking / redacted blocks；默认 `true` |
-| `system_prompt_as_user` | 是否将所有 `system`/`developer` 消息合并注入首条 `user`（仅 `openai.chat_completions`）；默认 `false` |
-| `responses_tool_choice_compat` | `responses` 下的 `tool_choice` 兼容开关：仅建议在默认关闭时请求仍返回 500、怀疑上游不兼容对象型 `tool_choice` 时再尝试开启；开启后降级为字符串 `"required"`；默认 `false` |
-| `responses_force_stateless_replay` | `responses` 下的续轮强制降级开关：启用后多轮工具调用始终跳过 `previous_response_id`，改为完整消息重放；默认 `false` |
-| `prompt_cache_enabled` | OpenAI 模式下是否自动生成稳定的 `prompt_cache_key`；Anthropic 模式不发送该字段；默认 `true` |
-| `request_params` | 额外请求体参数（透传给模型 API，保留字段会忽略） |
+| `model_name` | Model name |
+| `max_tokens` | Max output tokens; in OpenAI mode, `0` or negative omits the limit field; Anthropic Messages requires a positive integer |
+| `context_window_tokens` | Model context window limit (tokens), used for `/summary` chunking and prompt budgeting; parser defaults to `8192` and must be set according to upstream model capacity |
+| `queue_interval_seconds` | Request queue dispatch interval (seconds) for this model; `<=0` is event-driven (dispatches immediately on arrival with no idle polling); `>0` scans at the specified interval |
+| `use_proxy` | Whether requests for this model use the proxy configured in `[proxy]`; defaults to `false`, configured independently per model type |
+| `api_mode` | `openai.chat_completions`, `openai.responses`, or `anthropic.messages`; legacy `chat_completions` / `responses` still work with a warning |
+| `reasoning_enabled` | Whether to send the effort parameter corresponding to the current API mode |
+| `reasoning_effort` | Custom effort string; `adaptive` is sent verbatim, and other values are neither enum-restricted nor case-rewritten |
+| `thinking_param_enabled` | Whether to send the top-level `thinking` parameter auto-generated from `thinking_enabled`; defaults to `true`, without affecting effort or an explicit `thinking` passed by the caller |
+| `thinking_enabled` | Whether to enable the legacy `thinking` parameter |
+| `thinking_budget_tokens` | Thinking budget |
+| `thinking_include_budget` | Whether to send manual `budget_tokens`; when disabled under `anthropic.messages`, uses adaptive thinking |
+| `thinking_tool_call_compat` | Whether to retain compatible human-readable `reasoning_content` in local history; defaults to `true` |
+| `reasoning_content_replay` | Whether to replay reasoning carriers verbatim upstream; covers Chat compatibility fields, Responses reasoning items / encrypted content, and Anthropic thinking / redacted blocks; defaults to `true` |
+| `system_prompt_as_user` | Whether to merge and inject all `system`/`developer` messages into the first `user` message (`openai.chat_completions` only); defaults to `false` |
+| `responses_tool_choice_compat` | `tool_choice` compatibility toggle under `responses`: recommended only when requests still return 500 with it off and you suspect the upstream does not support object-style `tool_choice`; when enabled, downgrades to string `"required"`; defaults to `false` |
+| `responses_force_stateless_replay` | Forced multi-turn stateless fallback under `responses`: when enabled, multi-turn tool calls always skip `previous_response_id` and replay the full message list; defaults to `false` |
+| `prompt_cache_enabled` | Whether to auto-generate a stable `prompt_cache_key` in OpenAI modes; not sent in Anthropic mode; defaults to `true` |
+| `request_params` | Extra request body parameters (passed through to the model API; reserved fields are ignored) |
 
-普通群聊队列过长时，仅裁剪尚未发车的外围请求；已经启动的 AI 调用所等待的 LLM 子请求及重试保留原相对顺序，避免调用方因裁剪而继续等待超时。
+When the normal group-chat queue grows too long, only outer requests that have not yet been dispatched are pruned; LLM sub-requests and retries awaited by already-started AI calls preserve their original relative order so callers do not wait until timeout due to pruning.
 
-普通群聊的新 LLM 子请求入队前，会按模型检查当前等待中的 LLM 数量；达到 `[core].group_llm_queue_max_pending` 时返回可读的 `QueueFull` 错误并记录日志，调用方会清理该请求的等待状态，不裁剪已接收请求。普通自动回复可能在有限次重试后结束而不发送回复。此限制不作用于其他优先级通道或其他模型；已接收任务的重试仍可回插，调低上限也不清空旧任务。它是新请求的排队准入限制，不是总并发或内存上限：在途调用不计入，重试可能使等待数量暂时超过配置值。
+Before a new LLM sub-request for normal group chat is enqueued, the current pending LLM count for that model is checked; when it reaches `[core].group_llm_queue_max_pending`, a readable `QueueFull` error is returned and logged, and the caller cleans up that request's waiting state without pruning already accepted requests. Normal auto-replies may end after limited retries without sending a reply. This limit does not apply to other priority lanes or other models; retries of already accepted tasks can still be re-inserted, and lowering the limit does not clear existing tasks. It is an admission queue limit for new requests, not a total concurrency or memory cap: in-flight calls are not counted, and retries may temporarily push pending counts above the configured value.
 
-请求模式说明：
-- `api_mode="openai.chat_completions"`：走 `AsyncOpenAI.chat.completions.create(...)`
-  - `max_tokens > 0` 时发送 `max_tokens`；为 `0` 或负数时省略
-  - `thinking_enabled=true` 且 `thinking_param_enabled=true` 时发送兼容接口常用的顶层 `thinking`
-  - `reasoning_enabled=true` 时发送顶层 `reasoning_effort="..."`
-  - 回放开启时优先恢复响应原始字段：`reasoning_content`、`reasoning_details`、`reasoning`、`encrypted_content`、`thinking`；OpenRouter 的 `reasoning_details` 数组、签名与密文保持原顺序和原值
-  - 旧历史没有原始载体时，才回退到可读 `reasoning_content`
-- `api_mode="openai.responses"`：走 `AsyncOpenAI.responses.create(...)`
-  - `max_tokens > 0` 时映射为 `max_output_tokens`；为 `0` 或负数时省略
-  - `thinking_enabled=true` 且 `thinking_param_enabled=true` 时发送兼容接口使用的顶层 `thinking`
-  - `reasoning_enabled=true` 时发送 `reasoning.effort`；`request_params.reasoning` 的 `summary` 等其他键会保留并与 effort 合并
-  - 若 `request_params` 里带 `response_format` / `verbosity`，会自动映射到 `text.format` / `text.verbosity`
-  - 默认使用官方对象格式：`{"type":"function","name":"..."}`
-  - `responses_tool_choice_compat=true` 时，会把指定函数的 `tool_choice` 降级为字符串 `"required"`，并只保留目标工具，用于兼容部分不完整代理
-  - 默认使用 `previous_response_id + function_call_output` 增量续轮，并在每轮重新发送当前 `instructions`
-  - `responses_force_stateless_replay=true` 时跳过 `previous_response_id`，按历史顺序回放原始 `output` items；推理回放开启时自动请求并回放 `reasoning.encrypted_content`
-  - SDK 展开的 `function_call.id=null` / `namespace=null` 只在 function call replay item 上定向删除；真实 `fc_*` id、非空 namespace 与其他显式 null 不做全局清洗
-  - Responses 工具续轮遵循 OpenAI 的标准字段语义：工具结果使用 `function_call_output.call_id` 关联前一轮工具调用；`function_call.id` 若存在，必须是模型生成的 output item id（通常为 `fc_*`），不能把 `call_*` 误写进 `id`
-  - 仅建议在默认关闭时请求仍返回 500，再尝试开启这些兼容开关
-  - 当前已知 `new-api v0.11.4-alpha.3` 存在这类兼容问题
-- `api_mode="anthropic.messages"`：走 `AsyncAnthropic.messages.create(...)` / `messages.stream(...)`
-  - 官方 Messages API 将 `max_tokens` 定义为必填字段；运行时要求其为正整数并原样发送，`0` 或负数会在请求发出前报错
-  - 自动转换顶层 `system`、图片、函数工具、`tool_use` / `tool_result`，不使用手写 HTTP 请求
-  - `thinking_enabled=true`、`thinking_param_enabled=true` 且 `thinking_include_budget=true` 时发送 `thinking={type="enabled", budget_tokens=...}`；预算必须 `>=1024` 且严格小于本次 `max_tokens`
-  - `thinking_enabled=true`、`thinking_param_enabled=true` 且 `thinking_include_budget=false` 时发送 `thinking={type="adaptive"}`
-  - `reasoning_enabled=true` 时发送 `output_config.effort`，值按 `reasoning_effort` 原样透传；其他 `output_config` 键继续保留
-  - 回放开启时按原顺序发送完整 `thinking` / `redacted_thinking` / `text` / `tool_use` blocks；关闭时只过滤 thinking 与 redacted blocks
-  - Anthropic thinking 开启时不支持强制指定工具，强制 `tool_choice` 会降级为 `auto`
+API mode details:
+- `api_mode="openai.chat_completions"`: Uses `AsyncOpenAI.chat.completions.create(...)`
+  - Sends `max_tokens` when `max_tokens > 0`; omits when `0` or negative
+  - Sends top-level `thinking` (commonly used by compatible APIs) when `thinking_enabled=true` and `thinking_param_enabled=true`
+  - Sends top-level `reasoning_effort="..."` when `reasoning_enabled=true`
+  - When replay is enabled, prioritizes restoring raw response fields: `reasoning_content`, `reasoning_details`, `reasoning`, `encrypted_content`, `thinking`; OpenRouter's `reasoning_details` array, signatures, and ciphertext preserve their original order and values
+  - Falls back to human-readable `reasoning_content` only when legacy history lacks raw carriers
+- `api_mode="openai.responses"`: Uses `AsyncOpenAI.responses.create(...)`
+  - Maps `max_tokens > 0` to `max_output_tokens`; omits when `0` or negative
+  - Sends top-level `thinking` (used by compatible APIs) when `thinking_enabled=true` and `thinking_param_enabled=true`
+  - Sends `reasoning.effort` when `reasoning_enabled=true`; other keys in `request_params.reasoning` such as `summary` are preserved and merged with effort
+  - If `request_params` includes `response_format` / `verbosity`, they are automatically mapped to `text.format` / `text.verbosity`
+  - Uses the official object format by default: `{"type":"function","name":"..."}`
+  - When `responses_tool_choice_compat=true`, downgrades targeted function `tool_choice` to string `"required"` and keeps only the target tool for compatibility with incomplete proxies
+  - Uses `previous_response_id + function_call_output` incremental continuation by default, resending current `instructions` on each turn
+  - When `responses_force_stateless_replay=true`, skips `previous_response_id` and replays raw `output` items in historical order; automatically requests and replays `reasoning.encrypted_content` when reasoning replay is enabled
+  - SDK-expanded `function_call.id=null` / `namespace=null` are stripped selectively only on function call replay items; real `fc_*` IDs, non-null namespaces, and other explicit nulls are not globally stripped
+  - Responses tool continuation follows OpenAI's standard field semantics: tool results link to the prior tool call via `function_call_output.call_id`; if `function_call.id` is present, it must be the model-generated output item ID (usually `fc_*`), never a `call_*` ID mistakenly placed in `id`
+  - Only try enabling these compatibility switches if requests still return 500 with them off
+  - `new-api v0.11.4-alpha.3` is currently known to exhibit this compatibility issue
+- `api_mode="anthropic.messages"`: Uses `AsyncAnthropic.messages.create(...)` / `messages.stream(...)`
+  - The official Messages API defines `max_tokens` as required; runtime requires a positive integer and sends it verbatim, failing before the request is sent if `0` or negative
+  - Automatically converts top-level `system`, images, function tools, and `tool_use` / `tool_result` without hand-rolled HTTP requests
+  - Sends `thinking={type="enabled", budget_tokens=...}` when `thinking_enabled=true`, `thinking_param_enabled=true`, and `thinking_include_budget=true`; budget must be `>=1024` and strictly less than the current `max_tokens`
+  - Sends `thinking={type="adaptive"}` when `thinking_enabled=true`, `thinking_param_enabled=true`, and `thinking_include_budget=false`
+  - Sends `output_config.effort` when `reasoning_enabled=true`, passing `reasoning_effort` verbatim; other `output_config` keys are preserved
+  - When replay is enabled, sends complete `thinking` / `redacted_thinking` / `text` / `tool_use` blocks in original order; when disabled, only strips thinking and redacted blocks
+  - Forcing a specific tool is unsupported while Anthropic thinking is enabled; forced `tool_choice` is downgraded to `auto`
 
-Prompt caching 补充：
-- `openai.chat_completions` / `openai.responses` 下，当 `prompt_cache_enabled=true` 且未显式设置 `prompt_cache_key` 时，运行时会按“模型名 + call_type + 会话作用域”自动生成稳定 key。
-- `anthropic.messages` 不发送 OpenAI 的 `prompt_cache_key`；需要 Anthropic prompt caching 时，通过 `request_params.cache_control` 配置官方 `cache_control`。
-- 该 key 只用于提升路由稳定性，不改变 prompt 内容。
-- 想提高缓存命中率时，仍应尽量把静态内容放前面、把高频变化内容放后面。
+Prompt caching notes:
+- Under `openai.chat_completions` / `openai.responses`, when `prompt_cache_enabled=true` and `prompt_cache_key` is not explicitly set, runtime automatically generates a stable key from "model name + call_type + session scope".
+- `anthropic.messages` does not send OpenAI's `prompt_cache_key`; to use Anthropic prompt caching, configure the official `cache_control` via `request_params.cache_control`.
+- This key only improves routing stability and does not alter prompt contents.
+- To maximize cache hit rates, keep static content earlier in the prompt and frequently changing content later.
 
-`request_params` 说明：
-- 适合放 provider 私有请求体字段，例如 `metadata`、`temperature`、兼容网关扩展参数等。
-- `reasoning_effort` 与 `thinking` 由正式配置字段控制，`request_params` 中的同名保留字段不能覆盖；兼容 Chat 的 `reasoning` 对象、Responses 的 `reasoning.summary` 等附加键、Anthropic 的其他 `output_config` 键属于明确的合并例外，专用 effort 配置优先。
-- `thinking_param_enabled=false` 只禁止根据 `thinking_enabled` 自动生成参数。代码调用方通过单次请求参数显式传入的 `thinking` 仍会发送；`reasoning_enabled` / `reasoning_effort` 完全独立，不受该开关影响。
-- 消息总结分块读取 `[models.summary].context_window_tokens`（未单独配置时回退 `[models.agent]`）；不再使用硬编码窗口或 `request_params` 里的 `context_length` 类字段。
+`request_params` notes:
+- Suitable for provider-specific request body fields such as `metadata`, `temperature`, or compatible gateway extension parameters.
+- `reasoning_effort` and `thinking` are controlled by dedicated config fields, and same-named reserved fields in `request_params` cannot override them; compatible Chat's `reasoning` object, additional keys like `reasoning.summary` in Responses, and other `output_config` keys in Anthropic are explicit merge exceptions where dedicated effort settings take precedence.
+- `thinking_param_enabled=false` only suppresses auto-generation from `thinking_enabled`. Any `thinking` explicitly passed by code callers via per-request parameters is still sent; `reasoning_enabled` / `reasoning_effort` are completely independent and unaffected by this switch.
+- Message summary chunking reads `[models.summary].context_window_tokens` (falling back to `[models.agent]` if unconfigured); hardcoded windows or `context_length`-style fields inside `request_params` are no longer used.
 
-#### 思维链续传迁移说明
+#### Thinking Chain Continuation Migration Notes
 
-旧文档曾将 `thinking_tool_call_compat=true` 描述为“向上游回传 `reasoning_content`”。当前实现已拆分为两个独立开关：
+Earlier docs described `thinking_tool_call_compat=true` as "sending `reasoning_content` back upstream". The current implementation splits this into two independent switches:
 
-| 开关 | 作用 |
+| Switch | Effect |
 |------|------|
-| `thinking_tool_call_compat=true`（默认） | 在本地历史保留兼容的可读 `reasoning_content`，供日志与旧历史回退 |
-| `reasoning_content_replay=true`（默认） | 优先原样回传当前有效历史中的全部原生推理结构；旧历史缺少原始结构时才回退 `reasoning_content` |
+| `thinking_tool_call_compat=true` (default) | Retains compatible human-readable `reasoning_content` in local history for logging and legacy history fallback |
+| `reasoning_content_replay=true` (default) | Prioritizes replaying all native reasoning structures in active history verbatim; falls back to `reasoning_content` only when legacy history lacks raw structures |
 
-**升级建议**：
-- 若不希望向上游发送任何明文、summary、签名或加密推理材料，请在对应模型节显式设置 `reasoning_content_replay = false`。
-- MiMo / DeepSeek 等兼容接口通常使用 `api_mode = "openai.chat_completions"`；Responses 兼容网关仅在状态续轮不可用时再开启 `responses_force_stateless_replay`。
+**Upgrade recommendations**:
+- If you do not want to send any plaintext, summary, signature, or encrypted reasoning material upstream, explicitly set `reasoning_content_replay = false` in the corresponding model section.
+- Compatible endpoints such as MiMo / DeepSeek normally use `api_mode = "openai.chat_completions"`; only enable `responses_force_stateless_replay` on Responses-compatible gateways when stateful continuation is unavailable.
 
-兼容字段（旧配置）：
+Legacy compatibility field:
 - `models.<x>.deepseek_new_cot_support`
-  - 若开启：等效默认 `thinking_include_budget=false` + `thinking_tool_call_compat=true`
-  - 显式设置新字段时，以新字段为准。
+  - When enabled: equivalent to default `thinking_include_budget=false` + `thinking_tool_call_compat=true`
+  - Explicit new fields take precedence when set.
 
-三种 SDK 的请求/响应归一化、CoT 原生载体回放、Responses 状态续轮和文本 Tool Call 后备解析统一记录在[模型 API 与兼容层](model-compatibility.md)。
+Request/response normalization across the three SDKs, native CoT carrier replay, Responses stateful continuation, and text tool-call fallback parsing are all documented in [Model API & Compatibility Layer](model-compatibility.md).
 
-### 4.4.2 `[models.chat]` 主对话模型
+### 4.4.2 `[models.chat]` Main Chat Model
 
-默认：
+Defaults:
 - `max_tokens=8192`
-- `queue_interval_seconds=1.0`（`<=0` 事件驱动立即发车，`>0` 按间隔扫描）
+- `queue_interval_seconds=1.0` (`<=0` for event-driven immediate dispatch; `>0` for interval scanning)
 - `api_mode="openai.chat_completions"`
 - `reasoning_enabled=false`
 - `reasoning_effort="medium"`
@@ -358,14 +364,14 @@ Prompt caching 补充：
 - `responses_force_stateless_replay=false`
 - `use_proxy=false`
 
-补充：
-- 若上游只提供 `/v1/responses`，可将 `api_mode` 切到 `openai.responses`。
-- `[models.chat.request_params]` 可放 `temperature`、`response_format`、`verbosity`、兼容网关 `reasoning` 对象或其他私有字段。
+Notes:
+- If the upstream only provides `/v1/responses`, switch `api_mode` to `openai.responses`.
+- `[models.chat.request_params]` can hold `temperature`, `response_format`, `verbosity`, compatible gateway `reasoning` objects, or other custom fields.
 
-### 4.4.3 `[models.vision]` 视觉模型
+### 4.4.3 `[models.vision]` Vision Model
 
-默认：
-- `queue_interval_seconds=1.0`（`<=0` 事件驱动立即发车，`>0` 按间隔扫描）
+Defaults:
+- `queue_interval_seconds=1.0` (`<=0` for event-driven immediate dispatch; `>0` for interval scanning)
 - `api_mode="openai.chat_completions"`
 - `reasoning_enabled=false`
 - `reasoning_effort="medium"`
@@ -377,27 +383,27 @@ Prompt caching 补充：
 - `responses_force_stateless_replay=false`
 - `use_proxy=false`
 
-媒体分析的进程内缓存按完整媒体来源、媒体类型与补充指令区分；相同输入复用结果，长路径或 data URL 的共同前缀不会串用分析结果。
+The in-process cache for media analysis is keyed by full media source, media type, and extra instructions; identical inputs reuse results, while long paths or data URLs sharing a common prefix will not collide or mix up analysis results.
 
-### 4.4.4 `[models.security]` 安全模型
+### 4.4.4 `[models.security]` Security Model
 
-字段：
-- 额外开关：`enabled=true`
-- 默认：`max_tokens=100`、`queue_interval_seconds=1.0`（`<=0` 事件驱动立即发车，`>0` 按间隔扫描）、`api_mode="openai.chat_completions"`、`reasoning_enabled=false`、`reasoning_effort="medium"`、`thinking_param_enabled=true`、`thinking_budget_tokens=0`、`thinking_tool_call_compat=true`、`reasoning_content_replay=true`、`responses_tool_choice_compat=false`、`responses_force_stateless_replay=false`、`use_proxy=false`
+Fields:
+- Additional switch: `enabled=true`
+- Defaults: `max_tokens=100`, `queue_interval_seconds=1.0` (`<=0` for event-driven immediate dispatch; `>0` for interval scanning), `api_mode="openai.chat_completions"`, `reasoning_enabled=false`, `reasoning_effort="medium"`, `thinking_param_enabled=true`, `thinking_budget_tokens=0`, `thinking_tool_call_compat=true`, `reasoning_content_replay=true`, `responses_tool_choice_compat=false`, `responses_force_stateless_replay=false`, `use_proxy=false`
 
-关键回退逻辑：
-- 若 `api_url/api_key/model_name` 任一缺失，会自动回退为 chat 模型（并告警）。
-- 回退时会继承 chat 的 `api_mode`、`reasoning_*`、`thinking_param_enabled`、`responses_tool_choice_compat`、`responses_force_stateless_replay` 与 `request_params`；其余旧 `thinking_*` 仍保持安全模型自身默认值；`use_proxy` 仍只读取 `[models.security]` 自身配置，默认 `false`。
-- 注入检测、Naga 审核与注入回复遇到可重试 HTTP 错误（429 / 5xx）时，按 `[core].ai_request_max_retries` 重试；注入检测在重试耗尽后仍失败则按检测到注入处理。
+Key fallback behavior:
+- If any of `api_url/api_key/model_name` is missing, automatically falls back to the chat model (with a warning).
+- Fallback inherits chat's `api_mode`, `reasoning_*`, `thinking_param_enabled`, `responses_tool_choice_compat`, `responses_force_stateless_replay`, and `request_params`; remaining legacy `thinking_*` keep security model's own defaults; `use_proxy` still only reads `[models.security]`'s own config, defaulting to `false`.
+- Injection detection, Naga moderation, and injection replies retry on retryable HTTP errors (429 / 5xx) according to `[core].ai_request_max_retries`; if injection detection still fails after retries are exhausted, it is treated as injection detected.
 
-### 4.4.5 `[models.naga]` Naga 审核模型
+### 4.4.5 `[models.naga]` Naga Moderation Model
 
-用途：
-- 仅用于 `POST /api/v1/naga/messages/send` 前的消息审核。
+Purpose:
+- Used solely for message moderation prior to `POST /api/v1/naga/messages/send`.
 
-默认：
+Defaults:
 - `max_tokens=160`
-- `queue_interval_seconds=1.0`（`<=0` 事件驱动立即发车，`>0` 按间隔扫描）
+- `queue_interval_seconds=1.0` (`<=0` for event-driven immediate dispatch; `>0` for interval scanning)
 - `api_mode="openai.chat_completions"`
 - `reasoning_enabled=false`
 - `reasoning_effort="medium"`
@@ -411,14 +417,14 @@ Prompt caching 补充：
 - `responses_force_stateless_replay=false`
 - `use_proxy=false`
 
-关键回退逻辑：
-- 若整个节缺失或 `api_url/api_key/model_name` 任一缺失：完整回退到 `models.security`，并沿用安全模型的请求参数；`use_proxy` 仍只读取 `[models.naga]` 自身配置，默认 `false`。
+Key fallback behavior:
+- If the entire section is missing or any of `api_url/api_key/model_name` is missing: falls back completely to `models.security` and inherits its request parameters; `use_proxy` still only reads `[models.naga]`'s own config, defaulting to `false`.
 
-### 4.4.6 `[models.agent]` Agent 执行模型
+### 4.4.6 `[models.agent]` Agent Execution Model
 
-默认：
+Defaults:
 - `max_tokens=4096`
-- `queue_interval_seconds=1.0`（`<=0` 事件驱动立即发车，`>0` 按间隔扫描）
+- `queue_interval_seconds=1.0` (`<=0` for event-driven immediate dispatch; `>0` for interval scanning)
 - `api_mode="openai.chat_completions"`
 - `reasoning_enabled=false`
 - `reasoning_effort="medium"`
@@ -429,32 +435,32 @@ Prompt caching 补充：
 - `responses_force_stateless_replay=false`
 - `use_proxy=false`
 
-### 4.4.7 `[models.historian]` 史官模型
+### 4.4.7 `[models.historian]` Historian Model
 
-- 用于认知记忆后台改写。
-- 若整个节缺失或为空：完整回退到 `models.agent`。
-- 若部分字段缺失：逐项继承 agent 配置，包括 `api_mode`、`reasoning_*`、`thinking_*`、`responses_tool_choice_compat`、`responses_force_stateless_replay` 与 `request_params`。
-- `thinking_param_enabled` 默认继承 agent，也可在 historian 节或 `HISTORIAN_MODEL_THINKING_PARAM_ENABLED` 中独立覆盖。
-- `use_proxy` 不继承 agent；`[models.historian]` 存在时未显式配置仍默认 `false`。
-- `queue_interval_seconds<=0` 时事件驱动立即发车，空闲时不扫描；`>0` 时按间隔扫描。
+- Used for background cognitive memory rewriting.
+- If the entire section is missing or empty: falls back completely to `models.agent`.
+- If partial fields are missing: inherits field-by-field from agent config, including `api_mode`, `reasoning_*`, `thinking_*`, `responses_tool_choice_compat`, `responses_force_stateless_replay`, and `request_params`.
+- `thinking_param_enabled` inherits from agent by default, and can be independently overridden in the historian section or via `HISTORIAN_MODEL_THINKING_PARAM_ENABLED`.
+- `use_proxy` does not inherit from agent; when `[models.historian]` is present and unconfigured, it still defaults to `false`.
+- `queue_interval_seconds<=0` triggers event-driven immediate dispatch with no idle scanning; `>0` scans at intervals.
 
-#### `[models.summary]` 消息总结模型
+#### `[models.summary]` Message Summary Model
 
-- 用于 `/summary`、`/sum` 与内部 SummaryService；主 AI 对话中的 `summary_agent` 仍走 `[models.agent]`。
-- 若整个节缺失或为空：完整回退到 `models.agent`。
-- 若部分字段缺失：逐项继承 agent 配置，包括 `api_mode`、`reasoning_*`、`thinking_*`、`responses_tool_choice_compat`、`responses_force_stateless_replay` 与 `request_params`。
-- `thinking_param_enabled` 默认继承 agent，也可在 summary 节或 `SUMMARY_MODEL_THINKING_PARAM_ENABLED` 中独立覆盖。
-- `use_proxy` 不继承 agent；`[models.summary]` 存在时未显式配置仍默认 `false`。
+- Used by `/summary`, `/sum`, and internal `SummaryService`; `summary_agent` inside main AI conversations still uses `[models.agent]`.
+- If the entire section is missing or empty: falls back completely to `models.agent`.
+- If partial fields are missing: inherits field-by-field from agent config, including `api_mode`, `reasoning_*`, `thinking_*`, `responses_tool_choice_compat`, `responses_force_stateless_replay`, and `request_params`.
+- `thinking_param_enabled` inherits from agent by default, and can be independently overridden in the summary section or via `SUMMARY_MODEL_THINKING_PARAM_ENABLED`.
+- `use_proxy` does not inherit from agent; when `[models.summary]` is present and unconfigured, it still defaults to `false`.
 
-### 4.4.8 `[models.grok]` Grok 搜索模型
+### 4.4.8 `[models.grok]` Grok Search Model
 
-用途：
-- 仅供 `web_agent` 内的 `grok_search` 子工具使用。
-- 工具调用该模型时会注入专用 system prompt：以服务端当前时间作为“今天 / 最新 / 最近”的基准，要求先搜索、使用多组搜索查询或多个搜索工具、禁止编造，并在结果中给出来源。
+Purpose:
+- Used exclusively by the `grok_search` sub-tool inside `web_agent`.
+- When calling this model, the tool injects a dedicated system prompt: using the server's current time as the baseline for "today / latest / recent", requiring searching first, issuing multiple search queries or multiple search tools, prohibiting fabrication, and citing sources in the output.
 
-默认：
+Defaults:
 - `max_tokens=8192`
-- `queue_interval_seconds=1.0`（`<=0` 事件驱动立即发车，`>0` 按间隔扫描）
+- `queue_interval_seconds=1.0` (`<=0` for event-driven immediate dispatch; `>0` for interval scanning)
 - `api_mode="openai.chat_completions"`
 - `reasoning_enabled=false`
 - `reasoning_effort="medium"`
@@ -468,69 +474,71 @@ Prompt caching 补充：
 - `responses_force_stateless_replay=false`
 - `use_proxy=false`
 
-补充：
-- Grok 与其他生成模型一样支持三种 `api_mode` 及完整 thinking/reasoning/replay 配置。
-- `[models.grok.request_params]` 的保留字段规则由所选 `api_mode` 决定。
+Notes:
+- Like other generative models, Grok supports all three `api_mode` options and full thinking/reasoning/replay configuration.
+- Reserved-field rules for `[models.grok.request_params]` are determined by the selected `api_mode`.
 
-### 4.4.9 模型池
+### 4.4.9 Model Pools
 
-相关节：
+Related sections:
 - `[models.chat.pool]`
 - `[models.agent.pool]`
 - `[[models.chat.pool.models]]`
 - `[[models.agent.pool.models]]`
 
-字段：
+Fields:
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `enabled` | `false` | 当前池开关 |
+| `enabled` | `false` | Toggle for this pool |
 | `strategy` | `"default"` | `default` / `round_robin` / `random` |
-| `models` | `[]` | 池中模型列表 |
+| `models` | `[]` | List of models in the pool |
 
-`models` 条目支持字段：
-- `model_name`（必填）
+Supported fields per `models` entry:
+- `model_name` (required)
 - `api_url` / `api_key` / `max_tokens` / `queue_interval_seconds`
 - `api_mode` / `reasoning_enabled` / `reasoning_effort` / `reasoning_content_replay`
-- `thinking_*`（包含 `thinking_param_enabled`）/ `system_prompt_as_user` / `responses_tool_choice_compat` / `responses_force_stateless_replay`
+- `thinking_*` (including `thinking_param_enabled`) / `system_prompt_as_user` / `responses_tool_choice_compat` / `responses_force_stateless_replay`
 - `prompt_cache_enabled` / `stream_enabled` / `request_params`
-- 以上可选字段缺省继承主模型
-- `use_proxy` 是每个池条目独立开关，默认 `false`，不继承主模型，也没有池级总开关
-- `queue_interval_seconds<=0` 表示事件驱动立即发车；`>0` 时按间隔扫描。
+- Optional fields above inherit from the primary model when omitted
+- `use_proxy` is an independent per-entry switch defaulting to `false`; it does not inherit from the primary model and has no pool-level master switch
+- `queue_interval_seconds<=0` enables event-driven immediate dispatch; `>0` scans at intervals.
 
-`request_params` 继承规则：
-- `[[models.chat.pool.models]]` 与 `[[models.agent.pool.models]]` 的 `request_params` 会与主模型按顶层键浅合并。
-- 同名键由池条目覆盖；嵌套对象按整键替换，不做深合并。
+`request_params` inheritance rules:
+- `request_params` in `[[models.chat.pool.models]]` and `[[models.agent.pool.models]]` are shallow-merged by top-level keys with the primary model.
+- Same-named keys are overridden by the pool entry; nested objects are replaced whole without deep merging.
 
-生效条件（全部满足才启用池）：
+Activation conditions (all must be satisfied to enable a pool):
 1. `features.pool_enabled=true`
-2. 对应池 `enabled=true`
-3. 池列表非空
+2. The corresponding pool has `enabled=true`
+3. The pool list is non-empty
 
-### 4.4.10 `[models.embedding]` 嵌入模型
+### 4.4.10 `[models.embedding]` Embedding Model
 
-`[models.embedding]` 是所有功能共用的**默认**嵌入配置，也是唯一需要配置的嵌入表。
+`[models.embedding]` is the shared **default** embedding config across all features, and the only embedding table required.
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `api_url` | `""` | 嵌入 API 地址 |
+| `api_url` | `""` | Embedding API URL |
 | `api_key` | `""` | API Key |
-| `model_name` | `""` | 模型名 |
-| `use_proxy` | `false` | 是否使用 `[proxy]` 中的代理地址 |
-| `queue_interval_seconds` | `0.0` | 发车间隔；`<=0` 表示请求到达立即发车，`>0` 表示两次发车间隔 |
-| `dimensions` | `0` | 向量维度；`0`/空视为 `None`（模型默认） |
-| `query_instruction` | `""` | 查询前缀；原样保留首尾空白，与查询文本直接拼接 |
-| `document_instruction` | `""` | 文档前缀；原样保留首尾空白，与文档文本直接拼接 |
-| `request_params` | `{}` | 额外请求体参数；保留字段如 `model`/`input`/`dimensions` 会忽略 |
+| `model_name` | `""` | Model name |
+| `use_proxy` | `false` | Whether to use the proxy configured in `[proxy]` |
+| `queue_interval_seconds` | `0.0` | Dispatch interval; `<=0` dispatches immediately on arrival, `>0` sets interval between dispatches |
+| `dimensions` | `0` | Vector dimensions; `0`/empty treated as `None` (model default) |
+| `query_instruction` | `""` | Query prefix; leading/trailing whitespace preserved verbatim and concatenated directly with query text |
+| `document_instruction` | `""` | Document prefix; leading/trailing whitespace preserved verbatim and concatenated directly with document text |
+| `request_params` | `{}` | Extra request body parameters; reserved fields such as `model`/`input`/`dimensions` are ignored |
 
-#### 4.4.10.1 `[models.embedding.features.<name>]` 按功能覆写
+<a id="44101-modelsembeddingfeaturesname-per-feature-overrides"></a>
 
-支持单独设置的功能名：`knowledge`（知识库）、`cognitive`（认知记忆）、`memes`（梗库）。
-每个功能都可以选择完全继承默认配置，或按字段覆写：
+#### 4.4.10.1 `[models.embedding.features.<name>]` Per-Feature Overrides
+
+Feature names supporting per-feature overrides: `knowledge` (knowledge base), `cognitive` (cognitive memory), `memes` (meme library).
+Each feature can choose to inherit the default configuration completely or override field by field:
 
 ```toml
 [models.embedding.features.cognitive]
-use_default = false          # 单独设置
+use_default = false          # Configure individually
 model_name = "qwen3-embedding-4b"
 dimensions = 2560
 queue_interval_seconds = 1.0
@@ -538,279 +546,279 @@ query_instruction = "Instruct: 检索相关记忆\nQuery: "
 document_instruction = "passage: "
 ```
 
-| 字段 | 哨兵值（= 继承默认） | 说明 |
+| Field | Sentinel Value (= Inherit Default) | Description |
 |---|---:|---|
-| `use_default` | `true` | `true` 时本表其余字段全部忽略 |
-| `api_url` / `api_key` / `model_name` | `""` | 覆写连接与模型名 |
-| `use_proxy` | `"inherit"` | 也可写 `"default"`；`true`/`false` 覆盖默认值 |
-| `context_window_tokens` | `<=0` | 覆写上下文窗口上限 |
-| `queue_interval_seconds` | `<0` | `0` 表示请求到达立即发车 |
-| `dimensions` | `<0` | `0` 表示使用模型默认维度 |
-| `query_instruction` / `document_instruction` | `""` | 覆写指令前缀；空字符串**或纯空白**都表示继承。指令与文本直接拼接、首尾空白有意义；覆写表无法表达“显式清空”——如需“默认带前缀、个别功能不带”，请把默认前缀留空、只在需要的功能上单独设置 |
-| `[.request_params]` | 空表 | 按 key 合并到默认 `request_params` 之上，同名以本表为准 |
+| `use_default` | `true` | When `true`, all other fields in this table are ignored |
+| `api_url` / `api_key` / `model_name` | `""` | Override connection and model name |
+| `use_proxy` | `"inherit"` | Also accepts `"default"`; `true`/`false` overrides the default |
+| `context_window_tokens` | `<=0` | Override context window limit |
+| `queue_interval_seconds` | `<0` | `0` means dispatch immediately on request arrival |
+| `dimensions` | `<0` | `0` means use the model's default dimensions |
+| `query_instruction` / `document_instruction` | `""` | Override instruction prefix; empty **or whitespace-only** strings mean inherit. Instructions are concatenated directly with text so leading/trailing whitespace is significant; override tables cannot express "explicitly clear"—if you need "prefix by default, none for one feature", leave the default prefix empty and configure it only on features that need it |
+| `[.request_params]` | Empty table | Merged by key on top of default `request_params`, with this table winning on key collisions |
 
-语义说明：
+Semantics:
 
-- 未出现在本表中的字段，以及取哨兵值的字段，都表示继续继承 `[models.embedding]`；
-- **`dimensions` 的三态区别**：`-1`（或留空默认值）= 继承默认表的 `dimensions`，`0` = 不传维度、使用模型自带默认维度，`>0` = 显式指定维度。继承与“用模型默认”是两回事：默认表配了具体维度（如 `2560`）时，覆写表写 `0` 得到的是模型默认维度而不是默认表的值；ChromaDB 首次写入即定维，改动维度需要跑重嵌入脚本；
-- 生效配置完全相同（含指令前缀）的功能共用同一个 Embedder 与发车队列；任一字段不同则该功能拥有独立的 Embedder 与队列，重排器在所有功能间共享；
-- 功能名拼写错误或写成未知功能名时会被忽略并记录警告，该功能回落到默认配置；
-- 嵌入配置（含 `features` 子表）与 `[models.rerank]` 都在启动时构造运行时，热更新只提示“需要重启生效”，不会改变已运行实例。
+- Fields omitted from this table, as well as fields set to their sentinel value, continue inheriting from `[models.embedding]`;
+- **Three-state distinction for `dimensions`**: `-1` (or omitted default) = inherit `dimensions` from the default table; `0` = omit dimensions parameter and use the model's native default; `>0` = explicitly specify dimensions. Inheriting and "using model default" are distinct: when the default table specifies a concrete dimension (e.g. `2560`), setting `0` in an override table yields the model's native default rather than the default table's value; ChromaDB locks dimensionality on first write, so changing dimensions requires running the re-embedding script;
+- Features whose effective configuration (including instruction prefixes) is identical share the same Embedder and dispatch queue; if any field differs, that feature gets an independent Embedder and queue, while the reranker is shared across all features;
+- Misspelled or unknown feature names are ignored with a warning log, and that feature falls back to the default configuration;
+- Embedding configuration (including `features` sub-tables) and `[models.rerank]` are both constructed at startup; hot reload only logs "restart required" and does not mutate running instances.
 
-### 4.4.11 `[models.rerank]` 重排模型
+### 4.4.11 `[models.rerank]` Rerank Model
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `api_url` | `""` | rerank API 地址 |
+| `api_url` | `""` | Rerank API URL |
 | `api_key` | `""` | API Key |
-| `model_name` | `""` | 模型名 |
-| `use_proxy` | `false` | 是否使用 `[proxy]` 中的代理地址 |
-| `queue_interval_seconds` | `0.0` | `<=0` 请求到达立即发车，`>0` 表示两次发车间隔 |
-| `query_instruction` | `""` | 查询前缀 |
-| `request_params` | `{}` | 额外请求体参数；保留字段如 `model`/`query`/`documents`/`top_n` 会忽略 |
+| `model_name` | `""` | Model name |
+| `use_proxy` | `false` | Whether to use the proxy configured in `[proxy]` |
+| `queue_interval_seconds` | `0.0` | `<=0` dispatches immediately on request arrival; `>0` sets interval between dispatches |
+| `query_instruction` | `""` | Query prefix |
+| `request_params` | `{}` | Extra request body parameters; reserved fields such as `model`/`query`/`documents`/`top_n` are ignored |
 
-### 4.4.12 `[models.image_gen]` / `[models.image_edit]` 生图模型
+### 4.4.12 `[models.image_gen]` / `[models.image_edit]` Image Generation Models
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `api_url` | `""` | OpenAI-compatible 生图 API 地址 |
+| `api_url` | `""` | OpenAI-compatible image generation API URL |
 | `api_key` | `""` | API Key |
-| `model_name` | `""` | 模型名 |
-| `use_proxy` | `false` | 是否让该模型请求使用 `[proxy]` 中的代理地址 |
-| `context_window_tokens` | `0` | 预留字段；`0` 表示不参与文本上下文预算 |
-| `request_params` | `{}` | 额外请求体参数 |
+| `model_name` | `""` | Model name |
+| `use_proxy` | `false` | Whether requests for this model use the proxy configured in `[proxy]` |
+| `context_window_tokens` | `0` | Reserved field; `0` means not counted in text context budgets |
+| `request_params` | `{}` | Extra request body parameters |
 
-说明：
-- `[models.image_gen].use_proxy` 控制 OpenAI-compatible 生图请求。
-- `[models.image_edit].use_proxy` 控制参考图生图请求。
-- `[image_gen].use_proxy` 控制非模型 provider（如星之阁）及图片下载链路，三者互不继承。
-- 生图响应按 payload **自动识别** `http(s) url` / data URL / `url` 内原始 base64 / `b64_json` / `base64`，不依赖 `request_params.response_format` 或工具参数；后者只影响**请求**偏好。解码 base64 时会校验字母表与常见图片魔数，避免把错误文本当图片。
+Notes:
+- `[models.image_gen].use_proxy` controls OpenAI-compatible image generation requests.
+- `[models.image_edit].use_proxy` controls reference-image generation/edit requests.
+- `[image_gen].use_proxy` controls non-model providers (such as Xingzhige) and the image download pipeline; the three do not inherit from each other.
+- Image generation responses **automatically detect** `http(s) url` / data URL / raw base64 inside `url` / `b64_json` / `base64` from the payload, regardless of `request_params.response_format` or tool arguments; the latter only express **request** preference. Base64 decoding validates the alphabet and common image magic bytes to avoid mistaking error text for an image.
 
-`request_params` 说明：
-- 仅用于**请求体**字段，不包含 `api_key`、`base_url`、`timeout`、`extra_headers` 等 client 选项。
-- 以下各模式列出的**运行时保留字段**由正式参数或专用配置派生；`request_params` 中的同名值会被忽略，不能覆盖最终请求体。未列出的字段才会透传，另行说明的合并字段除外。
-- `openai.chat_completions` 运行时保留字段：`model`、`messages`、`max_tokens`、`tools`、`tool_choice`、`stream`、`stream_options`、`thinking`、`reasoning_effort`、`output_config`。`request_params.reasoning` 是兼容网关的透传例外；专用 `max_tokens` 仅在值为正数时发送，非正数时省略。
-- `openai.responses` 运行时保留字段：`model`、`input`、`instructions`、`max_output_tokens`、`tools`、`tool_choice`、`previous_response_id`、`stream`、`stream_options`、`thinking`、`reasoning_effort`、`output_config`。`request_params.reasoning` 是合并例外，其 `summary` 等附加键会保留，专用 effort 会覆盖同名 `effort`；专用 `max_tokens` 仅在值为正数时映射为 `max_output_tokens`，非正数时省略。历史 `output` items 由运行时维护，不要手工覆盖 `function_call.id` / `call_id`。
-- `anthropic.messages` 运行时保留字段：`model`、`messages`、`system`、`max_tokens`、`tools`、`tool_choice`、`stream`、`thinking`、`reasoning`、`reasoning_effort`、`prompt_cache_key`。`request_params.output_config` 是合并例外，其中其他键会保留，专用 effort 会覆盖同名 `effort`；`max_tokens` 必须为正整数并原样发送。
-- 启用 `stream_enabled` 且使用 `openai.chat_completions` 时，运行时自动发送 `stream_options.include_usage=true`；Responses 与 Anthropic 分别使用各自 SDK 的流式接口并聚合最终响应。
-- 流式请求仅在明确的流式参数不兼容错误或 SDK 未实现时回退到非流式请求；鉴权、限流、网络、超时、解析或代码异常会直接暴露，便于定位真实问题。
-- embedding 保留字段：`model`、`input`、`dimensions`。
-- rerank 保留字段：`model`、`query`、`documents`、`top_n`、`return_documents`。
+`request_params` notes:
+- Applies only to **request body** fields, not client options such as `api_key`, `base_url`, `timeout`, or `extra_headers`.
+- The **runtime-reserved fields** listed below for each mode are derived from formal parameters or dedicated settings; same-named values in `request_params` are ignored and cannot override the final request body. Only unlisted fields are passed through, except for explicitly documented merge fields.
+- `openai.chat_completions` runtime-reserved fields: `model`, `messages`, `max_tokens`, `tools`, `tool_choice`, `stream`, `stream_options`, `thinking`, `reasoning_effort`, `output_config`. `request_params.reasoning` is a passthrough exception for compatible gateways; dedicated `max_tokens` is sent only when positive and omitted otherwise.
+- `openai.responses` runtime-reserved fields: `model`, `input`, `instructions`, `max_output_tokens`, `tools`, `tool_choice`, `previous_response_id`, `stream`, `stream_options`, `thinking`, `reasoning_effort`, `output_config`. `request_params.reasoning` is a merge exception whose extra keys like `summary` are retained while dedicated effort overrides `effort`; dedicated `max_tokens` maps to `max_output_tokens` only when positive and is omitted otherwise. History `output` items are maintained by runtime—do not manually overwrite `function_call.id` / `call_id`.
+- `anthropic.messages` runtime-reserved fields: `model`, `messages`, `system`, `max_tokens`, `tools`, `tool_choice`, `stream`, `thinking`, `reasoning`, `reasoning_effort`, `prompt_cache_key`. `request_params.output_config` is a merge exception where other keys are retained while dedicated effort overrides `effort`; `max_tokens` must be a positive integer and is sent verbatim.
+- When `stream_enabled` is enabled with `openai.chat_completions`, runtime automatically sends `stream_options.include_usage=true`; Responses and Anthropic each use their respective SDK streaming APIs and aggregate the final response.
+- Streaming requests only fall back to non-streaming on explicit streaming-parameter incompatibility errors or unimplemented SDK methods; auth, rate-limit, network, timeout, parsing, or code exceptions surface directly for easier root-cause diagnosis.
+- Embedding reserved fields: `model`, `input`, `dimensions`.
+- Rerank reserved fields: `model`, `query`, `documents`, `top_n`, `return_documents`.
 
 ---
 
-### 4.5 `[knowledge]` 本地知识库
+### 4.5 `[knowledge]` Local Knowledge Base
 
-| 字段 | 默认值 | 说明 | 约束/回退 |
+| Field | Default | Description | Constraints / Fallback |
 |---|---:|---|---|
-| `enabled` | `false` | 是否启用知识库 | 启用后需 embedding 配置完整 |
-| `base_dir` | `"knowledge"` | 知识库根目录 | |
-| `auto_scan` | `false` | 是否定时扫描文件变化 | |
-| `auto_embed` | `false` | 是否自动执行嵌入 | |
-| `scan_interval` | `60.0` | 扫描间隔（秒） | `<=0` 回退 `60.0` |
-| `embed_batch_size` | `64` | 批大小 | `<=0` 回退 `64` |
-| `chunk_size` | `10` | 分块窗口大小（按行） | `<=0` 回退 `10` |
-| `chunk_overlap` | `2` | 相邻块重叠行数 | `<0` 回退 `0` |
-| `default_top_k` | `5` | 召回数量 | `<=0` 回退 `5` |
-| `enable_rerank` | `false` | 是否启用二阶段重排 | 自动约束见下 |
-| `rerank_top_k` | `3` | 重排后返回数量 | `<=0` 回退 `3` |
+| `enabled` | `false` | Whether to enable the knowledge base | Requires complete embedding config when enabled |
+| `base_dir` | `"knowledge"` | Knowledge base root directory | |
+| `auto_scan` | `false` | Whether to periodically scan for file changes | |
+| `auto_embed` | `false` | Whether to automatically run embedding | |
+| `scan_interval` | `60.0` | Scan interval (seconds) | `<=0` falls back to `60.0` |
+| `embed_batch_size` | `64` | Batch size | `<=0` falls back to `64` |
+| `chunk_size` | `10` | Chunk window size (by lines) | `<=0` falls back to `10` |
+| `chunk_overlap` | `2` | Overlapping lines between adjacent chunks | `<0` falls back to `0` |
+| `default_top_k` | `5` | Retrieval count | `<=0` falls back to `5` |
+| `enable_rerank` | `false` | Whether to enable two-stage reranking | Automatic constraints below |
+| `rerank_top_k` | `3` | Number of results returned after reranking | `<=0` falls back to `3` |
 
-重排约束：
-- `rerank_top_k` 必须 `< default_top_k`。
-- 若不满足，自动回退为 `default_top_k - 1`。
-- 若 `default_top_k <= 1`，则自动禁用 rerank。
+Rerank constraints:
+- `rerank_top_k` must be `< default_top_k`.
+- If not satisfied, automatically falls back to `default_top_k - 1`.
+- If `default_top_k <= 1`, rerank is automatically disabled.
 
-自动扫描行为：
-- `auto_scan=true` 且 `auto_embed=true`：持续周期扫描。
-- `auto_scan=false` 且 `auto_embed=true`：仅启动时做一次初始扫描。
-- `auto_embed=false`：仅手动触发。
+Auto-scan behavior:
+- `auto_scan=true` and `auto_embed=true`: continuous periodic scanning.
+- `auto_scan=false` and `auto_embed=true`: performs one initial scan at startup only.
+- `auto_embed=false`: manual trigger only.
 
 ---
 
-### 4.6 `[logging]` 日志
+### 4.6 `[logging]` Logging
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `level` | `"INFO"` | 日志级别（DEBUG/INFO/WARNING/ERROR） |
-| `file_path` | `"logs/bot.log"` | 日志文件路径 |
-| `max_size_mb` | `10` | 单文件轮转大小（MB） |
-| `backup_count` | `5` | 轮转保留数量 |
-| `tty_enabled` | `false` | 是否输出到终端 |
-| `log_thinking` | `true` | 是否记录思维链日志 |
+| `level` | `"INFO"` | Log level (DEBUG/INFO/WARNING/ERROR) |
+| `file_path` | `"logs/bot.log"` | Log file path |
+| `max_size_mb` | `10` | Per-file rotation size (MB) |
+| `backup_count` | `5` | Number of rotated backups retained |
+| `tty_enabled` | `false` | Whether to output to terminal |
+| `log_thinking` | `true` | Whether to log thinking chains |
 
-说明：
-- `max_size_mb` 运行时会转成字节。
-- `logging.level/file_path/max_size_mb/backup_count/tty_enabled` 变更需重启。
-- `log_thinking` 可热更新（请求时动态读取）。
+Notes:
+- `max_size_mb` is converted to bytes at runtime.
+- Changes to `logging.level/file_path/max_size_mb/backup_count/tty_enabled` require a restart.
+- `log_thinking` supports hot reload (read dynamically per request).
 
 ---
 
-### 4.7 `[tools]` Tool Schema 兼容配置
+### 4.7 `[tools]` Tool Schema Compatibility Configuration
 
-| 字段 | 默认值 | 说明 | 约束/回退 |
+| Field | Default | Description | Constraints / Fallback |
 |---|---:|---|---|
-| `dot_delimiter` | `"-_-"` | 将工具名中的 `.` 映射为分隔符 | 仅允许 `[a-zA-Z0-9_-]` 且不能含 `.`，非法回退默认 |
-| `description_truncate_enabled` | `false` | 是否按长度截断工具描述 | |
-| `description_max_len` | `1024` | 工具描述最大长度 | `<=0` 时内部使用默认 1024 |
-| `sanitize_verbose` | `false` | 输出工具清洗明细日志 | |
-| `description_preview_len` | `160` | 日志预览长度 | `<=0` 时内部使用默认 160 |
+| `dot_delimiter` | `"-_-"` | Separator replacing `.` in tool names | Only `[a-zA-Z0-9_-]` allowed and must not contain `.`; invalid values fall back to default |
+| `description_truncate_enabled` | `false` | Whether to truncate tool descriptions by length | |
+| `description_max_len` | `1024` | Max length of tool descriptions | Internally defaults to 1024 when `<=0` |
+| `sanitize_verbose` | `false` | Log detailed tool sanitization output | |
+| `description_preview_len` | `160` | Preview length in logs | Internally defaults to 160 when `<=0` |
 
-补充：描述清洗（控制字符、空白规整等）始终开启；`description_truncate_enabled` 仅控制“长度截断”。
+Note: Description sanitization (control characters, whitespace normalization, etc.) is always enabled; `description_truncate_enabled` only controls length truncation.
 
 ---
 
-### 4.8 `[features]` 功能总开关
+### 4.8 `[features]` Feature Master Switches
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `nagaagent_mode_enabled` | `false` | NagaAgent 能力进程总闸；实际是否启用还受 `[naga].mode` 会话策略约束 |
-| `pool_enabled` | `false` | 多模型池全局总开关 |
+| `nagaagent_mode_enabled` | `false` | Process-wide master gate for NagaAgent capabilities; actual activation per session is still governed by `[naga].mode` |
+| `pool_enabled` | `false` | Global master switch for multi-model pools |
 
 ---
 
-### 4.9 `[easter_egg]` 彩蛋行为
+### 4.9 `[easter_egg]` Easter Egg Behavior
 
-| 字段 | 默认值 | 说明 | 取值 |
+| Field | Default | Description | Values |
 |---|---:|---|---|
-| `agent_call_message_enabled` | `"none"` | 调用提示模式 | `none` / `agent` / `tools` / `all` / `clean` |
-| `keyword_reply_enabled` | `false` | 群聊关键词自动回复 | 布尔 |
-| `repeat_enabled` | `false` | 群聊复读（连续 N 条相同消息时复读） | 布尔 |
-| `repeat_threshold` | `3` | 触发复读所需的连续相同消息条数（来自不同发送者） | 整数，2–20 |
-| `repeat_cooldown_minutes` | `60` | 复读冷却时间（分钟）。同一内容被复读后，在冷却期内不再重复复读。？和 ? 视为等价。0 = 无冷却 | 整数，≥ 0 |
-| `inverted_question_enabled` | `false` | 倒问号（复读触发时若消息为问号则发送 ¿） | 布尔 |
+| `agent_call_message_enabled` | `"none"` | Call notification mode | `none` / `agent` / `tools` / `all` / `clean` |
+| `keyword_reply_enabled` | `false` | Group chat keyword auto-reply | Boolean |
+| `repeat_enabled` | `false` | Group chat repeat (echoes when N consecutive identical messages appear) | Boolean |
+| `repeat_threshold` | `3` | Number of consecutive identical messages (from different senders) to trigger repeat | Integer, 2–20 |
+| `repeat_cooldown_minutes` | `60` | Repeat cooldown (minutes). After repeating content, won't repeat it again during cooldown. `？` and `?` are treated as equivalent. 0 = no cooldown | Integer, ≥ 0 |
+| `inverted_question_enabled` | `false` | Inverted question mark (sends `¿` when repeat triggers on a question mark) | Boolean |
 
-虚拟 `tool_search` 遵循普通 Tool 的调用提示规则：`tools`、`clean`、`all` 模式发送，`none`、`agent` 模式不发送。它只负责加载 schema，下一轮目标工具真正执行时会按对应规则再次独立提示。`clean` 会抑制带 `easter_egg_silent` 的自动预取调用以及 `send_message`、`end`，但不会过滤正常的 `tool_search` 调用。
+Virtual `tool_search` follows normal tool notification rules: sent in `tools`, `clean`, and `all` modes, not sent in `none` or `agent` modes. It only loads schemas; when the target tool executes in the following turn, it triggers its own notification according to the rules. `clean` suppresses auto-prefetched calls marked with `easter_egg_silent`, as well as `send_message` and `end`, without filtering normal `tool_search` calls.
 
-同一轮模型响应并行调用多个同名工具时，调用彩蛋会合并为一条并附加次数，例如 4 个 `web_agent` 内部的 `crawl_webpage` 调用只发送 `web_agent：crawl_webpage，我调用你了，我要调用你了！ x4`。不同工具仍分别提示；后续模型轮次会重新统计，不会与上一轮累计。
+When a single model response invokes multiple calls to the same tool in parallel, the call notifications are merged into one message with a repeat count—for example, four `crawl_webpage` calls inside `web_agent` send only `web_agent：crawl_webpage，我调用你了，我要调用你了！ x4`. Different tools still notify separately; counts reset on subsequent model turns and do not accumulate across turns.
 
-复读支持图片等已登记附件：当连续相同内容是 `<attachment uid="..."/>` 图片引用时，系统会先渲染成真实图片消息再发送，不会把 UID 占位字符串直接发到群里。
+Repeat supports registered attachments such as images: when consecutive identical messages are `<attachment uid="..."/>` image references, the system renders them back into real image messages instead of sending raw UID placeholder strings into the group.
 
-兼容：历史字段 `[core].keyword_reply_enabled` 仍可读取，建议迁移到 `[easter_egg]`。
-
----
-
-### 4.10 `[history]` 历史消息
-
-| 字段 | 默认值 | 说明 |
-|---|---:|---|
-| `max_records` | `10000` | 每个会话最多保留条数 |
-| `summary_fetch_limit` | `1000` | `/summary` 按条数拉取时的最大消息条数（可配置，无固定 500 硬编码；受 `max_records` 约束） |
-| `summary_time_fetch_limit` | `5000` | `/summary` 按时间范围查询时的最大扫描条数（可配置） |
-
-说明：该值主要在 `MessageHistoryManager` 初始化时使用，运行中修改建议重启后再观察效果。消息进入后会先同步写入内存历史，供命令、自动管线与 AI 后续流程立即读取；磁盘 JSON 持久化按会话在后台串行合并写入，连续消息会合并为最新快照，降低复读等快路径被大历史文件全量落盘阻塞的概率。`/summary` 命令本身不再将条数钳制到 500，实际上限由 `summary_fetch_limit` 与 `max_records` 决定。
-
-### 4.10.1 `[attachments]` 附件缓存
-
-| 字段 | 默认值 | 说明 |
-|---|---:|---|
-| `remote_download_max_size_mb` | `25` | 远程附件自动下载并缓存的最大大小（MB）。超过上限时只登记 URL 引用；设为 `0` 可完全禁用远程附件下载 |
-| `remote_download_allow_private_origins` | `[]` | 允许访问非公网地址的受信任媒体服务 origin，例如 `["http://media.internal:8080"]`。精确匹配协议、主机与端口，不支持路径、凭据或通配符；支持热重载 |
-| `use_proxy` | `false` | 远程附件下载是否使用 `[proxy]` 中的代理地址 |
-| `cache_max_total_size_mb` | `0` | 附件缓存文件总大小上限（MB）。`0` 表示不按总容量清理；达到上限时优先删除最旧本地缓存副本，有 URL 的记录会保留 UID 与 URL 以便后续回源 |
-| `cache_max_records` | `2000` | 附件登记记录最大数量。`0` 表示不限制数量 |
-| `cache_max_age_days` | `7` | 附件本地缓存最长保留天数。`0` 表示不按时间清理；有 URL 的记录只删除本地副本并保留 UID/URL，无 URL 的老记录会被删除 |
-| `url_reference_max_records` | `2000` | 仅 URL 引用的附件记录最大数量。`0` 表示不限制 |
-| `url_max_length` | `8192` | 允许登记的远程附件 URL 最大长度。`0` 表示不限制长度 |
-
-外部接收的远程图片或文件默认会先下载到附件缓存再生成 UID，避免后续 URL 失效；大文件超过阈值时，UID 仍会生成，但绑定的是 URL 引用而不是缓存文件，AI 可在上下文中看到原始 `source_ref`。如果本地缓存因总容量或时间清理被删除，但记录仍保留 URL，后续需要文件内容时会优先按 URL 回源下载。
-
-仅保留 URL 引用的远程图片按登记的原始 URL 发送，查询参数中的逗号、方括号和 `&` 不会被截断。内部 CQ 参数会转义，并在转换为 OneBot 消息段时仅解码一次；URL 中原本的 `&#44;`、`&amp;` 等字面实体保持原样。这不改变远程下载上限或目标校验策略。
-
-本地 `file://` URI 在附件登记、显示名称和发送层共用路径解析规则，只解码一次，支持中文、空格、`localhost` 与 UNC 路径；普通文件路径中的 `%` 保持字面含义。附件记录仍保存原始来源引用。
-
-远程附件下载默认只允许公网 HTTP(S) 目标，拒绝 URL 内的凭据、回环、私网、链路本地、组播等非公网目标。域名的全部解析结果都必须符合策略；实际请求固定到已校验的 IP，并保留原始 Host、TLS SNI 和证书校验，避免校验后再次解析造成 DNS 重绑定绕过。每次重定向和后续回源都重新校验目标；DNS、连接、跳转与下载共用 120 秒总时限，最多跟随 20 次跳转。策略拒绝或网络错误不会降级登记成新的 URL 引用。
-
-需要从 NapCat 等内网媒体服务下载时，只将确认可信的精确 origin 加入 `remote_download_allow_private_origins`；该配置允许从对应服务的任意路径下载，不会放行其他端口、协议或跳转目标。修改配置只影响后续下载，不删除现有缓存。仅登记 URL 引用时不会发起 DNS 或 HTTP 请求；真正回源时仍须通过当时的目标策略。`use_proxy` 保持生效，代理会收到已校验的目标 IP，代理地址本身由部署者信任；代理模式也需要 Bot 本机能够解析目标域名。
-
-合并转发会复用同一注册表登记为 `forward_...` UID，并在实时 AI 输入中显示为 `<forward uid="..."/>`。收到合并转发时会在预处理阶段递归保存当前可访问的转发树到 `data/cache/forward_snapshots/`，后续 `messages.get_forward_msg` 读取时优先使用本地快照；缺失时才回源 OneBot 并补写快照。历史记录仍保留递归展开后的文本，但同一轮 prompt 会按 `message_id` 剔除当前消息的历史副本，因此实时上下文只保留 UID；需要查看第一层或内层内容时，AI 会调用工具按层读取，内层合并转发会继续分配新的 `forward_...` UID。如果协议端无法二次读取内层转发，会返回明确诊断和可见原始字段。
-
-### 4.10.2 `[message_batcher]` 同 sender 短时消息合并
-
-| 字段 | 默认值 | 说明 |
-|---|---:|---|
-| `enabled` | `true` | 总开关，默认开启；关闭后行为退化为旧版的逐条独立 AI 调用。当前主提示词按 batcher 开启后的"当前输入批次"语义适配，若关闭可能导致连续补充/修正消息与提示词语义不匹配，需要单独调整提示词或接受旧版逐条触发行为 |
-| `window_seconds` | `5.0` | 同 sender 合并的等待窗口（秒） |
-| `strategy` | `"extend"` | `extend` = 新消息重置窗口；`fixed` = 从首条算起的固定窗口 |
-| `max_window_seconds` | `30.0` | 从首条算起最长等待，硬顶 `extend` 不被无限延长；`0` 表示不限制（仅靠 `window_seconds` + `max_messages_per_batch` 触发发车） |
-| `max_messages_per_batch` | `0` | 单批最多条数；达到立即发车，`0` = 不限 |
-| `group_enabled` | `true` | 群聊是否启用合并 |
-| `private_enabled` | `true` | 私聊是否启用合并 |
-| `flush_on_command` | `false` | 命中斜杠命令时是否先 flush 该 sender 的 buffer；默认关闭以保持命令独立执行 |
-| `pre_send_seconds` | `0.0` | 投机预发送阈值（秒）。`0 < pre_send_seconds < window_seconds` 时启用：静默到该阈值先把当前 batch 提前发给 LLM 抢时间（speculative pre-fire），但 batch 仍要等到 `window_seconds` 才正式结束；新消息在投机期间到达且 inflight 调用尚未发出消息时会取消 inflight 并把消息合并入下一轮调用。`0` 或 `>= window_seconds` 视为关闭 |
-| `allow_cancel_after_send` | `false` | 投机调用已向用户发出消息后是否仍允许新消息取消该 inflight。默认 `false`（安全：不取消，新消息开新 batch）；启用后可能造成重复发送 |
-
-启用后，同一发送者在窗口内连续发送的多条消息会合并到同一轮 AI 调用，`<message>` 块按时间顺序排列，并带有"当前输入批次"说明，AI 一次性处理整批意图。群聊中的每条 `<message>` 还会分别标记 `bot_trigger="mention|poke|none"`，避免批次内一条 @bot 错误改变其他独立消息的收件人；`none` 仅表示未检测到显式 @/拍一拍，明确呼语或连续回复仍由模型结合上下文判断。拍一拍永远旁路立即处理；群聊已有 buffer 时新到的 @bot 也会单独立即处理（不打断 buffer）；首条 @bot 进入 buffer 时整批发车走 `add_group_mention_request`。配置支持热更新，关停时会 `flush_all` 并等待队列 drain，避免缓冲消息只入队未执行。详细行为矩阵与设计要点见 [docs/message-batching.md](message-batching.md)。
+Compatibility: legacy field `[core].keyword_reply_enabled` is still readable; migrating to `[easter_egg]` is recommended.
 
 ---
 
-### 4.10.3 `[automations]` 条件驱动自动化
+### 4.10 `[history]` Message History
 
-| 字段 | 默认值 | 说明 | 约束/热更新 |
+| Field | Default | Description |
+|---|---:|---|
+| `max_records` | `10000` | Maximum messages retained per conversation |
+| `summary_fetch_limit` | `1000` | Maximum messages fetched by count in `/summary` (configurable, no hardcoded 500 cap; bounded by `max_records`) |
+| `summary_time_fetch_limit` | `5000` | Maximum messages scanned by time range in `/summary` (configurable) |
+
+Note: These values are mainly used during `MessageHistoryManager` initialization; restarting after runtime modifications is recommended to observe changes. Incoming messages are synchronously written into in-memory history first so commands, auto-pipelines, and subsequent AI flows can read them immediately; disk JSON persistence serializes and coalesces writes per conversation in the background, merging consecutive messages into the latest snapshot to reduce the chance of fast paths like message repeat being blocked by full-history disk flushes. The `/summary` command itself no longer clamps message counts to 500; the effective cap is determined by `summary_fetch_limit` and `max_records`.
+
+### 4.10.1 `[attachments]` Attachment Cache
+
+| Field | Default | Description |
+|---|---:|---|
+| `remote_download_max_size_mb` | `25` | Max size (MB) for auto-downloading and caching remote attachments. Items exceeding the limit only register a URL reference; set to `0` to completely disable remote attachment downloads |
+| `remote_download_allow_private_origins` | `[]` | Trusted media service origins allowed for non-public addresses, e.g., `["http://media.internal:8080"]`. Exact match on scheme, host, and port; paths, credentials, and wildcards are unsupported; supports hot reload |
+| `use_proxy` | `false` | Whether remote attachment downloads use the proxy configured in `[proxy]` |
+| `cache_max_total_size_mb` | `0` | Max total disk size (MB) for attachment cache files. `0` disables total-size pruning; when exceeded, oldest local cached copies are deleted first, while records with URLs retain their UID and URL for subsequent refetching |
+| `cache_max_records` | `2000` | Max number of registered attachment records. `0` means unlimited |
+| `cache_max_age_days` | `7` | Max retention days for local attachment cache. `0` disables age-based pruning; records with URLs only delete local copies and retain UID/URL, while old records without URLs are deleted |
+| `url_reference_max_records` | `2000` | Max number of URL-reference-only attachment records. `0` means unlimited |
+| `url_max_length` | `8192` | Max length of remote attachment URLs allowed for registration. `0` means unlimited |
+
+Externally received remote images or files are downloaded to the attachment cache first by default before generating a UID, preventing subsequent URL expiration; for large files exceeding the threshold, a UID is still generated, bound to the URL reference rather than a cached file, and the AI sees the original `source_ref` in context. If a local cache file is evicted due to total size or age pruning while the record still retains a URL, subsequent accesses needing file content prioritize refetching from the URL.
+
+Remote images holding only a URL reference are sent using the exact registered original URL—commas, square brackets, and `&` in query parameters are not truncated. Internal CQ parameters are escaped and decoded only once when converted into OneBot message segments; literal entities such as `&#44;` and `&amp;` already inside the URL remain untouched. This does not alter remote download limits or destination validation policies.
+
+Local `file://` URIs share unified path-resolution rules across attachment registration, display name extraction, and the sending layer—decoded only once, supporting Chinese characters, spaces, `localhost`, and UNC paths; `%` in ordinary file paths keeps its literal meaning. Attachment records still preserve the original source reference.
+
+Remote attachment downloads only allow public HTTP(S) destinations by default, rejecting URLs containing credentials as well as loopback, private, link-local, multicast, and other non-public targets. All DNS resolution results for a hostname must satisfy the policy; the actual request pins the validated IP while preserving the original `Host`, TLS SNI, and certificate verification to prevent DNS rebinding bypasses after validation. Every redirect and subsequent refetch revalidates the target; DNS, connection, redirects, and download share a 120-second total timeout and follow at most 20 redirects. Policy rejections or network errors are never downgraded into new URL references.
+
+When downloading from an intranet media service such as NapCat is needed, add only the verified trusted exact origin to `remote_download_allow_private_origins`; this allows downloading from any path on that service without permitting other ports, schemes, or redirect destinations. Config changes affect only subsequent downloads and do not delete existing cache entries. Registering a URL reference alone makes no DNS or HTTP request; actual refetching must still pass the active destination policy. `use_proxy` remains active—the proxy receives the validated target IP, and the proxy address itself is trusted by the deployer; proxy mode also requires the Bot host to be able to resolve the target hostname.
+
+Merged forwards reuse the same registry to register as `forward_...` UIDs and appear in real-time AI inputs as `<forward uid="..."/>`. Upon receiving a merged forward, preprocessing recursively saves the currently accessible forwarding tree to `data/cache/forward_snapshots/`, and subsequent `messages.get_forward_msg` reads prefer the local snapshot—falling back to OneBot and backfilling the snapshot only on a miss. History records still retain the recursively expanded text, while same-turn prompts deduplicate the current message's historical copy by `message_id`, leaving only the UID in real-time context; when the AI needs to inspect the top or inner layers, it calls tools layer by layer, and inner merged forwards are assigned new `forward_...` UIDs. If the protocol client cannot fetch inner forwards again, clear diagnostics and visible raw fields are returned.
+
+### 4.10.2 `[message_batcher]` Same-Sender Short-Window Message Batching
+
+| Field | Default | Description |
+|---|---:|---|
+| `enabled` | `true` | Master switch, enabled by default; disabling reverts to legacy per-message independent AI invocations. The current main prompt is tailored for the "current input batch" semantics with batcher enabled; disabling it may cause consecutive follow-up/correction messages to mismatch prompt semantics, requiring prompt adjustments or accepting legacy per-message behavior |
+| `window_seconds` | `5.0` | Waiting window (seconds) for batching messages from the same sender |
+| `strategy` | `"extend"` | `extend` = new message resets window; `fixed` = fixed window starting from the first message |
+| `max_window_seconds` | `30.0` | Maximum wait from the first message, hard-capping `extend` against infinite extension; `0` means unlimited (dispatch relies only on `window_seconds` + `max_messages_per_batch`) |
+| `max_messages_per_batch` | `0` | Max messages per batch; dispatches immediately when reached, `0` = unlimited |
+| `group_enabled` | `true` | Whether to enable batching in group chats |
+| `private_enabled` | `true` | Whether to enable batching in private chats |
+| `flush_on_command` | `false` | Whether to flush the sender's buffer before executing a slash command; disabled by default so commands execute independently |
+| `pre_send_seconds` | `0.0` | Speculative pre-send threshold (seconds). Active when `0 < pre_send_seconds < window_seconds`: after silence reaches this threshold, dispatches the current batch to the LLM early for lower latency (speculative pre-fire), while the batch still waits until `window_seconds` to formally close; if a new message arrives during speculation and the in-flight call has not yet sent a message, the in-flight call is cancelled and merged into the next invocation. `0` or `>= window_seconds` disables it |
+| `allow_cancel_after_send` | `false` | Whether a new message may still cancel the in-flight speculative call after it has already sent a message to the user. Default `false` (safe: does not cancel, new message starts a new batch); enabling may cause duplicate replies |
+
+When enabled, consecutive messages from the same sender within the window are merged into a single AI invocation with `<message>` blocks ordered chronologically and annotated with "current input batch" instructions, allowing the AI to handle the batch's intents together. In group chats, each `<message>` also carries `bot_trigger="mention|poke|none"` so a single `@bot` inside a batch does not mistakenly alter the addressee of other independent messages; `none` only means no explicit `@`/poke was detected—explicit forms of address or continuous follow-up replies are still judged by the model in context. Pokes always bypass and execute immediately; in group chats, a new `@bot` arriving while a buffer already exists is also processed individually right away (without interrupting the buffer); when an initial `@bot` opens a buffer, the resulting batch dispatches via `add_group_mention_request`. Config supports hot reload, and shutdown runs `flush_all` and waits for the queue to drain so buffered messages are never enqueued without executing. See [docs/message-batching.md](message-batching.md) for the full behavior matrix and design details.
+
+---
+
+### 4.10.3 `[automations]` Condition-Driven Automations
+
+| Field | Default | Description | Constraints / Hot Reload |
 |---|---:|---|---|
-| `enabled` | `true` | 自动化总开关 | 关闭后不匹配新事件，执行入口也会跳过；后续事件动态读取 |
-| `max_nodes` | `30` | 单张图的最大节点数（含 start 与 loop body） | 保存时生效，最小为 1 |
-| `max_concurrent` | `16` | 全局同时运行的工作流上限 | 最小为 1；支持热更新，调大立即放行等待任务，调小等待当前任务自然收敛 |
-| `node_timeout_seconds` | `600.0` | 单节点超时 | 最小为 1 秒，后续工作流生效 |
-| `workflow_timeout_seconds` | `1200.0` | 整图超时 | 不小于节点超时，后续工作流生效 |
-| `blank_llm_max_iterations` | `100` | `llm.blank` 工具调用迭代上限 | 最小为 1，后续工作流生效 |
-| `loop_max_iterations` | `25` | 循环迭代上限；节点可用 `max_iterations` 收窄 | 最小为 1，无内置上限，后续工作流生效 |
-| `default_cooldown_seconds` | `0` | 事件工作流默认冷却秒数 | `0` 表示不冷却，任务自身配置优先 |
+| `enabled` | `true` | Automation master switch | When disabled, stops matching new events and skips execution entrypoints; read dynamically on subsequent events |
+| `max_nodes` | `30` | Max nodes per graph (including start and loop body) | Enforced on save; minimum 1 |
+| `max_concurrent` | `16` | Global max concurrently running workflows | Minimum 1; supports hot reload—raising immediately admits waiting tasks, lowering lets running tasks finish naturally |
+| `node_timeout_seconds` | `600.0` | Single-node timeout | Minimum 1 second; applies to subsequent workflows |
+| `workflow_timeout_seconds` | `1200.0` | Whole-graph timeout | Must not be less than node timeout; applies to subsequent workflows |
+| `blank_llm_max_iterations` | `100` | Tool-call iteration cap for `llm.blank` | Minimum 1; applies to subsequent workflows |
+| `loop_max_iterations` | `25` | Loop iteration cap; nodes can narrow via `max_iterations` | Minimum 1, no built-in upper bound; applies to subsequent workflows |
+| `default_cooldown_seconds` | `0` | Default cooldown seconds for event workflows | `0` means no cooldown; task-level config takes precedence |
 
-任务级 `enabled=false` 与总开关不同：它会立即移除该任务的 APScheduler 时间 job，重新启用时先校验工作流再恢复 job。图结构、时间格式、消息快照和模板变量详见 [条件驱动自动化](automations.md)。
+Per-task `enabled=false` differs from the master switch: it immediately removes that task's APScheduler time job, and re-enabling validates the workflow before restoring the job. See [Condition-Driven Automations](automations.md) for graph structures, time formats, message snapshots, and template variables.
 
 ---
 
-### 4.11 `[skills]` 技能系统与 Agent 介绍
+### 4.11 `[skills]` Skills System & Agent Intro
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `hot_reload` | `true` | 是否启用技能热重载 |
-| `hot_reload_interval` | `2.0` | 扫描间隔（秒） |
-| `hot_reload_debounce` | `0.5` | 去抖时间（秒） |
-| `intro_autogen_enabled` | `true` | 是否自动生成 agent intro |
-| `intro_autogen_queue_interval` | `1.0` | intro 生成队列发车间隔（`<=0` 请求到达立即发车） |
-| `intro_autogen_max_tokens` | `8192` | intro 生成上限 |
-| `intro_hash_path` | `.cache/agent_intro_hashes.json` | intro hash 缓存 |
-| `prefetch_tools` | `["get_current_time"]` | 预先执行并注入 system 的工具列表 |
-| `prefetch_tools_hide` | `true` | 预取成功后是否从 tool list 隐藏该工具；失败时仍保留 schema |
-| `tool_search_enabled` | `false` | 是否为主 AI 启用按需工具搜索；关闭时保持全量工具声明行为 |
-| `tool_search_always_loaded` | `["send_message", "end"]` | Tool Search 启用后始终向主 AI 暴露的工具名列表 |
-| `tool_search_max_results` | `5` | 单次工具搜索最多加载的匹配数量；小于 `1` 时按 `1` 处理 |
+| `hot_reload` | `true` | Whether to enable skills hot reload |
+| `hot_reload_interval` | `2.0` | Scan interval (seconds) |
+| `hot_reload_debounce` | `0.5` | Debounce duration (seconds) |
+| `intro_autogen_enabled` | `true` | Whether to auto-generate agent intros |
+| `intro_autogen_queue_interval` | `1.0` | Dispatch interval for intro generation queue (`<=0` dispatches immediately on arrival) |
+| `intro_autogen_max_tokens` | `8192` | Token cap for intro generation |
+| `intro_hash_path` | `.cache/agent_intro_hashes.json` | Intro hash cache |
+| `prefetch_tools` | `["get_current_time"]` | Tools pre-executed and injected into system prompt |
+| `prefetch_tools_hide` | `true` | Whether to hide prefetched tools from the tool list after success; schema is retained on failure |
+| `tool_search_enabled` | `false` | Whether to enable on-demand tool search for main AI; when off, keeps full tool declaration behavior |
+| `tool_search_always_loaded` | `["send_message", "end"]` | Tool names always exposed to main AI when Tool Search is enabled |
+| `tool_search_max_results` | `5` | Max matching tools loaded per search; values `< 1` are treated as `1` |
 
-补充：
-- `prefetch_tools` 未配置时默认会注入 `get_current_time`。
-- `hot_reload_interval/debounce` 还会用于配置热更新监听器本身。
-- `tool_search_*` 支持热更新，只影响热更新后的新 `ask()`；正在运行的请求继续使用创建时的工具快照。
-- Tool Search 的查询语法、逐轮加载流程和兼容边界见 [Tool Search 按需工具加载](tool-search.md)。
+Additional notes:
+- When `prefetch_tools` is unconfigured, `get_current_time` is injected by default.
+- `hot_reload_interval/debounce` are also used by the config hot-reload watcher itself.
+- `tool_search_*` support hot reload and affect only new `ask()` calls after reload; in-flight requests continue using the tool snapshot from creation time.
+- See [Tool Search On-Demand Tool Loading](tool-search.md) for query syntax, multi-turn loading flow, and compatibility boundaries.
 
 ---
 
-### 4.11.1 `[prompt.system_info]` Prompt 系统信息注入
+### 4.11.1 `[prompt.system_info]` Prompt System Info Injection
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `enabled` | `false` | 总开关。开启后把当前运行主机的系统信息注入主模型 Prompt；默认关闭，避免升级后自动暴露本机信息给上游模型 |
-| `show_os` | `true` | 展示操作系统、版本、release 与架构 |
-| `show_runtime` | `true` | 展示 Python 与 Undefined 版本 |
-| `show_host` | `true` | 展示主机名 |
-| `show_cpu` | `true` | 展示 CPU 型号、物理核心数与逻辑核心数 |
-| `show_cpu_usage` | `true` | 展示当前 CPU 总使用率 |
-| `show_memory` | `true` | 展示内存总量、已用量与占用率 |
-| `show_swap` | `true` | 展示 Swap 总量、已用量与占用率 |
-| `show_disks` | `true` | 展示可见磁盘分区、文件系统、容量与占用率 |
-| `show_network` | `true` | 展示非回环网卡地址与网络收发累计；涉及 IP 信息，公网或共享部署可关闭 |
-| `show_process` | `true` | 展示 Bot 进程 PID、启动时间、运行时长、RSS 与进程 CPU 占用 |
-| `show_uptime` | `true` | 展示系统启动时间与系统运行时长 |
+| `enabled` | `false` | Master switch. When enabled, injects host system info into the main model prompt; off by default so upgrades do not automatically expose local machine info to upstream models |
+| `show_os` | `true` | Show OS, version, release, and architecture |
+| `show_runtime` | `true` | Show Python and Undefined versions |
+| `show_host` | `true` | Show hostname |
+| `show_cpu` | `true` | Show CPU model, physical cores, and logical cores |
+| `show_cpu_usage` | `true` | Show current total CPU utilization |
+| `show_memory` | `true` | Show total, used, and utilization percentage of memory |
+| `show_swap` | `true` | Show total, used, and utilization percentage of swap |
+| `show_disks` | `true` | Show visible disk partitions, filesystems, capacity, and usage |
+| `show_network` | `true` | Show non-loopback NIC addresses and cumulative network TX/RX; involves IP addresses—disable in public or shared deployments |
+| `show_process` | `true` | Show Bot process PID, start time, uptime, RSS, and process CPU usage |
+| `show_uptime` | `true` | Show system boot time and system uptime |
 
-采集实现优先使用 `psutil` 与 Python 标准库 `platform/socket/os/time`，目标是 Windows、macOS、Linux 跨平台可用。单项采集失败时只省略该项，不会中断 Prompt 构建。该块属于动态上下文，会放在历史/记忆之后、`【当前时间】` 之前。
+Collection prefers `psutil` and Python standard libraries (`platform/socket/os/time`), targeting cross-platform support across Windows, macOS, and Linux. Failure to collect an individual metric only omits that metric without interrupting prompt construction. This block belongs to dynamic context, placed after history/memory and before `【当前时间】` (current time).
 
-安全边界：不会注入 API Key、环境变量、命令行参数、完整配置文件内容、用户目录文件列表等敏感内容。主机名、网络地址、磁盘挂载点和 PID 属于运维信息，启用前请确认当前模型供应商和部署场景允许暴露这些信息。
+Security boundary: sensitive data such as API keys, environment variables, CLI arguments, full config file contents, or user directory file listings are never injected. Hostnames, network addresses, disk mount points, and PIDs are operational info—confirm your current model provider and deployment context permit exposing them before enabling.
 
 ---
 
-### 4.11.2 `[prompt.file_includes]` 主 Prompt 本地文件插槽
+### 4.11.2 `[prompt.file_includes]` Main Prompt Local File Includes
 
-该表把五个稳定插槽映射到本地 UTF-8 文件，适合保存部署者自己的身份、权限、人格补充等不应进入仓库的内容。开源许可证、公开仓库地址等可随项目分发的信息应保留在主 Prompt 中，不必放入本地文件：
+This table maps five stable slots to local UTF-8 files, suitable for keeping the deployer's own identity, permissions, persona supplements, or other content that should not be committed to the repository. Information meant to be distributed with the project—such as open-source licenses or public repo URLs—should stay in the main prompt rather than local files:
 
 ```toml
 [prompt.file_includes]
@@ -821,198 +829,198 @@ p3 = ""
 summary = ""
 ```
 
-| 字段 | 插入位置 | 默认值 |
+| Field | Insertion Point | Default |
 |---|---|---:|
-| `p0` | `<absolute_priority level="P0">` 开头 | `""` |
-| `p1` | `<core_rules level="P1">` 开头 | `""` |
-| `p2` | `<important_rules level="P2">` 开头 | `""` |
-| `p3` | `<optimization_rules level="P3">` 开头 | `""` |
-| `summary` | `<summary>` 开头 | `""` |
+| `p0` | Start of `<absolute_priority level="P0">` | `""` |
+| `p1` | Start of `<core_rules level="P1">` | `""` |
+| `p2` | Start of `<important_rules level="P2">` | `""` |
+| `p3` | Start of `<optimization_rules level="P3">` | `""` |
+| `summary` | Start of `<summary>` | `""` |
 
-每个插槽只对应一个文件，空路径表示禁用。相对路径以 Bot 启动工作目录为基准，支持 `~` 用户目录。文件内容按原文插入当前主 system Prompt，只展开一轮，不把文件内出现的插槽标记继续递归展开。
+Each slot maps to a single file; an empty path disables it. Relative paths are resolved against the Bot's startup working directory, and `~` user-home expansion is supported. File contents are inserted verbatim into the current main system prompt with single-pass expansion—slot markers appearing inside included files are not recursively expanded.
 
-热更新语义：每次主 AI 请求都会检查文件路径与纳秒级修改时间；修改时间未变时复用已加载内容，变化时重新读取，因此文件内容修改无需重启。修改路径后，沿用现有配置热更新的轮询与去抖时间。已经开始执行的请求使用创建时的快照。文件缺失、不是 UTF-8 或暂时不可读时会记录警告、清空对应插槽并继续本轮请求。
+Hot reload semantics: every main AI request checks the file path and nanosecond-resolution mtime; if mtime is unchanged, cached content is reused, and if changed, the file is re-read, so content edits require no restart. Changing paths uses the existing config hot-reload polling and debounce intervals. Requests already in progress use the snapshot captured at creation time. If a file is missing, invalid UTF-8, or temporarily unreadable, a warning is logged, the corresponding slot is cleared, and the request proceeds.
 
-源码仓库推荐把私有文件命名为 `config/prompts/*.local.*`。该模式同时受 `.gitignore` 和 wheel/sdist 构建排除规则保护。此保护只避免提交与打包；插入后的内容仍会发送给当前配置的模型供应商，放入凭据、密钥或不应离开本机的数据前必须自行评估。
+In source checkouts, naming private files `config/prompts/*.local.*` is recommended. That pattern is protected by both `.gitignore` and wheel/sdist build exclusion rules. This protection only prevents committing and packaging; inserted content is still sent to the configured model provider, so evaluate carefully before placing credentials, secrets, or data that must not leave the host.
 
 ---
 
-### 4.12 `[search]` 搜索
+### 4.12 `[search]` Search
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `priority` | `["grok_search", "firecrawl_search", "web_search"]` | `web_agent` 搜索工具优先级；关闭的工具会隐藏，开启后仅通过提示词引导选择 |
-| `searxng_url` | `""` | SearXNG 地址；为空则禁用搜索包装器 |
-| `grok_search_enabled` | `false` | 是否在 `web_agent` 中暴露 `grok_search`；关闭时隐藏该工具 |
-| `firecrawl_search_enabled` | `false` | 是否在 `web_agent` 中暴露 `firecrawl_search`；关闭时隐藏该工具 |
-| `use_proxy` | `false` | 搜索相关 HTTP 请求是否使用 `[proxy]` 中的代理地址 |
+| `priority` | `["grok_search", "firecrawl_search", "web_search"]` | `web_agent` search tool priority; disabled tools are hidden, while enabled tools are guided via prompts |
+| `searxng_url` | `""` | SearXNG URL; empty disables the search wrapper |
+| `grok_search_enabled` | `false` | Whether to expose `grok_search` in `web_agent`; hidden when off |
+| `firecrawl_search_enabled` | `false` | Whether to expose `firecrawl_search` in `web_agent`; hidden when off |
+| `use_proxy` | `false` | Whether search-related HTTP requests use the proxy configured in `[proxy]` |
 
 #### `search.firecrawl`
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `api_key` | `""` | Firecrawl API Key；为空时使用 keyless 搜索 |
-| `base_url` | `"https://api.firecrawl.dev"` | Firecrawl API 基础地址 |
+| `api_key` | `""` | Firecrawl API Key; uses keyless search when empty |
+| `base_url` | `"https://api.firecrawl.dev"` | Firecrawl API base URL |
 
-补充：
-- `searxng_url` 可热更新，运行时会重建搜索客户端。
-- `grok_search_enabled`、`firecrawl_search_enabled`、`search.firecrawl.*`、`priority` 不需要重建客户端；它们影响 `web_agent` 的工具暴露和提示词优先级。
-- `firecrawl_search` 调用 Firecrawl `POST /v2/search`；配置 `api_key` 时发送 `Authorization: Bearer`，为空则走 Firecrawl keyless。
+Additional notes:
+- `searxng_url` supports hot reload; runtime rebuilds the search client.
+- `grok_search_enabled`, `firecrawl_search_enabled`, `search.firecrawl.*`, and `priority` do not require client reconstruction; they affect `web_agent` tool exposure and prompt priority.
+- `firecrawl_search` calls Firecrawl `POST /v2/search`; sends `Authorization: Bearer` when `api_key` is set, or uses Firecrawl keyless when empty.
 
-搜索服务部署说明（两者都是可选项，不部署时联网检索仍可由其他子工具承担，概览见[需要一并部署的自托管服务](deployment.md#需要一并部署的自托管服务概览)）：
+Search service deployment notes (both are optional; if not deployed, web search can still be served by other sub-tools—see [Overview of Self-Hosted Services to Deploy Alongside](deployment.md#4-self-hosted-companion-services-overview)):
 
-- **SearXNG**：`searxng_url` 需要指向一个可用的 SearXNG 实例，可用 `uv run deploy up --with searxng` 一键部署，或按 [SearXNG 官方部署说明](https://docs.searxng.org/) 手工搭建；已有实例时直接填写地址即可。留空时内置 `web_search` 工具不可用（调用会返回“搜索功能未启用”），`grok_search`、`firecrawl_search`、`crawl_webpage` 不受影响。
-- **Firecrawl**：**不自部署 Firecrawl 也能使用 `firecrawl_search`**。开启 `firecrawl_search_enabled = true` 后有三种用法：① 官方 keyless（保留默认 `base_url`，`api_key` 留空，受[官方配额与限流](https://docs.firecrawl.dev/rate-limits#keyless-no-api-key)约束）；② 官方 + 自己的 API Key（填写 `api_key`，保留默认 `base_url`）；③ 自部署实例（把 `base_url` 改为自部署地址，通常可留空 `api_key`，接口契约仍为 `POST /v2/search`）。`uv run deploy up` 未选择 Firecrawl 时会保留已有的工具开关、地址与 Key，不会因此禁用工具。示例见 [Firecrawl 使用方式](docker-deploy.md#firecrawl官方-keyless-或自托管搜索)；自部署请参考 [Firecrawl 自托管说明](https://docs.firecrawl.dev/contributing/self-host)，并注意其搜索后端可能需要另行配置（例如 SearXNG）。
+- **SearXNG**: `searxng_url` must point to a working SearXNG instance—either deployed in one step via `uv run deploy up --with searxng`, or set up manually per [SearXNG Official Docs](https://docs.searxng.org/); if you already have an instance, enter its URL directly. When empty, the built-in `web_search` tool is unavailable (calls return "search feature not enabled"), while `grok_search`, `firecrawl_search`, and `crawl_webpage` are unaffected.
+- **Firecrawl**: **You can use `firecrawl_search` without self-hosting Firecrawl**. With `firecrawl_search_enabled = true`, there are three usage modes: (1) Official keyless (keep default `base_url`, leave `api_key` empty; subject to [official rate limits](https://docs.firecrawl.dev/rate-limits#keyless-no-api-key)); (2) Official + your own API Key (fill `api_key`, keep default `base_url`); (3) Self-hosted instance (point `base_url` to your instance; `api_key` can usually be empty; API contract remains `POST /v2/search`). `uv run deploy up` preserves existing tool switches, URLs, and keys when Firecrawl is not selected, rather than disabling the tool. See [Firecrawl Usage](docker-deploy.md#firecrawl-official-keyless-or-self-hosted-search) for examples; for self-hosting, refer to [Firecrawl Self-Host Docs](https://docs.firecrawl.dev/contributing/self-host) and note that its search backend may require separate setup (e.g., SearXNG).
 
 ---
 
-### 4.13 `[proxy]` 代理
+### 4.13 `[proxy]` Proxy
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `http_proxy` | `""` | HTTP 代理地址 |
-| `https_proxy` | `""` | HTTPS 代理地址 |
+| `http_proxy` | `""` | HTTP proxy URL |
+| `https_proxy` | `""` | HTTPS proxy URL |
 
-环境变量兜底：
-- 若 TOML 未配置 `http_proxy` / `https_proxy`，会尝试 `HTTP_PROXY` / `HTTPS_PROXY`。
+Environment variable fallback:
+- If `http_proxy` / `https_proxy` are not set in TOML, `HTTP_PROXY` / `HTTPS_PROXY` are checked.
 
-说明：
-- `[proxy]` 只保存代理地址，不再包含全局启用开关。
-- 是否使用代理由各功能段或模型段的 `use_proxy` 独立控制，默认均为 `false`。
-- 本机 Runtime API、WebUI、Tauri 本机/内网桥接不走这里的公网代理配置。
+Notes:
+- `[proxy]` only stores proxy addresses and no longer has a global enable switch.
+- Whether to use the proxy is controlled independently by `use_proxy` in each feature or model section, all defaulting to `false`.
+- Local Runtime API, WebUI, and Tauri local/intranet bridges do not go through this public proxy configuration.
 
 ---
 
-### 4.14 `[network]` 网络请求默认参数
+### 4.14 `[network]` Network Request Defaults
 
-| 字段 | 默认值 | 说明 | 约束/回退 |
+| Field | Default | Description | Constraints / Fallback |
 |---|---:|---|---|
-| `request_timeout_seconds` | `30.0` | 默认请求超时（秒） | `<=0` 回退 `480.0` |
-| `request_retries` | `0` | 默认重试次数 | 自动钳制到 `0..5` |
+| `request_timeout_seconds` | `30.0` | Default request timeout (seconds) | `<=0` falls back to `480.0` |
+| `request_retries` | `0` | Default retry count | Clamped to `0..5` |
 
 ---
 
-### 4.15 `[render]` HTML/Markdown 图片渲染
+### 4.15 `[render]` HTML/Markdown Image Rendering
 
-| 字段 | 默认值 | 说明 | 约束/回退 |
+| Field | Default | Description | Constraints / Fallback |
 |---|---:|---|---|
-| `browser_max_concurrency` | `0` | 渲染浏览器最大同时开启数量 | `<=0` 时启用自动值：Linux=`1`，其它平台=`2` |
-| `browser_executable_path` | `""` | 可选 Chrome/Chromium 可执行文件路径 | 留空时优先使用 Playwright 自带浏览器；其缺失时自动查找系统 Chrome/Chromium |
-| `use_proxy` | `false` | 网页抓取链路是否使用 `[proxy]` 中的代理地址 | HTML/Markdown 浏览器渲染始终离线，不使用代理 |
-| `long_image_default_width` | `900` | `layout=long` 未传 `width` 时的图片宽度上限（像素） | 自动钳制到 `320..2048`；页面自身布局更窄时按内容宽度收敛 |
-| `long_image_default_padding` | `28` | `layout=long` 未传 `padding` 时的内边距（像素） | 自动钳制到 `0..160`，且保证小于宽度的一半 |
+| `browser_max_concurrency` | `0` | Max concurrent rendering browser pages/contexts | When `<=0`, uses auto values: Linux=`1`, other platforms=`2` |
+| `browser_executable_path` | `""` | Optional Chrome/Chromium executable path | When empty, prefers Playwright's bundled browser; falls back to system Chrome/Chromium if missing |
+| `use_proxy` | `false` | Whether web crawling pipelines use the proxy configured in `[proxy]` | HTML/Markdown browser rendering is always offline and never uses a proxy |
+| `long_image_default_width` | `900` | Upper width bound (px) when `layout=long` omits `width` | Clamped to `320..2048`; shrinks to content width when page layout itself is narrower |
+| `long_image_default_padding` | `28` | Padding (px) when `layout=long` omits `padding` | Clamped to `0..160`, and guaranteed strictly less than half the width |
 
-说明：
-- 浏览器路径、并发和长图配置只影响 `render.py` 的 HTML/Markdown 图片渲染链路；`use_proxy` 仍供 `crawl_webpage` 等独立网页抓取实现使用。
-- 渲染浏览器当前采用单例复用，因此这里限制的是并发页面/上下文数量，而不是浏览器进程数量。
-- 显式修改 `browser_executable_path` 后需重启 Bot；仅当 Playwright 报告自带浏览器缺失时才会自动回退到系统浏览器，其他启动错误仍会原样报出。
-- 配置变更会对后续新的渲染请求生效；已在执行中的渲染任务不受影响。
-- `render.render_html` 和 `render.render_markdown` 默认使用 `layout=default`，视觉效果与旧版一致。显式传 `layout=long` 时，高度按内容自动延伸，使用 CSS 像素截图，并去掉两侧外部留白。
-- 长图宽度会自适应页面自身布局：探测显式设置的 `html` 宽度、`body` 的外边距盒宽和滚动宽度，以及其后代的最大右边界；默认 `width: auto` 的 `html` 不参与宽度下限，固定宽度 `body` 无需同时设置 `html` 宽度。若「页面宽度 + 2 × padding」小于设定宽度，就把渲染视口收缩到该值（下限 `320`）；铺满视口的响应式页面（含 Markdown 模板）保持原宽度。
-- `width` 可选范围为 `320..2048`，`padding` 可选范围为 `0..160`；两者只能与 `layout=long` 一起使用。HTML 长图支持内联 CSS、脚本和 `data:` / `blob:` 资源；BrowserContext 强制离线并终止全部网络请求，外部图片、字体、样式和脚本不会加载。`padding=0` 可用于全幅设计。
+Notes:
+- Browser path, concurrency, and long-image settings affect only `render.py`'s HTML/Markdown rendering pipeline; `use_proxy` continues to serve standalone web-crawling implementations such as `crawl_webpage`.
+- The rendering browser currently uses a reused singleton, so `browser_max_concurrency` limits concurrent pages/contexts rather than browser processes.
+- Explicit changes to `browser_executable_path` require restarting the Bot; fallback to the system browser only occurs when Playwright reports its bundled browser is missing—other launch errors surface directly.
+- Config changes apply to subsequent new render requests; already-running render tasks are unaffected.
+- `render.render_html` and `render.render_markdown` default to `layout=default`, preserving legacy visual output. Passing `layout=long` extends height automatically to fit content, captures in CSS pixels, and strips outer horizontal margins.
+- Long-image width adapts to the page's own layout: probes explicit `html` width, `body` margin-box width and scrollWidth, and the maximum right edge of descendants; `html` with default `width: auto` does not impose a width floor, so a fixed-width `body` does not need `html` width set as well. If `page width + 2 * padding` is smaller than the target width, the viewport shrinks to that value (floor `320`); full-viewport responsive pages (including Markdown templates) retain the configured width.
+- Valid ranges are `320..2048` for `width` and `0..160` for `padding`; both can only be used with `layout=long`. HTML long images support inline CSS, scripts, and `data:` / `blob:` assets; `BrowserContext` forces offline mode and aborts all network requests, so external images, fonts, stylesheets, and scripts will not load. `padding=0` can be used for full-bleed designs.
 
-#### `[render.cache]` HTML 渲染结果缓存
+#### `[render.cache]` HTML Render Cache
 
-基于 HTML 内容 hash 复用同一张图片，避免重复渲染（help、profile、render_markdown 等链路自动受益）。
+Reuses rendered images by HTML content hash to avoid redundant rendering (benefits `help`, `profile`, `render_markdown`, etc. automatically).
 
-| 字段 | 默认值 | 说明 | 约束/回退 |
+| Field | Default | Description | Constraints / Fallback |
 |---|---:|---|---|
-| `enabled` | `true` | 是否启用渲染缓存 | 关闭时所有请求都会走 playwright 重新截图 |
-| `max_entries` | `50` | LRU 条目数上限 | 自动钳制到 `>=1`；超过时按 `last_accessed_at` 淘汰 |
-| `max_size_mb` | `50` | 缓存总占用上限（MB） | 自动钳制到 `>=1`；超过时按 LRU 顺序持续淘汰 |
-| `flush_interval_seconds` | `2.0` | 元数据落盘最小间隔（秒） | 自动钳制到 `>=0`；关停时强制刷盘 |
+| `enabled` | `true` | Whether to enable render cache | When off, every request captures a fresh screenshot via Playwright |
+| `max_entries` | `50` | Max LRU entries | Clamped to `>=1`; evicts by `last_accessed_at` when exceeded |
+| `max_size_mb` | `50` | Max total cache size (MB) | Clamped to `>=1`; evicts in LRU order until within limit |
+| `flush_interval_seconds` | `2.0` | Minimum interval (seconds) between metadata disk flushes | Clamped to `>=0`; force-flushed on shutdown |
 
-说明：
-- 元数据通过 `utils/io.py` 的 `read_json` / `write_json` 写入，自带文件锁与原子替换。
-- 缓存图片落在 `data/cache/render/html/` 目录，元数据为同目录下 `_html_render_cache.json`。
-- 进程关停（含 Ctrl+C）时会调用 `close_render_cache` 强制刷盘，保证最近访问时间不丢失。
-- 配置改动后下次启动生效。运行期热更新仅影响新建的缓存实例，已加载的单例沿用启动时参数。
-
----
-
-### 4.16 `[api_endpoints]` 第三方 API 基址
-
-| 字段 | 默认值 | 说明 |
-|---|---:|---|
-| `xxapi_base_url` | `https://v2.xxapi.cn` | XXAPI 基址 |
-| `xingzhige_base_url` | `https://api.xingzhige.com` | 星之阁基址 |
-
-说明：以上值会自动去除末尾 `/`。
-
-### 4.16.1 `[image_gen]` 生图工具
-
-| 字段 | 默认值 | 说明 |
-|---|---:|---|
-| `provider` | `"xingzhige"` | 生图 provider：`xingzhige` 或 `models` |
-| `use_proxy` | `false` | 非模型 provider 请求与生成图片下载是否使用 `[proxy]` 中的代理地址 |
-| `xingzhige_size` | `"1:1"` | 星之阁模式下的默认图片比例 |
-| `openai_size` | `""` | OpenAI-compatible 生图尺寸；空字符串表示不传 |
-| `openai_quality` | `""` | OpenAI-compatible 生图质量；空字符串表示不传 |
-| `openai_style` | `""` | OpenAI-compatible 生图风格；空字符串表示不传 |
-| `openai_timeout` | `120.0` | OpenAI-compatible 生图请求超时（秒） |
-
-说明：`provider="models"` 时，模型请求是否走代理由 `[models.image_gen].use_proxy` / `[models.image_edit].use_proxy` 控制；`[image_gen].use_proxy` 只控制工具自身的非模型 HTTP 请求。
+Notes:
+- Metadata is written via `read_json` / `write_json` in `utils/io.py`, with file locking and atomic replacement.
+- Cached images reside in `data/cache/render/html/`, with metadata in `_html_render_cache.json` in the same directory.
+- Process shutdown (including Ctrl+C) calls `close_render_cache` to force-flush metadata so recent access timestamps are preserved.
+- Config changes take effect on next startup. Runtime hot reload only affects newly constructed cache instances; the existing singleton retains startup parameters.
 
 ---
 
-### 4.17 `[xxapi]` 与 `[weather]`
+### 4.16 `[api_endpoints]` Third-Party API Base URLs
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `xxapi.api_token` | `""` | XXAPI token（前往 https://xxapi.cn 获取）|
+| `xxapi_base_url` | `https://v2.xxapi.cn` | XXAPI base URL |
+| `xingzhige_base_url` | `https://api.xingzhige.com` | Xingzhige base URL |
 
-说明：`weather.api_key` 当前主要作为兼容保留项。
+Note: Trailing `/` is automatically stripped from these values.
+
+### 4.16.1 `[image_gen]` Image Generation Tool
+
+| Field | Default | Description |
+|---|---:|---|
+| `provider` | `"xingzhige"` | Image generation provider: `xingzhige` or `models` |
+| `use_proxy` | `false` | Whether non-model provider requests and generated image downloads use the proxy in `[proxy]` |
+| `xingzhige_size` | `"1:1"` | Default aspect ratio in Xingzhige mode |
+| `openai_size` | `""` | OpenAI-compatible image size; empty string omits it |
+| `openai_quality` | `""` | OpenAI-compatible image quality; empty string omits it |
+| `openai_style` | `""` | OpenAI-compatible image style; empty string omits it |
+| `openai_timeout` | `120.0` | OpenAI-compatible image generation request timeout (seconds) |
+
+Note: When `provider="models"`, proxy usage for model requests is controlled by `[models.image_gen].use_proxy` / `[models.image_edit].use_proxy`; `[image_gen].use_proxy` only controls non-model HTTP requests made by the tool itself.
 
 ---
 
-### 4.18 `[token_usage]` Token 归档
+### 4.17 `[xxapi]` & `[weather]`
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `max_size_mb` | `5` | 主文件超过该大小后归档，`<=0` 禁用 |
-| `max_archives` | `30` | 最大归档数量，`<=0` 不限制 |
-| `max_total_mb` | `0` | 归档总大小上限，`<=0` 禁用 |
-| `archive_prune_mode` | `"delete"` | 清理模式：`delete` / `merge` / `none` |
+| `xxapi.api_token` | `""` | XXAPI token (obtain at https://xxapi.cn) |
 
-模式别名：
-- `delete` 兼容 `prune/drop`
-- `merge` 兼容 `repack/lossless`
-- `none` 兼容 `keep/off/disable`
+Note: `weather.api_key` currently remains mainly as a legacy compatibility key.
 
-每次生成模型调用会向 `data/token_usage.jsonl` 追加一条记录（含 `duration_seconds`、token 计数、`call_type` 等）。流式调用在可计算时额外写入可选字段 `ttft_seconds`（首字延迟）与 `tokens_per_second`（`completion_tokens / (duration_seconds − ttft_seconds)`）；非流式或不具备首字采样点时省略这两项，不写 `null`。指标语义见[模型 API 与兼容层](model-compatibility.md#sdk-与-api-mode)。
+---
+
+### 4.18 `[token_usage]` Token Archiving
+
+| Field | Default | Description |
+|---|---:|---|
+| `max_size_mb` | `5` | Archive primary file once it exceeds this size; `<=0` disables |
+| `max_archives` | `30` | Max archive files retained; `<=0` means unlimited |
+| `max_total_mb` | `0` | Max total archive size; `<=0` disables |
+| `archive_prune_mode` | `"delete"` | Pruning mode: `delete` / `merge` / `none` |
+
+Mode aliases:
+- `delete` also accepts `prune/drop`
+- `merge` also accepts `repack/lossless`
+- `none` also accepts `keep/off/disable`
+
+Every generative model invocation appends a record to `data/token_usage.jsonl` (including `duration_seconds`, token counts, `call_type`, etc.). Streaming calls additionally write optional fields `ttft_seconds` (time to first token) and `tokens_per_second` (`completion_tokens / (duration_seconds − ttft_seconds)`) when computable; non-streaming calls or calls lacking a first-token sample omit both fields rather than writing `null`. See [Model API & Compatibility Layer](model-compatibility.md#sdks--api-modes) for metric semantics.
 
 ---
 
 ### 4.19 `[mcp]`
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `config_path` | `config/mcp.json` | MCP 配置文件路径 |
+| `config_path` | `config/mcp.json` | MCP configuration file path |
 
-可配合 `config/mcp.json.example` 使用。
-
----
-
-### 4.20 `[messages]` 消息工具限制
-
-| 字段 | 默认值 | 说明 | 约束/回退 |
-|---|---:|---|---|
-| `use_proxy` | `false` | URL 文件下载等消息工具联网请求是否使用 `[proxy]` 中的代理地址 | |
-| `send_text_file_max_size_kb` | `512` | 文本文件发送上限（KB） | `<=0` 回退 `512` |
-| `send_url_file_max_size_mb` | `100` | URL 文件发送上限（MB），按 HTTP 解压后的落盘字节计算 | `<=0` 回退 `100` |
-
-下载预检与完整性校验中的 `Content-Length` 按 HTTP 传输字节比较；gzip 等压缩响应仍按实际解码后的文件大小执行容量限制。
+Can be used with `config/mcp.json.example`.
 
 ---
 
-### 4.20.1 `[lxmusic2api]` 音乐服务
+### 4.20 `[messages]` Message Tool Limits
 
-`music.*` 工具由独立部署的 [lxmusic2api](https://github.com/69gg/lxmusic2api) 提供数据与音频解析能力，该服务不随本项目发布，属于可选项：不部署时 `music.*` 整组工具隐藏，其余功能不受影响。请先按照上游仓库说明完成部署，配置单个自定义音源脚本或音源目录中的多个脚本，并确认其许可证及使用限制，再填写（概览见[需要一并部署的自托管服务](deployment.md#需要一并部署的自托管服务概览)）：
-
-| 字段 | 默认值 | 说明 | 约束/回退 |
+| Field | Default | Description | Constraints / Fallback |
 |---|---:|---|---|
-| `base_url` | `http://127.0.0.1:3000` | lxmusic2api 服务根地址 | 推荐不带 `/v1`；末尾 `/` 自动移除；仅接受 HTTP(S) 地址 |
-| `api_key` | `""` | 与 lxmusic2api `[auth].api_key` 一致的 Bearer Key | 留空时全部 `music.*` 工具从模型工具列表隐藏 |
+| `use_proxy` | `false` | Whether network requests in message tools (such as URL file downloads) use the proxy in `[proxy]` | |
+| `send_text_file_max_size_kb` | `512` | Max text file send size (KB) | `<=0` falls back to `512` |
+| `send_url_file_max_size_mb` | `100` | Max URL file send size (MB), measured by HTTP-decompressed on-disk bytes | `<=0` falls back to `100` |
+
+`Content-Length` during download preflight and integrity checks is compared against HTTP transfer bytes; compressed responses such as gzip still enforce the capacity limit against actual decoded file size.
+
+---
+
+### 4.20.1 `[lxmusic2api]` Music Service
+
+`music.*` tools rely on a separately deployed [lxmusic2api](https://github.com/69gg/lxmusic2api) service for metadata and audio resolution. This service is not bundled with Undefined and is optional: when not deployed, the entire `music.*` toolset is hidden and all other features are unaffected. Follow the upstream repository instructions to deploy it, configure either a single custom source script or multiple scripts in its source directory, and verify its license and usage terms before configuring (see [Overview of Self-Hosted Services to Deploy Alongside](deployment.md#4-self-hosted-companion-services-overview)):
+
+| Field | Default | Description | Constraints / Fallback |
+|---|---:|---|---|
+| `base_url` | `http://127.0.0.1:3000` | Root URL of the lxmusic2api service | Recommended without `/v1`; trailing `/` stripped automatically; accepts HTTP(S) URLs only |
+| `api_key` | `""` | Bearer key matching lxmusic2api `[auth].api_key` | When empty, all `music.*` tools are hidden from the model tool list |
 
 ```toml
 [lxmusic2api]
@@ -1020,454 +1028,454 @@ base_url = "http://127.0.0.1:3000"
 api_key = "replace-with-your-key"
 ```
 
-配置会随 `config.toml` 热更新：修改 `base_url` 或 `api_key` 后，后续工具调用与工具可见性立即使用新值，无需重启。音乐工具沿用全局 `[access]` 会话访问控制，不另设用户白名单。
+Configuration hot-reloads with `config.toml`: after changing `base_url` or `api_key`, subsequent tool calls and tool visibility immediately use the new values without restarting. Music tools follow the global `[access]` conversation access control without a separate user allowlist.
 
-当用户明确要求收听、下载或发送歌曲时，主 AI 会先读取 `music.search_songs` 的实际候选，而不是固定选择第一条、某个平台或某种音质。用户指定歌手、版本、平台、格式或音质时优先遵从；未指定时，AI 根据歌名、歌手、专辑、版本标记和 `qualities` 选择可明确识别的原唱标准版，并从候选实际提供的音质中选择最高可用值。匹配明确后会把该候选的 `track_ref` 传给 `music.get_audio`，再调用消息发送工具，不会停在候选列表或默认追问；只有没有结果或无法可靠判断原唱/目标版本时才向用户澄清。此选择由 AI 根据每次搜索结果完成，后端不固定歌曲、平台或音质。
+When a user explicitly asks to listen to, download, or send a song, the main AI first inspects the actual candidates returned by `music.search_songs` instead of hardcoding the first result, a fixed platform, or a fixed quality. User-specified artist, version, platform, format, or audio quality take priority; when unspecified, the AI picks the clearly identifiable original standard version based on title, artist, album, version tags, and `qualities`, choosing the highest quality actually offered by that candidate. Once matched clearly, it passes that candidate's `track_ref` to `music.get_audio` and then calls the message sending tool, without stopping at a candidate list or asking unnecessary follow-up questions; it only clarifies with the user when there are no results or when the original/target version cannot be reliably determined. This choice is made by the AI per search result; the backend never hardcodes song, platform, or quality.
 
-`track_ref` 是 Undefined 在单次 AI 任务内维护的短引用，完整 Track 不进入模型的后续工具参数。它不落盘、没有新增配置，也不会跨用户消息或重启保留；失效后重新搜索即可。该机制只改变 Undefined 的模型工具接口，不改变 lxmusic2api 的 HTTP API。
+`track_ref` is a short reference maintained by Undefined within a single AI task so full `Track` objects stay out of subsequent model tool parameters. It is not persisted to disk, introduces no extra config, and does not survive across user messages or restarts; if expired, simply search again. This mechanism changes only Undefined's model tool interface, not the lxmusic2api HTTP API.
 
-音频附件模式受 `[attachments].remote_download_max_size_mb` 限制；值为 `0` 时应改用 `music.get_audio(delivery="url")`。URL 是上游自定义音源产生的短时直链，可能快速失效。上游受管下载文件采用最长 24 小时保留并自动清理；本集成不暴露下载任务生命周期接口，流式音频注册后的本地附件仍按 Undefined 的 `[attachments]` 缓存策略清理。部署者应根据版权、许可证与当地法律调整缓存保留并只处理有权使用的内容。
+Audio attachment mode is bounded by `[attachments].remote_download_max_size_mb`; when set to `0`, use `music.get_audio(delivery="url")` instead. URLs are short-lived direct links produced by upstream custom sources and may expire quickly. Upstream-managed downloaded files are retained for up to 24 hours and cleaned automatically; this integration does not expose download task lifecycle endpoints, and local attachments registered via streaming audio are still pruned per Undefined's `[attachments]` cache policy. Deployers should tune cache retention according to copyright, licenses, and local laws, and process only content they have the right to access.
 
-音频附件注册时会保存仅供历史上下文使用的音乐描述，包含歌曲身份、最终平台/音质、媒体格式和回退信息；该行为没有额外配置项，也不会改变用户收到的消息正文。最终平台与音质来自新版 lxmusic2api `/tracks/stream` 的 `X-LXMusic2API-*` 响应头。Undefined 与旧版服务保持兼容：缺少或无法校验这些响应头时继续发送音频，并把现有值标记为“所选/请求”而不是实际结果。建议先升级 lxmusic2api，再升级 Undefined，以便部署后立即获得准确的回退记录。
+When an audio attachment is registered, a music description for historical context only is stored—covering song identity, final platform/quality, media format, and fallback info; this behavior has no extra config knobs and does not alter the message body received by the user. Final platform and quality come from `X-LXMusic2API-*` response headers on newer lxmusic2api `/tracks/stream` responses. Undefined remains compatible with older servers: when those headers are missing or unverified, it still sends the audio and marks existing values as "selected/requested" rather than actual results. Upgrading lxmusic2api before Undefined is recommended so accurate fallback records are available immediately after deployment.
 
 ---
 
-### 4.21 `[bilibili]` 自动提取
+### 4.21 `[bilibili]` Auto Extraction
 
-| 字段 | 默认值 | 说明 | 约束/回退 |
+| Field | Default | Description | Constraints / Fallback |
 |---|---:|---|---|
-| `use_proxy` | `false` | Bilibili API、短链解析、视频/弹幕请求是否使用 `[proxy]` 中的代理地址 | |
-| `auto_extract_enabled` | `false` | 是否自动提取 B 站链接/BV | |
-| `cookie` | `""` | 完整 Cookie 字符串 | 支持兼容旧字段 `sessdata`（不推荐） |
-| `prefer_quality` | `80` | 目标清晰度（80/64/32） | |
-| `max_duration` | `600` | 最大时长（秒），`0` 不限 | |
-| `max_file_size` | `100` | 最大体积（MB），`0` 不限 | |
-| `oversize_strategy` | `"downgrade"` | 超限策略 | 仅 `downgrade/info`，非法回退 `downgrade` |
-| `danmaku_enabled` | `true` | 是否在自动提取合并转发中附带弹幕 | |
-| `danmaku_batch_size` | `100` | 每个内层弹幕合并转发包含的弹幕条数 | `<=0` 回退 `100` |
-| `danmaku_max_count` | `0` | 最多提取多少条弹幕，`0` 不限 | `<0` 回退 `0` |
-| `auto_extract_group_ids` | `[]` | 功能级群白名单 | 空时跟随全局 access |
-| `auto_extract_private_ids` | `[]` | 功能级私聊白名单 | 空时跟随全局 access |
-| `opus_enabled` | `true` | 是否在自动提取中处理 B 站图文（opus / 动态）链接 | 仍需 `auto_extract_enabled` 打开 |
-| `opus_max_items` | `3` | 单条消息最多自动处理几篇图文 | `<=0` 回退 `3`，`>10` 截断到 `10` |
-| `opus_nested_depth` | `5` | 正文里图文/视频卡片最多再展开几层 | `<0` 回退 `0`，`>5` 截断到 `5` |
-| `opus_nested_max_cards` | `8` | 单篇图文最多展开多少张嵌套卡片 | `<0` 回退 `0`，`>20` 截断到 `20` |
+| `use_proxy` | `false` | Whether Bilibili API, short-link resolution, and video/danmaku requests use the proxy in `[proxy]` | |
+| `auto_extract_enabled` | `false` | Whether to auto-extract Bilibili links / BV IDs | |
+| `cookie` | `""` | Full Cookie string | Legacy field `sessdata` still supported (deprecated) |
+| `prefer_quality` | `80` | Target video quality (80/64/32) | |
+| `max_duration` | `600` | Max duration (seconds); `0` = unlimited | |
+| `max_file_size` | `100` | Max file size (MB); `0` = unlimited | |
+| `oversize_strategy` | `"downgrade"` | Oversize strategy | `downgrade/info` only; invalid falls back to `downgrade` |
+| `danmaku_enabled` | `true` | Whether to include danmaku in auto-extracted merged forwards | |
+| `danmaku_batch_size` | `100` | Danmaku count per inner danmaku merged forward | `<=0` falls back to `100` |
+| `danmaku_max_count` | `0` | Max danmaku count to extract; `0` = unlimited | `<0` falls back to `0` |
+| `auto_extract_group_ids` | `[]` | Feature-level group allowlist | Follows global access when empty |
+| `auto_extract_private_ids` | `[]` | Feature-level private chat allowlist | Follows global access when empty |
+| `opus_enabled` | `true` | Whether to process Bilibili article/dynamic (`opus`) links during auto-extraction | Still requires `auto_extract_enabled` to be on |
+| `opus_max_items` | `3` | Max opus items auto-processed per message | `<=0` falls back to `3`, `>10` clamped to `10` |
+| `opus_nested_depth` | `5` | Max recursion depth for nested opus/video cards in body | `<0` falls back to `0`, `>5` clamped to `5` |
+| `opus_nested_max_cards` | `8` | Max nested cards expanded per opus item | `<0` falls back to `0`, `>20` clamped to `20` |
 
-自动提取行为：
-- 命中 B 站链接、BV 号或 AV 号后，自动提取会发送一次外层合并转发，固定包含三个节点：视频信息、视频文件或视频状态、弹幕列表。
-- 弹幕通过 Bilibili protobuf 接口分段拉取；项目内置了解码逻辑，无需安装 `protoc` 或额外生成 protobuf 代码。
-- 弹幕列表节点会按每 100 条弹幕生成一个内层合并转发；每条弹幕对应内层合并转发中的一个节点，便于在客户端逐条查看。
-- 视频文件下载、清晰度、时长和体积限制仍由本节配置控制；自动提取的转发消息会通过统一发送层写入历史。后续实时 AI 上下文遇到合并转发时只看到 `forward_...` UID，需要内容时按层调用 `messages.get_forward_msg` 读取。
+Auto-extraction behavior:
+- When a Bilibili link, BV ID, or AV ID matches, auto-extraction sends one outer merged forward containing three fixed nodes: video info, video file or video status, and danmaku list.
+- Danmaku are fetched in segments via Bilibili's protobuf endpoint; decoding logic is built in, requiring no `protoc` installation or extra generated protobuf code.
+- The danmaku list node generates one inner merged forward per 100 danmaku items; each danmaku becomes a node inside that inner forward for per-item browsing in clients.
+- Video downloading, quality, duration, and file size limits remain governed by this section; auto-extracted forward messages are written to history through the unified sender. Subsequent real-time AI context sees only `forward_...` UIDs and calls `messages.get_forward_msg` layer by layer when content is needed.
 
-图文（opus）自动提取行为：
-- 命中 `bilibili.com/opus/<id>`、`t.bilibili.com/<id>`、`b23.tv` 短链或 QQ 小程序分享卡片后发送一次外层合并转发：**第一条节点是图文元数据**（封面、标题、UP主、时间、阅读/点赞/评论/转发、原文链接），**第二条是正文**（文本与图片按原始顺序混排，超预算时正文节点内再嵌套 `正文 1/N`）。
-- 正文按单节点 1200 字（`NODE_TEXT_BUDGET`）与单节点 9 张图切分，超出部分追加新的内容节点（节点名形如 `正文 1/12`），不做截断、不丢内容；图片始终保留在原文位置。
-- 正文超出单节点预算时，所有内容节点会整体收进顶层 `正文` 节点的嵌套内容：NapCat packet 模式会把**顶层节点**的全部文本写进转发卡片的 `news` 预览，顶层直接塞入整篇正文会让卡片膨胀到几十 KB 并被 QQ 拒收（`发送转发消息（res_id：… 失败`，retcode=1200）；下沉一层后卡片体积与正文长度解耦。正文未超预算时仍是单个顶层 `正文` 节点，结构与旧版一致。
-- 正文里的图文卡片与视频卡片各自成为**独立的嵌套合并转发节点**（`嵌套图文: ...` / `嵌套视频: ...`），按 `opus_nested_depth` 与 `opus_nested_max_cards` 递归展开；超出边界的卡片降级为一行 `标题 — 链接` 文本节点，不再发请求。其余卡片类型（链接、商品、直播、投票等）渲染为单个 `链接卡片` 节点。
-- 嵌套视频会真实下载视频文件，复用 `prefer_quality` / `max_duration` / `max_file_size` / `oversize_strategy` 限制；超限或下载失败时只发视频信息节点，不影响整条转发的发送。
-- 图文详情优先请求 `x/polymer/web-dynamic/v1/opus/detail`，失败（含风控、旧版专栏）时自动回退 `x/polymer/web-dynamic/v1/detail`（带 WBI 签名）；两者返回的 `modules` 结构不同，解析层都会兼容。
+Article/Dynamic (`opus`) auto-extraction behavior:
+- Matching `bilibili.com/opus/<id>`, `t.bilibili.com/<id>`, `b23.tv` short links, or QQ mini-program share cards sends one outer merged forward: **the first node is opus metadata** (cover, title, uploader, timestamp, views/likes/comments/reposts, original URL), and **the second is the body** (text and images interleaved in original order; when exceeding budget, nested `正文 1/N` nodes are placed inside the body node).
+- The body is split at 1200 characters (`NODE_TEXT_BUDGET`) and 9 images per node, appending new content nodes (named e.g. `正文 1/12`) without truncation or dropped content; images always stay in their original positions.
+- When the body exceeds single-node budget, all content nodes are tucked inside the nested content of a top-level `正文` (body) node: NapCat's packet mode copies all text from **top-level nodes** into the forward card's `news` preview, so putting an entire long article directly at top level bloats the card to tens of KB and causes QQ to reject it (`发送转发消息（res_id：… 失败`, retcode=1200); demoting one level decouples card size from body length. When within budget, a single top-level `正文` node is used, matching legacy layout.
+- Opus cards and video cards inside the body each become **independent nested merged-forward nodes** (`嵌套图文: ...` / `嵌套视频: ...`), recursively expanded according to `opus_nested_depth` and `opus_nested_max_cards`; cards beyond limits degrade to a single `title — URL` text node without making extra requests. Other card types (links, products, livestreams, polls, etc.) render as a single `链接卡片` (link card) node.
+- Nested videos actually download the video file, reusing `prefer_quality` / `max_duration` / `max_file_size` / `oversize_strategy` limits; when oversized or download fails, only the video info node is sent without affecting delivery of the entire forward.
+- Opus details query `x/polymer/web-dynamic/v1/opus/detail` first, automatically falling back to `x/polymer/web-dynamic/v1/detail` (with WBI signing) on failure (including anti-bot blocks or legacy articles); both `modules` formats are handled by the parser.
 
 ---
 
-### 4.21.1 `[douyin]` 自动提取
+### 4.21.1 `[douyin]` Auto Extraction
 
-| 字段 | 默认值 | 说明 | 约束/回退 |
+| Field | Default | Description | Constraints / Fallback |
 |---|---:|---|---|
-| `use_proxy` | `false` | 抖音短链解析、share 页、ttid 注册和视频流请求是否使用 `[proxy]` 中的代理地址 | |
-| `auto_extract_enabled` | `false` | 是否自动提取抖音短链、长链或 aweme_id | |
-| `max_duration` | `600` | 最大时长（秒），`0` 不限 | `<0` 回退 `600` |
-| `max_file_size` | `100` | 最大体积（MB），`0` 不限 | `<0` 回退 `100` |
-| `prefer_ratios` | `["1080p","720p","540p","360p"]` | 清晰度探测顺序 | 非法或空列表回退默认顺序 |
-| `auto_extract_group_ids` | `[]` | 功能级群白名单 | 空时跟随全局 access |
-| `auto_extract_private_ids` | `[]` | 功能级私聊白名单 | 空时跟随全局 access |
-| `auto_extract_max_items` | `3` | 单条消息最多自动处理几个视频 | `<=0` 回退 `3`，`>10` 截断到 `10` |
+| `use_proxy` | `false` | Whether Douyin short-link resolution, share page, ttid registration, and video stream requests use the proxy in `[proxy]` | |
+| `auto_extract_enabled` | `false` | Whether to auto-extract Douyin short links, long links, or `aweme_id` | |
+| `max_duration` | `600` | Max duration (seconds); `0` = unlimited | `<0` falls back to `600` |
+| `max_file_size` | `100` | Max file size (MB); `0` = unlimited | `<0` falls back to `100` |
+| `prefer_ratios` | `["1080p","720p","540p","360p"]` | Resolution probing order | Invalid or empty list falls back to default order |
+| `auto_extract_group_ids` | `[]` | Feature-level group allowlist | Follows global access when empty |
+| `auto_extract_private_ids` | `[]` | Feature-level private chat allowlist | Follows global access when empty |
+| `auto_extract_max_items` | `3` | Max videos auto-processed per message | `<=0` falls back to `3`, `>10` clamped to `10` |
 
-自动提取行为：
-- 命中 `v.douyin.com/...`、`douyin.com/video/<id>` 或裸 aweme_id 后，自动提取会发送一次两节点合并转发：视频信息、视频文件或视频状态。
-- 下载链路走抖音 SSR share 页中的 `window._ROUTER_DATA`，从 `video.play_addr` 提取 token，再按 `prefer_ratios` 探测 `aweme/v1/play/`。
-- play 端点探测使用 2 字节 Range GET，并优先按 `Content-Range` 中的总长度对重复文件去重，缺失时回退 `Content-Length`；游客 share 页没有 `bit_rate` 时仍可选择实际可下载档位。
-- 若超过时长或体积限制，会跳过下载并只发送视频信息与状态节点。需要分析视频内容时，`file_analysis_agent` 可通过 `douyin_video(output_mode=uid)` 获取视频附件 UID 后再分析；只需标题、作者、时长和简介等元信息时可使用 `douyin_video(output_mode=info)`。
+Auto-extraction behavior:
+- Matching `v.douyin.com/...`, `douyin.com/video/<id>`, or bare `aweme_id` sends a two-node merged forward: video info and video file or video status.
+- The download pipeline parses `window._ROUTER_DATA` from Douyin's SSR share page, extracts the token from `video.play_addr`, and probes `aweme/v1/play/` in `prefer_ratios` order.
+- Play endpoint probing uses a 2-byte Range GET and deduplicates identical files primarily by total length in `Content-Range` (falling back to `Content-Length` if missing), allowing selection of an actually downloadable tier even when guest share pages omit `bit_rate`.
+- When exceeding duration or size limits, downloading is skipped and only the video info and status nodes are sent. When video content analysis is needed, `file_analysis_agent` can obtain the video attachment UID via `douyin_video(output_mode=uid)` before analyzing; for metadata only (title, author, duration, description), use `douyin_video(output_mode=info)`.
 
 ---
 
-### 4.20.1 `[arxiv]` 自动提取
+### 4.20.1 `[arxiv]` Auto Extraction
 
-| 字段 | 默认值 | 说明 | 约束/回退 |
+| Field | Default | Description | Constraints / Fallback |
 |---|---:|---|---|
-| `use_proxy` | `false` | arXiv API 与 PDF 下载是否使用 `[proxy]` 中的代理地址 | |
-| `auto_extract_enabled` | `false` | 是否自动提取 arXiv 论文 | |
-| `max_file_size` | `100` | 最大 PDF 体积（MB），`0` 不限 | `<0` 回退 `100` |
-| `auto_extract_group_ids` | `[]` | 功能级群白名单 | 空时跟随全局 access |
-| `auto_extract_private_ids` | `[]` | 功能级私聊白名单 | 空时跟随全局 access |
-| `auto_extract_max_items` | `5` | 单条消息最多自动处理几篇论文 | `<=0` 回退 `5`，`>20` 截断到 `20` |
-| `author_preview_limit` | `20` | 信息消息中作者预览上限 | `<=0` 回退 `20`，`>100` 截断到 `100` |
-| `summary_preview_chars` | `1000` | 信息消息中摘要预览字符数上限 | `<=0` 回退 `1000`，`>8000` 截断到 `8000` |
+| `use_proxy` | `false` | Whether arXiv API and PDF downloads use the proxy in `[proxy]` | |
+| `auto_extract_enabled` | `false` | Whether to auto-extract arXiv papers | |
+| `max_file_size` | `100` | Max PDF size (MB); `0` = unlimited | `<0` falls back to `100` |
+| `auto_extract_group_ids` | `[]` | Feature-level group allowlist | Follows global access when empty |
+| `auto_extract_private_ids` | `[]` | Feature-level private chat allowlist | Follows global access when empty |
+| `auto_extract_max_items` | `5` | Max papers auto-processed per message | `<=0` falls back to `5`, `>20` clamped to `20` |
+| `author_preview_limit` | `20` | Max authors shown in the info message preview | `<=0` falls back to `20`, `>100` clamped to `100` |
+| `summary_preview_chars` | `1000` | Max abstract characters shown in the info message preview | `<=0` falls back to `1000`, `>8000` clamped to `8000` |
 
-触发规则：
-- 命中 `arxiv.org/abs/...`、`arxiv.org/pdf/...` 或 `arXiv:<id>` 时直接触发。
-- 裸新式编号仅在消息中同时出现 `arxiv` 关键词时触发，避免误判普通数字串。
-- PDF 下载或上传失败时不会额外发送失败提示，只保留论文信息消息。
-- 同一论文按物理投递地址去重：同一地址的并发请求复用在途发送，发送完成后一小时内跳过重复请求。`qq:<QQ号>`、`wechat:<QQ号>` 和 `group:<群号>` 独立计数；同一逻辑 QQ 在 QQ 和微信请求论文时，两端都能收到。
-- 自动提取仍默认发送论文信息与 PDF；若用户要求分析 arXiv 论文内容，`file_analysis_agent` 会通过 `arxiv_paper(output_mode=uid)` 获取 PDF 附件 UID 后再分析；只需标题、作者、摘要和链接等元信息时可使用 `arxiv_paper(output_mode=info)`。
-- PDF 预检、流式下载或落盘阶段取消时，会清理本次独立任务目录；网络等待可直接取消，已开始的文件操作先等实际线程完成再清理并传播取消。发送和附件 UID 模式共用此规则。此保证针对 `asyncio` 任务取消，不代表所有 `BaseException` 下都能完成清理；清理期间再次发生进程级中断、事件循环被强制停止或进程被强杀时，目录仍可能残留。
+Trigger rules:
+- Directly triggered on `arxiv.org/abs/...`, `arxiv.org/pdf/...`, or `arXiv:<id>`.
+- Bare new-style IDs trigger only when the keyword `arxiv` also appears in the message, avoiding false positives on ordinary number strings.
+- If PDF download or upload fails, no extra failure notice is sent—only the paper info message is kept.
+- Deduplicated per physical delivery target: concurrent requests for the same target share the in-flight send, and duplicate requests within one hour after completion are skipped. `qq:<QQ>`, `wechat:<QQ>`, and `group:<GroupID>` are tracked independently; requesting the same paper on both QQ and WeChat with the same logical QQ delivers to both endpoints.
+- Auto-extraction still sends paper info and PDF by default; if the user asks to analyze an arXiv paper's contents, `file_analysis_agent` calls `arxiv_paper(output_mode=uid)` to fetch the PDF attachment UID for analysis; for metadata only (title, authors, abstract, URL), use `arxiv_paper(output_mode=info)`.
+- If cancelled during PDF preflight, streaming download, or disk write, the task-specific working directory is cleaned up: network waits cancel immediately, while already-started file operations wait for the active thread to finish before cleaning up and propagating cancellation. Both send mode and attachment UID mode share this rule. This guarantee covers `asyncio` task cancellation, not all `BaseException` cases—if another process-level interrupt, forced event-loop stop, or hard kill happens during cleanup, the directory may still remain.
 
 ---
 
-### 4.20.2 `[github]` 仓库自动提取
+### 4.20.2 `[github]` Repository Auto Extraction
 
-| 字段 | 默认值 | 说明 | 约束/回退 |
+| Field | Default | Description | Constraints / Fallback |
 |---|---:|---|---|
-| `use_proxy` | `false` | GitHub API 请求和仓库所有者头像下载是否使用 `[proxy]` 中的代理地址 | |
-| `auto_extract_enabled` | `false` | 是否自动提取 GitHub 仓库链接或 `owner/repo` 仓库 ID | |
-| `request_timeout_seconds` | `10.0` | GitHub API 请求超时（秒），作为显式超时传入，不被 `[network].request_timeout_seconds` 覆盖 | `<=0` 回退 `10`，`>60` 截断到 `60` |
-| `request_retries` | `2` | GitHub API 请求重试次数，仅重试网络/超时异常和 `429`/`5xx` 状态码 | `<0` 回退 `0`，`>5` 截断到 `5` |
-| `auto_extract_group_ids` | `[]` | 功能级群白名单 | 空时跟随全局 access |
-| `auto_extract_private_ids` | `[]` | 功能级私聊白名单 | 空时跟随全局 access |
-| `auto_extract_max_items` | `3` | 单条消息最多自动处理几个仓库 | `<=0` 回退 `3`，`>10` 截断到 `10` |
+| `use_proxy` | `false` | Whether GitHub API requests and repo owner avatar downloads use the proxy in `[proxy]` | |
+| `auto_extract_enabled` | `false` | Whether to auto-extract GitHub repo URLs or `owner/repo` repo IDs | |
+| `request_timeout_seconds` | `10.0` | GitHub API request timeout (seconds), passed explicitly and not overridden by `[network].request_timeout_seconds` | `<=0` falls back to `10`, `>60` clamped to `60` |
+| `request_retries` | `2` | GitHub API retry count; retries only network/timeout exceptions and `429`/`5xx` status codes | `<0` falls back to `0`, `>5` clamped to `5` |
+| `auto_extract_group_ids` | `[]` | Feature-level group allowlist | Follows global access when empty |
+| `auto_extract_private_ids` | `[]` | Feature-level private chat allowlist | Follows global access when empty |
+| `auto_extract_max_items` | `3` | Max repositories auto-processed per message | `<=0` falls back to `3`, `>10` clamped to `10` |
 
-触发规则：
-- 命中 `https://github.com/owner/repo`、`github.com/owner/repo` 或 `git@github.com:owner/repo.git` 时触发。
-- 裸 `owner/repo` 会作为 GitHub 仓库 ID 尝试一次 public API 请求；失败时只记录日志，不向会话发送错误消息。
-- 仅支持 public 仓库。卡片渲染为图片，包含仓库 ID、作者头像、简介、stars、forks、issues、contributors、watchers、语言、许可证、默认分支和更新时间等信息。
-- GitHub API 与仓库所有者头像下载默认不使用代理；需要时设置 `[github].use_proxy = true`，两类请求都会使用 `[proxy]` 中的代理地址。头像下载后以内联资源交给离线卡片渲染器，浏览器不会额外联网。
-- 自动提取失败日志会记录异常类型、`repr(exc)` 和堆栈，便于定位代理连接失败等 `str(exc)` 为空的异常。
+Trigger rules:
+- Triggered on `https://github.com/owner/repo`, `github.com/owner/repo`, or `git@github.com:owner/repo.git`.
+- Bare `owner/repo` is tried once against the public API as a GitHub repo ID; failures are logged only and do not send error messages to the chat.
+- Only public repositories are supported. The card renders as an image showing repo ID, owner avatar, description, stars, forks, issues, contributors, watchers, language, license, default branch, and last updated timestamp.
+- GitHub API and owner avatar downloads do not use a proxy by default; when needed, set `[github].use_proxy = true` so both use `[proxy]`. Avatars are downloaded and passed as inline assets to the offline card renderer, so the browser makes no external network calls.
+- Auto-extraction failure logs record exception type, `repr(exc)`, and traceback to aid debugging exceptions whose `str(exc)` is empty (such as proxy connection failures).
 
 ---
 
-### 4.20.3 `[jm]` 禁漫自动提取
+### 4.20.3 `[jm]` JM Auto Extraction
 
-| 字段 | 默认值 | 说明 | 约束/回退 |
+| Field | Default | Description | Constraints / Fallback |
 |---|---:|---|---|
-| `use_proxy` | `false` | 禁漫接口与图片下载是否使用 `[proxy]` 中的代理地址 | |
-| `auto_extract_enabled` | `false` | 是否自动提取 JM 车号或禁漫链接 | |
-| `auto_extract_group_ids` | `[]` | 功能级群白名单 | 空时跟随全局 access |
-| `auto_extract_private_ids` | `[]` | 功能级私聊白名单 | 空时跟随全局 access |
-| `auto_extract_max_items` | `1` | 单条消息最多自动处理几个车号 | `<=0` 回退 `1`，`>5` 截断到 `5` |
-| `chapter_max_file_size` | `100` | 单章 PDF 体积上限（MB），超限只跳过该章，`0` 不限 | `<0` 回退 `100`；`[jm].max_file_size` 为旧键，已失效 |
-| `max_chapters` | `0` | 单本最多下载几章（每章一份 PDF），`0` 不限 | `<0` 回退 `0` |
-| `pdf_dpi` | `150.0` | PDF 页面分辨率（DPI），所有页统一按它换算物理尺寸 | `<=0` 回退 `150` |
-| `image_quality` | `95` | PDF 内页 JPEG 质量（1-100，色度 4:4:4） | `<1` 回退 `95`，`>100` 截断到 `100` |
-| `download_concurrency` | `8` | 图片下载并发数 | `<1` 回退 `8`，`>32` 截断到 `32` |
-| `request_timeout` | `20.0` | 接口请求超时（秒） | `<=0` 回退 `20`，`>120` 截断到 `120` |
-| `image_timeout` | `60.0` | 图片下载超时（秒） | `<=0` 回退 `60`，`>600` 截断到 `600` |
-| `session_dir` | `""` | jmcpy 配置目录（登录态会话文件所在目录） | 非空值优先；空时使用 `JMCPY_HOME`，两者均为空时使用平台默认目录 |
+| `use_proxy` | `false` | Whether JM API and image downloads use the proxy in `[proxy]` | |
+| `auto_extract_enabled` | `false` | Whether to auto-extract JM IDs or JM links | |
+| `auto_extract_group_ids` | `[]` | Feature-level group allowlist | Follows global access when empty |
+| `auto_extract_private_ids` | `[]` | Feature-level private chat allowlist | Follows global access when empty |
+| `auto_extract_max_items` | `1` | Max JM IDs auto-processed per message | `<=0` falls back to `1`, `>5` clamped to `5` |
+| `chapter_max_file_size` | `100` | Per-chapter PDF size limit (MB); exceeding skips only that chapter, `0` = unlimited | `<0` falls back to `100`; `[jm].max_file_size` is a deprecated key and no longer takes effect |
+| `max_chapters` | `0` | Max chapters to download per album (one PDF per chapter); `0` = unlimited | `<0` falls back to `0` |
+| `pdf_dpi` | `150.0` | PDF page resolution (DPI); all pages calculate physical dimensions uniformly from it | `<=0` falls back to `150` |
+| `image_quality` | `95` | PDF page JPEG quality (1-100, chroma 4:4:4) | `<1` falls back to `95`, `>100` clamped to `100` |
+| `download_concurrency` | `8` | Image download concurrency | `<1` falls back to `8`, `>32` clamped to `32` |
+| `request_timeout` | `20.0` | API request timeout (seconds) | `<=0` falls back to `20`, `>120` clamped to `120` |
+| `image_timeout` | `60.0` | Image download timeout (seconds) | `<=0` falls back to `60`, `>600` clamped to `600` |
+| `session_dir` | `""` | jmcpy config directory (containing login session files) | Non-empty value takes priority; uses `JMCPY_HOME` when empty, or platform default when both are empty |
 
-触发规则：
-- 匹配 `JM` 前缀加 5–8 位车号：`JM1114751`、`jm 1114751`、`jm:1114751`、`jm-1114751`；前缀前必须是边界（`xxjm1234567` 不触发），数字后不跟数字（9 位以上不会被截成 8 位）。
-- 匹配主机名含 `18comic` 或 `jmcomic` 的链接，车号取自 `/album/<id>`、`/photo/<id>` 或 `?id=<id>`。
-- 裸数字不触发，避免群号、时间戳等误报；QQ 分享卡片（`json` 消息段）里的链接同样会解析。
-- 畸形 URL 只跳过该链接，仍会继续解析同一条消息或后续分享卡片中的合法车号。
+Trigger rules:
+- Matches `JM` prefix followed by 5–8 digit IDs: `JM1114751`, `jm 1114751`, `jm:1114751`, `jm-1114751`; must have a word boundary before the prefix (`xxjm1234567` does not trigger) and no trailing digits (9+ digits are not truncated to 8).
+- Matches URLs whose hostname contains `18comic` or `jmcomic`, extracting the ID from `/album/<id>`, `/photo/<id>`, or `?id=<id>`.
+- Bare numbers do not trigger, preventing false positives on group IDs or timestamps; links inside QQ share cards (`json` segments) are also parsed.
+- Malformed URLs only skip that link and continue parsing valid IDs in the same message or subsequent share cards.
 
-自动提取行为：
-- 命中后发送一次外层合并转发，固定两个节点：**本子信息**（车号、标题、作者、章节数、标签、观看/点赞、页数、zip 大小、被跳过的章节数、简介预览，末尾是可直接复制的 `JM<车号>`）、**PDF 解密密码**（每次随机生成 8 位，字母表去掉 `0/O/1/l/I` 等形近字符，适用于 zip 内所有 PDF）。打包好的 zip **不进转发**，而是紧随转发之后单独作为一条文件消息发送。
-- 多章节本子会把全部章节按顺序下载（`max_chapters` 可限制章数），**每章各出一份 AES-256 加密 PDF**（都用同一个密码），再打包成一个**无密码** zip：`JM<车号> <标题>.zip`，内部条目是 `JM<车号> <序号>[ <章节标题>].pdf`，序号补零所以解压后按文件名就是阅读顺序。zip 不需要密码，密码在每个章节 PDF 内部由阅读器询问。
-- 服务端章节序号重复或缺失导致冲突时，下载目录与章节 PDF 的产物序号会顺延，保持唯一且符合阅读顺序；`uid` 模式也使用独立章节目录，避免复用同标题的上一章图片。下载结果中的章节元数据仍保留服务端原始序号。
-- 每页按 `pdf_dpi` 统一换算物理尺寸（`页宽 = 像素宽 ÷ DPI × 72`），下载与合成都不缩放像素：PDF 里的页就是站点源图的原始分辨率，画质上限由站点自己提供的图决定。
-- 每页只做一次有损编码：取服务端原始字节（无损落盘）→ 解扰 → JPEG（`image_quality`，4:4:4）→ 直接作为 PDF 的图像数据，中间不再多一代重编码。需要更高画质时可把 `image_quality` 提到 `98`/`100`（约 `+30%`/`+50%` 体积），源图本身的分辨率无法通过配置提升。
-- 单章 PDF 按 `chapter_max_file_size` 判定：组装时累计**编码后字节**（JPEG 重编码 4:4:4 / q95 可能比源 WebP 大），超过上限就中止这一章、不落盘，其余章节照常打包，信息节点会写明「N 章未打包」。这是**单章**上限，zip 总体积随章节数增长、不受配置约束；旧键 `[jm].max_file_size` 已失效（回退默认 100），请改用 `chapter_max_file_size`。
-- 组装逐章进行：每章页面在该章写完 PDF 后即可释放，只有章节 PDF 字节留在内存里等待打包，峰值内存 ≈ 一章页面 + 已完成章节 PDF。
-- 密码只出现在转发节点里；写入历史的摘要只说明「密码见转发节点」，因此后续 AI 轮次能看到「发过什么」，但不会把密码复述出来。
-- zip 不放进转发：转发节点里的文件在 QQ 客户端下载会失败（2026-10-01 实测），所以 zip 在转发之后单独作为一条文件消息发送，独立文件消息可以正常下载；群聊下同一个 zip 因此也会出现在群文件列表里。
-- 转发本身被明确拒绝时退化为两条普通消息（信息、密码），zip 照旧单独发送；密码消息写进历史时只记「PDF 解密密码已单独发送」，不重复写摘要。独立文件也上传失败时再补一条会写入历史的「zip 上传失败」提示（转发投递结果未确认时，提示不声称信息与密码已经送达）。历史摘要只说文件「随后单独发送」，上传成功由 `send_group_file` 自己补一条 `[文件] …` 记录，因此历史能区分文件到底发出去没有。
-- 「投递结果未确认」（`delivery_uncertain`）与「文件传输错误」（`file_transfer_error`）**不降级重发**转发与信息/密码：这两种情况下转发可能已经送达，换个 action 再发会造成真实重复投递（判据与 B 站发送器一致）。文件是另一条此前从未发出的消息，这种情况下仍会继续单独发送；文件自身投递结果未确认时直接上抛，不重发。
-- 降级路径会把密码作为普通消息发出（转发发不出去时这是唯一能拿到密码的方式），因此这条消息的正文也会进入本地 INFO 日志的「内容摘要」，转发节点路径则不会。密码始终不进历史摘要与转发卡片之外的用户可见正文。
-- 一份章节 PDF 都没能出（全部超过单章上限，或没有下到任何页面）时，只发送信息与状态说明两个节点，不发密码与文件；信息里此时不展示 zip 大小，因为还没有 zip。
-- 车号不存在、接口不可用时发送一行 `JM 提取失败：<原因>`，日志记录异常类型与堆栈；车号与链接混排时按原文顺序取第一个，分享卡片结构异常只跳过该段。
-- 除了自动提取，`jm_book` 工具让 AI 也能按需处理车号：`output_mode=send`（默认，等价自动提取）、`uid`（只下载并**把所有章节合成一份未加密 PDF** 注册为附件 UID，交给 `file_analysis_agent` 用 `extract_pdf` / `describe_pdf_page` 解析，不发送消息、不打包 zip）、`info`（只返回本子信息，不下载）。
-- `info_agent` 的 `jm_search` 工具查询本子列表，`mode` 三种：`search`（关键词检索，可用 `target` 限定站内/作品/作者/标签/角色，也可直接输入纯数字车号）、`browse`（按分类浏览，不需要关键词）与 `ranking`（日/周/月排行，用 `time_range` 选日榜/周榜/月榜，固定按观看数排序）。三种模式共用 `genre` 大分类、`page` 翻页与 `n`（默认 5、上限 20）；`search` / `browse` 另支持 `sort`（最新/观看/图片/点赞/评分/评论）与 `time_range` 时间范围；`sub_genre` 副分类必须与 `genre` 同时给出，且只有网页端接口支持，网页端被反爬拦截时会直接返回失败原因。只返回车号、标题、作者、分类与更新时间，不下载也不发送。查询复用同一份 `[jm]` 配置（代理、`request_timeout`、`session_dir`），且**不受** `auto_extract_enabled` 影响——该开关只约束自动提取管线。
-- 图片下载、解码与 PDF 合成在专用线程池执行，不阻塞事件循环。取消提取会结束等待，但不会强停仍在写盘的同步线程；线程结束后清理本次任务目录，即使 Bot 的事件循环已经关闭也会清理，避免残留原图或未加密 PDF。下载本身由 `request_timeout` / `image_timeout` 与 jmcpy 的多端点重试收敛。
-- 默认不登录即可使用；需要在 jmcpy 中登录（例如访问账号可见内容）时，用 jmcpy 自己的方式保存会话，再把 `session_dir` 指向同一配置目录，或在 `session_dir` 留空时设置 `JMCPY_HOME`。目录值会去除首尾空白，显式 `session_dir` 优先于环境变量。
-- 请遵守所在地法律法规与目标站点服务条款，只处理你有权获取的内容。
-
----
-
-自动提取调度说明：
-- 斜杠命令优先级高于自动处理管线；命中命令后直接分发并结束本轮后续处理，不会触发自动提取或 AI 自动回复。命令输入和命令输出会写入历史，供后续 AI 轮次读取。
-- 同一条消息内，自动处理管线会并行检测 Bilibili、Douyin、arXiv、GitHub、JM 等已注册管线。
-- 检测到多个管线时会并行处理全部命中结果；通常单条消息只会命中一个管线，因此不手动维护优先级。
-- 自动提取发送出的信息消息、图片卡片、文件或视频摘要会通过统一发送层写入消息历史，本地媒体和文件会自动登记为会话附件 UID，随后才进入 AI 自动回复，因此 AI 可以读取刚刚的自动提取结果。
-- 管线实现位于 `src/Undefined/skills/pipelines/`，跟随 `[skills]` 热重载配置自动重新加载。开发新管线请参考 [自动处理管线开发指南](pipelines.md)。
+Auto-extraction behavior:
+- On match, sends one outer merged forward with two fixed nodes: **Album Info** (ID, title, author, chapter count, tags, views/likes, page count, zip size, skipped chapter count, description preview, ending with copyable `JM<ID>`) and **PDF Decryption Password** (randomly generated 8 characters per run, excluding look-alikes such as `0/O/1/l/I`, applied to all PDFs in the zip). The packaged zip **is not placed inside the forward**, but sent immediately afterward as a separate file message.
+- Multi-chapter albums download all chapters sequentially (`max_chapters` can cap the count), **producing one AES-256 encrypted PDF per chapter** (all sharing the same password), then pack them into an **unencrypted** zip: `JM<ID> <Title>.zip` with entries `JM<ID> <Index>[ <Chapter Title>].pdf`, zero-padded so alphabetical order after extraction matches reading order. The zip itself has no password; the reader prompts for the password on each chapter PDF.
+- When duplicate or missing server-side chapter numbers cause collisions, output directory and chapter PDF indices increment sequentially to remain unique and preserve reading order; `uid` mode also uses isolated chapter directories to avoid reusing images from a prior chapter sharing the same title. Chapter metadata in download results retains the original server-side index.
+- Each page converts pixel dimensions to physical size uniformly using `pdf_dpi` (`page_width = pixel_width / DPI * 72`), without pixel scaling during download or assembly: pages in the PDF retain the source images' native resolution, so quality ceiling is determined by the images provided by the site.
+- Each page undergoes only one lossy encoding pass: fetch raw server bytes (saved losslessly) → descramble → JPEG (`image_quality`, 4:4:4) → embedded directly as PDF image data without an extra re-encoding generation. Raise `image_quality` to `98`/`100` (roughly `+30%`/`+50%` larger) for higher fidelity; source image resolution itself cannot be raised via config.
+- Per-chapter PDF limits check `chapter_max_file_size`: assembled bytes are accumulated after encoding (JPEG 4:4:4 / q95 may be larger than source WebP); exceeding the cap aborts that chapter without writing it to disk while packing the remaining chapters, and the info node notes `N 章未打包` (N chapters omitted). This is a **per-chapter** limit, so total zip size grows with chapter count without an aggregate cap; legacy key `[jm].max_file_size` is obsolete (falls back to default 100)—switch to `chapter_max_file_size`.
+- Assembly runs chapter by chapter: a chapter's pages are freed once its PDF is written, leaving only completed chapter PDF bytes in memory awaiting zipping; peak memory ≈ one chapter's pages + completed chapter PDFs.
+- The password appears only in the forward node; the summary written to history states only "password in forward node", so later AI turns know what was sent without echoing the password.
+- Zip is kept out of the forward: files inside forward nodes fail to download in QQ clients (verified 2026-10-01), so sending the zip as a standalone file message after the forward ensures normal downloads; in group chats the same zip consequently appears in the group file list.
+- When the forward itself is explicitly rejected, it falls back to two plain messages (info, password), and the zip is still sent separately; the password message is recorded in history only as "PDF解密密码已单独发送" (PDF decryption password sent separately) without repeating the summary. If the standalone file upload also fails, an additional notice "zip 上传失败" (zip upload failed) is sent and recorded in history (if forward delivery was uncertain, the notice avoids claiming info and password arrived). History summaries only note the file is "sent separately afterward", while a successful `send_group_file` appends its own `[文件] …` entry, allowing history to distinguish whether the file actually went out.
+- On uncertain delivery (`delivery_uncertain`) or file transfer error (`file_transfer_error`), info/password and the forward **are not resent via fallback**: in both cases the forward may already have been delivered, and retrying with a different action would cause real duplicate messages (matching Bilibili sender semantics). The zip file is a separate message that has never been sent yet, so it still attempts standalone delivery; if the file delivery itself has an uncertain outcome, the error is raised directly without retrying.
+- The fallback path sends the password as a plain message (when forwards fail, this is the only way the user can receive the password), so that message body also enters the local INFO log's content summary, whereas the forward-node path does not. Passwords never enter history summaries or user-visible plain text outside the forward card.
+- If zero chapter PDFs succeed (all exceed per-chapter limit, or no pages downloaded), only two nodes—info and status notice—are sent, without password or file; the info omits zip size since no zip exists.
+- When an album ID does not exist or the API is unavailable, sends a one-line `JM 提取失败：<原因>` (JM extraction failed: <reason>) and logs exception type and traceback; when IDs and links appear together, takes the first in message order, and malformed share card segments are skipped individually.
+- Beyond auto-extraction, the `jm_book` tool lets the AI handle IDs on demand: `output_mode=send` (default, equivalent to auto-extraction), `uid` (downloads and **merges all chapters into a single unencrypted PDF** registered as an attachment UID for `file_analysis_agent` to inspect via `extract_pdf` / `describe_pdf_page`, without sending messages or zipping), and `info` (returns album metadata only without downloading).
+- `info_agent`'s `jm_search` tool queries album lists with three `mode` options: `search` (keyword search; `target` narrows to site/title/author/tag/character, or pass a pure numeric ID directly), `browse` (category browsing without keywords), and `ranking` (daily/weekly/monthly charts using `time_range`, sorted by views). All three share `genre`, `page`, and `n` (default 5, max 20); `search` / `browse` also support `sort` (latest/views/images/likes/rating/comments) and `time_range`; `sub_genre` must be paired with `genre`, is supported only by the web endpoint, and returns the failure reason directly if blocked by anti-bot protection. Returns only ID, title, author, category, and update time without downloading or sending. Queries reuse the same `[jm]` config (proxy, `request_timeout`, `session_dir`) and are **unaffected** by `auto_extract_enabled` (which governs only the auto-extraction pipeline).
+- Image downloading, descrambling, and PDF assembly run in a dedicated thread pool so the event loop is never blocked. Cancelling extraction stops awaiting without forcefully killing synchronous threads mid-write; once threads finish, the task directory is cleaned up even if the Bot's event loop has already closed, avoiding leftover raw images or unencrypted PDFs. Downloads themselves are bounded by `request_timeout` / `image_timeout` and jmcpy's multi-endpoint retries.
+- Works without login by default; when jmcpy login is needed (e.g., account-gated content), save the session using jmcpy's own workflow and point `session_dir` to that directory, or set `JMCPY_HOME` while leaving `session_dir` empty. Directory values are trimmed; explicit `session_dir` takes precedence over the environment variable.
+- Comply with local laws and target site terms of service, and process only content you are authorized to access.
 
 ---
 
-### 4.22 `[code_delivery]` 代码交付 Agent
+Auto-extraction scheduling notes:
+- Slash commands have higher priority than auto-processing pipelines; matching a command dispatches it directly and ends further processing for that turn without triggering auto-extraction or AI auto-reply. Command inputs and outputs are written to history so later AI turns can read them.
+- Within a single message, auto-processing pipelines detect registered pipelines—such as Bilibili, Douyin, arXiv, GitHub, and JM—in parallel.
+- When multiple pipelines match, all matched results are processed in parallel; normally a single message matches only one pipeline, so no manual priority order is maintained.
+- Info messages, image cards, files, or video summaries sent by auto-extraction are written into message history via the unified sender, and local media/files are automatically registered as session attachment UIDs before entering AI auto-reply, allowing the AI to read the freshly extracted results.
+- Pipeline implementations live in `src/Undefined/skills/pipelines/` and reload automatically per `[skills]` hot-reload settings. See the [Auto-Processing Pipeline Development Guide](pipelines.md) to build new pipelines.
 
-| 字段 | 默认值 | 说明 | 约束/回退 |
+---
+
+### 4.22 `[code_delivery]` Code Delivery Agent
+
+| Field | Default | Description | Constraints / Fallback |
 |---|---:|---|---|
-| `enabled` | `true` | 启用 Code Delivery Agent | |
-| `task_root` | `data/code_delivery` | 任务根目录 | |
-| `docker_image` | `ubuntu:24.04` | Docker 镜像 | |
-| `container_name_prefix` | `code_delivery_` | 容器名前缀 | |
-| `container_name_suffix` | `_runner` | 容器名后缀 | |
-| `default_command_timeout_seconds` | `0` | 默认命令超时，`0` 为不限时 | 若该字段缺失，内部回退到 600 秒 |
-| `max_command_output_chars` | `20000` | 命令输出截断阈值 | |
-| `default_archive_format` | `zip` | 归档格式 | 仅 `zip/tar.gz`，非法回退 `zip` |
-| `max_archive_size_mb` | `200` | 归档大小上限 | |
-| `cleanup_on_finish` | `true` | 任务结束后清理容器和目录 | |
-| `cleanup_on_start` | `true` | 启动时清理残留容器和目录 | |
-| `llm_max_retries_per_request` | `5` | LLM 连续失败阈值（预留） | |
-| `notify_on_llm_failure` | `true` | 连续失败是否通知（预留） | |
-| `container_memory_limit` | `""` | Docker `--memory` | 空表示不限 |
-| `container_cpu_limit` | `""` | Docker `--cpus` | 空表示不限 |
-| `command_blacklist` | 内置危险命令列表 | 命令黑名单（支持通配） | 运行时同时做 `fnmatch` 与子串匹配 |
+| `enabled` | `true` | Enable Code Delivery Agent | |
+| `task_root` | `data/code_delivery` | Task root directory | |
+| `docker_image` | `ubuntu:24.04` | Docker image | |
+| `container_name_prefix` | `code_delivery_` | Container name prefix | |
+| `container_name_suffix` | `_runner` | Container name suffix | |
+| `default_command_timeout_seconds` | `0` | Default command timeout; `0` = unlimited | Internally falls back to 600s if field is missing |
+| `max_command_output_chars` | `20000` | Command output truncation threshold | |
+| `default_archive_format` | `zip` | Archive format | `zip/tar.gz` only; invalid falls back to `zip` |
+| `max_archive_size_mb` | `200` | Max archive size | |
+| `cleanup_on_finish` | `true` | Clean up containers and directories on task completion | |
+| `cleanup_on_start` | `true` | Clean up leftover containers and directories on startup | |
+| `llm_max_retries_per_request` | `5` | Consecutive LLM failure threshold (reserved) | |
+| `notify_on_llm_failure` | `true` | Whether to notify on consecutive failures (reserved) | |
+| `container_memory_limit` | `""` | Docker `--memory` | Empty means unlimited |
+| `container_cpu_limit` | `""` | Docker `--cpus` | Empty means unlimited |
+| `command_blacklist` | Built-in dangerous command list | Command blacklist (supports wildcards) | Runtime checks both `fnmatch` and substring matching |
 
 ---
 
 ### 4.23 `[webui]`
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `url` | `127.0.0.1` | WebUI 监听地址 |
-| `port` | `8787` | WebUI 端口（1..65535） |
-| `password` | `changeme` | WebUI 登录密码 |
-| `autostart_bot` | `false` | WebUI 启动时是否自动启动机器人进程 |
-| `check_updates` | `true` | 打开 WebUI 时是否在后台检查 GitHub 正式 Release |
-| `stop_timeout_seconds` | `0` | 停止 Bot 的收尾期限（秒）；`0` 等待自然结束，正整数超时后强制终止 |
+| `url` | `127.0.0.1` | WebUI listen address |
+| `port` | `8787` | WebUI port (`1..65535`) |
+| `password` | `changeme` | WebUI login password |
+| `autostart_bot` | `false` | Whether WebUI auto-starts the bot process on launch |
+| `check_updates` | `true` | Whether to check GitHub official releases in the background when opening WebUI |
+| `stop_timeout_seconds` | `0` | Graceful stop deadline (seconds) for stopping the Bot; `0` waits for natural exit, positive integer force-kills after timeout |
 
-关键行为：
+Key behaviors:
 
-- 默认密码 `changeme` 禁止登录，必须先修改；显式写入 `password = "changeme"` 也保持默认密码模式。
-- 未配置或为空时，会回退默认密码并标记为”默认密码模式”。
-- `webui.url` / `webui.port` 修改需重启 WebUI 进程，以重新绑定监听地址和端口。
-- `webui.password` 在配置成功加载后立即刷新 Management 的登录密码，无需重启 WebUI。
-- 登录态持久化在 `data/cache/webui_sessions.json`，WebUI 进程重启后仍然有效；`webui.password` 变更（包括直接编辑配置后重启）会作废全部旧会话。
-- `webui.autostart_bot` 控制下一次 WebUI 启动时是否自动启动机器人；修改不会立即启动或停止当前机器人进程。
-- `check_updates` 支持热更新；关闭后只停止页面打开时的自动检查，概览页仍可手动检查。
-- `stop_timeout_seconds` 支持热更新，下一次停止操作读取新值，进行中的停止保持开始时的期限。停止按钮、WebUI 关停与更新前停止共用此期限；请求取消也会先等待子进程清理收敛。默认等待模型、下载、回复和历史收尾；设置正整数时需覆盖实际收尾耗时，超时强制终止可能跳过未完成的落盘。环境变量为 `WEBUI_STOP_TIMEOUT_SECONDS`，TOML 显式配置优先。
-- `autostart_bot=true` 时，运行 `uv run Undefined-webui` 会自动拉起 bot 进程，无需手动点击启动按钮；与 WebUI 更新重启后的自动恢复机制（`pending_bot_autostart` marker）互不冲突。
-- `uv run deploy up` 在 `container` 与 `host` 模式下都会写入 `autostart_bot = false`；部署后先完成配置与 QQ 登录，再在 WebUI 点击“启动机器人”。
-- 自动检查在 WebUI 鉴权成功后异步执行，失败不会阻塞或打扰页面。GitHub Release 查询在 WebUI 进程内缓存 15 分钟；同一时刻的并发检查会共享一个在途任务，查询失败时也不会逐个重试外部请求。
-- 自动更新仅支持官方 `origin`、本地 `main` 和干净工作区；确认后会精确快进到最新正式 Release 标签，而不是拉取该标签之后尚未发版的 `main` 提交。
+- Default password `changeme` forbids login and must be changed first; explicitly writing `password = "changeme"` also keeps default-password mode active.
+- When unconfigured or empty, falls back to the default password and marks "default-password mode".
+- Changing `webui.url` / `webui.port` requires restarting the WebUI process to rebind the listen address and port.
+- `webui.password` immediately refreshes Management's login password once the config loads successfully, without restarting WebUI.
+- Login sessions are persisted in `data/cache/webui_sessions.json` and remain valid across WebUI restarts; changing `webui.password` (including direct file edits followed by a restart) invalidates all old sessions.
+- `webui.autostart_bot` controls whether the bot auto-starts on the next WebUI launch; changing it does not immediately start or stop the running bot process.
+- `check_updates` supports hot reload; disabling it only stops automatic checks on page load—manual checks on the Overview page remain available.
+- `stop_timeout_seconds` supports hot reload: the next stop operation reads the new value, while an in-progress stop keeps the deadline from when it began. The Stop button, WebUI shutdown, and pre-update stop share this deadline; request cancellation also waits for child process cleanup to settle. Waiting naturally covers model calls, downloads, replies, and history flushing; if setting a positive integer, ensure it covers actual shutdown time because force-killing on timeout may skip pending disk flushes. Environment variable is `WEBUI_STOP_TIMEOUT_SECONDS`, with explicit TOML taking precedence.
+- When `autostart_bot=true`, running `uv run Undefined-webui` automatically starts the bot process without clicking Start manually; it does not conflict with the post-update restart auto-recovery mechanism (`pending_bot_autostart` marker).
+- `uv run deploy up` writes `autostart_bot = false` in both `container` and `host` modes so you can finish configuration and QQ login after deployment before clicking "Start Bot" in WebUI.
+- Automatic update checks run asynchronously after WebUI authentication succeeds without blocking or interrupting the page. GitHub Release queries are cached in-process for 15 minutes; concurrent checks share a single in-flight task, and query failures do not trigger per-caller retries.
+- Auto-update supports only official `origin`, local `main`, and a clean working tree; after confirmation, it fast-forwards precisely to the latest official Release tag rather than pulling unreleased `main` commits ahead of that tag.
 
 ---
 
-### 4.24 `[weixin]` 微信 ClawBot / iLink 私聊
+### 4.24 `[weixin]` WeChat ClawBot / iLink Private Chat
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `enabled` | `false` | 微信 iLink 总开关；关闭时不建立网络连接 |
-| `state_dir` | `data/weixin` | 敏感凭据、游标、绑定、隔离和审计状态目录 |
-| `long_poll_timeout_seconds` | `35.0` | 单次消息长轮询超时 |
-| `stale_token_pause_seconds` | `3600.0` | token 失效提示后的暂停时间 |
-| `retry_delay_seconds` | `2.0` | 普通失败重试间隔 |
-| `failure_backoff_seconds` | `30.0` | 连续失败后的退避时间 |
-| `failures_before_backoff` | `3` | 进入长退避的连续失败阈值 |
-| `media_max_size_mb` | `100` | 单个媒体大小上限 |
-| `media_upload_attempts` | `3` | 媒体上传遇到临时网络或服务端错误时的最大尝试次数，范围 1..10 |
-| `media_upload_concurrency` | `3` | 单条多项目消息并发上传媒体的上限，范围 1..8 |
-| `multi_item_messages_enabled` | `true` | 优先用 iLink 多项目消息模拟微信合并转发 |
-| `multi_item_max_items` | `10` | 单次多项目消息的项目上限，范围 1..20；超出时保持顺序分批 |
-| `login_session_ttl_seconds` | `300.0` | 二维码登录会话有效期 |
-| `privileged_confirmation_ttl_seconds` | `300.0` | 管理员身份二次确认有效期 |
-| `pending_max_records` | `100` | 未知来源隔离记录上限 |
-| `audit_max_records` | `1000` | 帐号管理审计记录上限 |
+| `enabled` | `false` | WeChat iLink master switch; makes no network connections when disabled |
+| `state_dir` | `data/weixin` | Directory for sensitive credentials, cursors, bindings, quarantine, and audit state |
+| `long_poll_timeout_seconds` | `35.0` | Single-message long-poll timeout |
+| `stale_token_pause_seconds` | `3600.0` | Pause duration after token-invalidated notice |
+| `retry_delay_seconds` | `2.0` | Retry interval for normal failures |
+| `failure_backoff_seconds` | `30.0` | Backoff duration after consecutive failures |
+| `failures_before_backoff` | `3` | Consecutive failure threshold before entering long backoff |
+| `media_max_size_mb` | `100` | Single media size limit |
+| `media_upload_attempts` | `3` | Max upload attempts on transient network or server errors; range `1..10` |
+| `media_upload_concurrency` | `3` | Max concurrent media uploads within a single multi-item message; range `1..8` |
+| `multi_item_messages_enabled` | `true` | Prefer iLink multi-item messages to emulate WeChat merged forwards |
+| `multi_item_max_items` | `10` | Max items per multi-item message, range `1..20`; excess items split into ordered batches |
+| `login_session_ttl_seconds` | `300.0` | QR login session TTL |
+| `privileged_confirmation_ttl_seconds` | `300.0` | Admin identity secondary confirmation TTL |
+| `pending_max_records` | `100` | Max quarantine records for unknown senders |
+| `audit_max_records` | `1000` | Max account management audit records |
 
-关键行为：
-- 修改本节后需重启 Bot 主进程；二维码登录只能从已鉴权管理页或 Runtime API 显式发起。
-- 每个微信帐号绑定一个逻辑 QQ 身份，共享私聊权限、历史、认知记忆和模型偏好；物理回复地址为 `wechat:<逻辑QQ号>`。
-- `messages.send_voice` 可将音频附件显式发送为原生语音；WAV 等源音频由 FFmpeg 归一化并编码为 Tencent SILK，因此部署机需在 `PATH` 中提供 `ffmpeg`。普通附件标签不会自动改成语音。
-- iLink 没有 QQ 合并转发卡片的协议合同。默认开启的多项目模式会把转发节点按原顺序放入一个或多个 `sendmessage.item_list` 请求；上游明确拒绝该结构时自动回退逐段发送，超时等结果不确定的失败不会重发，以免重复消息。可通过 `multi_item_messages_enabled=false` 强制使用逐段模式。
-- 未匹配来源在进入命令、历史和 AI 前隔离，隔离记录不保存正文。
-- `state_dir` 中包含登录凭据，不应提交到版本库或通过静态文件服务暴露。
+Key behaviors:
+- Modifying this section requires restarting the main Bot process; QR code login can only be initiated explicitly from an authenticated management page or Runtime API.
+- Each WeChat account binds to a logical QQ identity, sharing private chat permissions, history, cognitive memory, and model preferences; the physical reply target is `wechat:<logical QQ>`.
+- `messages.send_voice` explicitly sends audio attachments as native voice messages; source audio such as WAV is normalized by FFmpeg and encoded to Tencent SILK, so `ffmpeg` must be available in `PATH` on the host. Ordinary attachment tags are not automatically converted to voice.
+- iLink has no QQ merged-forward card protocol contract. With multi-item mode enabled by default, forward nodes are packed in order into one or more `sendmessage.item_list` requests; if upstream explicitly rejects that structure, it automatically falls back to item-by-item delivery, whereas uncertain failures like timeouts are never retried to prevent duplicate messages. Set `multi_item_messages_enabled=false` to force item-by-item mode.
+- Unmatched senders are quarantined before entering commands, history, or AI; quarantine records do not store message bodies.
+- `state_dir` contains login credentials and must not be committed to version control or exposed via static file serving.
 
-详见 [微信 iLink 接入](wechat-ilink.md)。
+See [WeChat iLink Integration](wechat-ilink.md) for details.
 
 ---
 
-### 4.24.1 chiliarch 原生协作渠道
+### 4.24.1 chiliarch Native Collaboration Channel
 
-chiliarch 没有主配置项，也不读取 `CHILIARCH_*` 环境变量。配对文件 `data/chiliarch/client.db` 存在时自动启用，删除后自动停用；运行中也会检测变化，独立于 `api.enabled`。配对不修改 `config.toml`。接入步骤见 [chiliarch](chiliarch.md)。
+chiliarch has no primary config entries and reads no `CHILIARCH_*` environment variables. It activates automatically when the pairing database `data/chiliarch/client.db` exists and deactivates automatically when deleted; changes are also detected at runtime, independent of `api.enabled`. Pairing does not modify `config.toml`. See [chiliarch](chiliarch.md) for integration steps.
 
 ### 4.25 `[api]` Runtime API / OpenAPI
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `enabled` | `true` | 是否启用主进程 Runtime API |
-| `host` | `127.0.0.1` | Runtime API 监听地址 |
-| `port` | `8788` | Runtime API 端口（1..65535） |
-| `auth_key` | `changeme` | 请求头鉴权密钥（`X-Undefined-API-Key`） |
-| `openapi_enabled` | `true` | 是否暴露 `/openapi.json` |
-| `tool_invoke_callback_use_proxy` | `false` | Runtime tool invoke 回调外部 URL 时是否使用 `[proxy]` 中的代理地址 |
+| `enabled` | `true` | Whether to enable main-process Runtime API |
+| `host` | `127.0.0.1` | Runtime API listen address |
+| `port` | `8788` | Runtime API port (`1..65535`) |
+| `auth_key` | `changeme` | Header auth key (`X-Undefined-API-Key`) |
+| `openapi_enabled` | `true` | Whether to expose `/openapi.json` |
+| `tool_invoke_callback_use_proxy` | `false` | Whether Runtime tool-invoke callbacks to external URLs use the proxy in `[proxy]` |
 
-关键行为：
-- Runtime API 仅在主进程 `Undefined` 中启动，WebUI 通过后端代理调用。
-- WebUI 会自动读取 `config.toml` 的 `api.auth_key` 并转发，不在前端暴露密钥。
-- 默认密钥 `changeme` 仅用于初始开发环境，生产请务必替换。
+Key behaviors:
+- Runtime API runs only in the main `Undefined` process; WebUI calls it via a backend proxy.
+- WebUI automatically reads `api.auth_key` from `config.toml` and forwards it without exposing the key in the frontend.
+- Default key `changeme` is for initial development only; be sure to replace it in production.
 
-详见 [docs/openapi.md](openapi.md)。
+See [docs/openapi.md](openapi.md) for details.
 
 ---
 
-### 4.26 `[cognitive]` 认知记忆
+### 4.26 `[cognitive]` Cognitive Memory
 
-### 4.26.1 根配置
+### 4.26.1 Root Configuration
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `enabled` | `true` | 开启认知记忆 |
-| `bot_name` | `Undefined` | 史官改写中使用的 bot 名称 |
+| `enabled` | `true` | Enable cognitive memory |
+| `bot_name` | `Undefined` | Bot name used in historian rewriting |
 
 ### 4.26.2 `[cognitive.vector_store]`
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `path` | `data/cognitive/chromadb` | Chroma 存储目录 |
-| `scheduler_foreground_burst` | `8` | Chroma 前台连续处理上限；达到后若有维护/后台任务，会让出一次执行机会。需重启 |
+| `path` | `data/cognitive/chromadb` | Chroma storage directory |
+| `scheduler_foreground_burst` | `8` | Chroma foreground consecutive processing cap; once reached, yields one execution slot if maintenance/background tasks are pending. Restart required |
 
 ### 4.26.3 `[cognitive.query]`
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `auto_top_k` | `3` | 自动注入召回条数 |
-| `auto_scope_candidate_multiplier` | `2` | 自动注入时每个作用域候选扩展倍数（候选数≈`auto_top_k * multiplier`） |
-| `auto_current_group_boost` | `1.15` | 群聊自动检索时，当前群命中额外加权系数 |
-| `auto_current_private_boost` | `1.25` | 私聊自动检索时，当前私聊命中额外加权系数 |
-| `enable_rerank` | `true` | 认知检索是否启用 rerank；自动注入的多消息批次会先逐条召回，再用整批 query 做最终重排 |
-| `recent_end_summaries_inject_k` | `30` | 最近 end 摘要注入条数，`0` 禁用 |
-| `time_decay_enabled` | `true` | 是否启用时间衰减加权 |
-| `time_decay_half_life_days_auto` | `14.0` | 自动注入场景半衰期 |
-| `time_decay_half_life_days_tool` | `60.0` | 工具检索场景半衰期 |
-| `time_decay_boost` | `0.2` | 时间加权强度 |
-| `time_decay_min_similarity` | `0.35` | 应用时间加权的相似度阈值 |
-| `tool_default_top_k` | `12` | 工具调用默认 top-k |
-| `profile_top_k` | `8` | 侧写检索 top-k |
-| `rerank_candidate_multiplier` | `3` | 候选倍数（`top_k * multiplier`） |
+| `auto_top_k` | `3` | Auto-injection retrieval count |
+| `auto_scope_candidate_multiplier` | `2` | Per-scope candidate expansion multiplier during auto-injection (candidates ≈ `auto_top_k * multiplier`) |
+| `auto_current_group_boost` | `1.15` | Extra weighting factor for current-group hits during group chat auto-retrieval |
+| `auto_current_private_boost` | `1.25` | Extra weighting factor for current-private-chat hits during private chat auto-retrieval |
+| `enable_rerank` | `true` | Whether to enable reranking for cognitive retrieval; multi-message batches during auto-injection retrieve per message first, then rerank with the full-batch query |
+| `recent_end_summaries_inject_k` | `30` | Number of recent `end` summaries injected; `0` disables |
+| `time_decay_enabled` | `true` | Whether to enable time-decay weighting |
+| `time_decay_half_life_days_auto` | `14.0` | Half-life for auto-injection scenarios |
+| `time_decay_half_life_days_tool` | `60.0` | Half-life for tool retrieval scenarios |
+| `time_decay_boost` | `0.2` | Time weighting strength |
+| `time_decay_min_similarity` | `0.35` | Similarity threshold for applying time weighting |
+| `tool_default_top_k` | `12` | Default top-k for tool invocations |
+| `profile_top_k` | `8` | Profile retrieval top-k |
+| `rerank_candidate_multiplier` | `3` | Candidate multiplier (`top_k * multiplier`) |
 
 ### 4.26.4 `[cognitive.historian]`
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `recent_messages_inject_k` | `12` | 注入给史官的近期消息条数 |
-| `recent_message_line_max_len` | `240` | 每条近期消息最大字符数 |
-| `source_message_max_len` | `800` | 当前触发消息最大字符数 |
-| `poll_interval_seconds` | `1.0` | 无可执行阶段时的轮询间隔；最小 `0.1` 秒，阶段完成会提前唤醒调度 |
-| `stale_job_timeout_seconds` | `300.0` | 启动及轮询时恢复遗留 processing 的超时阈值；排除当前活跃任务，未恢复任务仍占实体顺位 |
-| `max_concurrency` | `4` | 同时执行的史官阶段上限（最小 `1`）；事件处理及不同实体的侧写可以并发，同实体等待不占名额；需重启生效 |
+| `recent_messages_inject_k` | `12` | Number of recent messages injected for the historian |
+| `recent_message_line_max_len` | `240` | Max characters per recent message |
+| `source_message_max_len` | `800` | Max characters for the current triggering message |
+| `poll_interval_seconds` | `1.0` | Polling interval when no runnable stage is ready; minimum `0.1`s, woken early on stage completion |
+| `stale_job_timeout_seconds` | `300.0` | Timeout threshold for recovering stale `processing` jobs at startup and polling; excludes currently active tasks, and unrecovered tasks still occupy entity order |
+| `max_concurrency` | `4` | Max concurrently executing historian stages (min `1`); event processing and profiles for different entities can run concurrently, while waiting on the same entity does not consume slots; restart required |
 
 ### 4.26.5 `[cognitive.profile]`
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `path` | `data/cognitive/profiles` | 侧写存储目录 |
-| `revision_keep` | `5` | 保留历史版本数量 |
+| `path` | `data/cognitive/profiles` | Profile storage directory |
+| `revision_keep` | `5` | Number of historical revisions retained |
 
 ### 4.26.6 `[cognitive.queue]`
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---:|---|
-| `path` | `data/cognitive/queues` | 队列目录 |
-| `failed_max_age_days` | `30` | failed 文件保留天数 |
-| `failed_max_files` | `500` | failed 文件上限 |
-| `failed_cleanup_interval` | `100` | 每派发多少个阶段后触发一次清理；`0` 禁用 |
-| `job_max_retries` | `3` | 单任务累计自动重试次数；阶段切换不计次，成功目标不重做，耗尽后记为失败并放行后续同实体更新 |
+| `path` | `data/cognitive/queues` | Queue directory |
+| `failed_max_age_days` | `30` | Retention days for failed files |
+| `failed_max_files` | `500` | Max number of failed files |
+| `failed_cleanup_interval` | `100` | Trigger cleanup every N dispatched stages; `0` disables |
+| `job_max_retries` | `3` | Cumulative auto-retry limit per job; stage transitions do not count, succeeded targets are not redone, and exhaustion marks the job failed and unblocks subsequent updates for the same entity |
 
 ---
 
-### 4.27 `[memes]` 表情包库
+### 4.27 `[memes]` Meme Library
 
-后台队列在启动与轮询时恢复超过 300 秒的遗留 `processing` 任务，并排除当前在途任务；异常退出后快速重启也会在任务过期后恢复。正常停止会等待在途任务结束，详见[表情包库](memes.md)。
+The background queue recovers stale `processing` jobs older than 300 seconds on startup and during polling, excluding currently in-flight tasks; a quick restart after an abnormal exit also recovers once jobs expire. Graceful stop waits for in-flight tasks to finish; see [Meme Library](memes.md) for details.
 
-| 字段 | 默认值 | 说明 | 约束/回退 |
+| Field | Default | Description | Constraints / Fallback |
 |---|---:|---|---|
-| `enabled` | `true` | 是否启用全局表情包库 | 关闭后不会自动入库，也无法使用 `memes.*` 工具 |
-| `query_default_mode` | `"hybrid"` | 默认检索模式：`keyword` / `semantic` / `hybrid` | 非法值按 `hybrid` 处理 |
-| `max_source_image_bytes` | `512000` | 入库前允许处理的原始图片大小上限（字节） | `<=0` 回退 `512000` |
-| `blob_dir` | `data/memes/blobs` | 原图持久化目录 | 路径变更建议重启 |
-| `preview_dir` | `data/memes/previews` | 预览图目录（GIF 抽首帧） | 路径变更建议重启 |
-| `db_path` | `data/memes/memes.sqlite3` | SQLite 元数据路径 | 路径变更建议重启 |
-| `vector_store_path` | `data/memes/chromadb` | Chroma 向量索引目录 | 路径变更建议重启 |
-| `queue_path` | `data/memes/queues` | 后台任务队列目录 | 路径变更建议重启 |
-| `max_items` | `10000` | 表情包条目上限 | `<=0` 回退 `10000` |
-| `max_total_bytes` | `5368709120` | 表情包总磁盘占用上限（字节） | `<=0` 回退 `5368709120` |
-| `allow_gif` | `true` | 是否允许 GIF 入库 | |
-| `gif_analysis_mode` | `"grid"` | GIF 动图判定分析模式：`"grid"` (网格拼图)、`"multi"` (多图逐帧)、`"first_frame"` (仅第一帧) | 非法值回退 `"grid"` |
-| `gif_analysis_frames` | `6` | GIF 动图抽帧供模型识别的数量 | `<=0` 回退 `6` |
-| `auto_ingest_group` | `true` | 是否自动处理群聊图片 | |
-| `auto_ingest_private` | `true` | 是否自动处理私聊图片 | |
-| `keyword_top_k` | `30` | 关键词候选召回数 | `<=0` 回退 `30` |
-| `semantic_top_k` | `30` | 语义候选召回数 | `<=0` 回退 `30` |
-| `rerank_top_k` | `20` | 重排候选数 | `<=0` 回退 `20` |
+| `enabled` | `true` | Whether to enable the global meme library | When off, disables auto-ingestion and `memes.*` tools |
+| `query_default_mode` | `"hybrid"` | Default search mode: `keyword` / `semantic` / `hybrid` | Invalid values fall back to `hybrid` |
+| `max_source_image_bytes` | `512000` | Max source image size (bytes) allowed for ingestion processing | `<=0` falls back to `512000` |
+| `blob_dir` | `data/memes/blobs` | Original image persistence directory | Restart recommended on path change |
+| `preview_dir` | `data/memes/previews` | Preview image directory (GIF first-frame extraction) | Restart recommended on path change |
+| `db_path` | `data/memes/memes.sqlite3` | SQLite metadata path | Restart recommended on path change |
+| `vector_store_path` | `data/memes/chromadb` | Chroma vector index directory | Restart recommended on path change |
+| `queue_path` | `data/memes/queues` | Background job queue directory | Restart recommended on path change |
+| `max_items` | `10000` | Max meme entries | `<=0` falls back to `10000` |
+| `max_total_bytes` | `5368709120` | Max total disk usage for memes (bytes) | `<=0` falls back to `5368709120` |
+| `allow_gif` | `true` | Whether to allow GIF ingestion | |
+| `gif_analysis_mode` | `"grid"` | GIF animation analysis mode: `"grid"` (grid collage), `"multi"` (multi-image frames), `"first_frame"` (first frame only) | Invalid values fall back to `"grid"` |
+| `gif_analysis_frames` | `6` | Number of frames sampled from a GIF for model recognition | `<=0` falls back to `6` |
+| `auto_ingest_group` | `true` | Whether to automatically process group chat images | |
+| `auto_ingest_private` | `true` | Whether to automatically process private chat images | |
+| `keyword_top_k` | `30` | Keyword candidate retrieval count | `<=0` falls back to `30` |
+| `semantic_top_k` | `30` | Semantic candidate retrieval count | `<=0` falls back to `30` |
+| `rerank_top_k` | `20` | Rerank candidate count | `<=0` falls back to `20` |
 
-说明：
-- 表情包入库走两阶段 LLM 管线：
-  1. 判定是否为表情包
-  2. 对通过判定的图片生成纯文本描述与标签
-- 第一阶段失败时，按“不是表情包”处理，直接丢弃（如果是网络和服务器限流等异常，系统会在后台自动重试）。
-- 对于 GIF 格式图片的分析，`"grid"` 模式会将多个抽帧横向并排或拼接在一张大图中降低计费单元，`"multi"` 模式则将各帧作为独立图像输入至多模态大模型。
-- 第二阶段不做 OCR；向量存储和检索文本只使用纯文本 `description + tags + aliases`。
-- 同一图片内容在单进程内会按 `SHA256` 串行入库，避免并发表情包重复写入。
-- 若入库在写入来源记录或向量索引阶段失败，会回滚已写入的元数据与本地文件，避免残留孤儿记录。
-- 表情包与普通图片复用同一套图片 `uid` 语义。检索返回的 `uid` 既可用于 `memes.send_meme_by_uid`，也可直接用于 `<attachment uid="..."/>`。
-- 检索模式：
-  - `keyword`：只跑 SQLite FTS / LIKE 关键词检索；按空白切分后的中文、英文关键词都会参与 FTS 匹配
-  - `semantic`：只跑 Chroma 语义检索
-  - `hybrid`：关键词与语义同时召回，再合并并按配置重排
-- 关键词检索会按空白切分查询词项并构造 FTS phrase，因此中文标签、别名或描述词同样可以走 FTS 召回。
-- `query_default_mode` 只影响 `memes.search_memes` 未显式传 `query_mode` 时的默认值。
+Notes:
+- Meme ingestion uses a two-stage LLM pipeline:
+  1. Determine whether the image is a meme
+  2. Generate plain-text description and tags for approved images
+- If stage 1 fails, it is treated as "not a meme" and discarded (for network or rate-limit errors, the system automatically retries in the background).
+- For GIF analysis, `"grid"` mode arranges sampled frames side-by-side in a grid image to reduce billing units, whereas `"multi"` mode passes each frame as an independent image to the multimodal LLM.
+- Stage 2 does not perform OCR; vector storage and retrieval text use only plain-text `description + tags + aliases`.
+- Identical image content is ingested serially by `SHA256` within a single process to avoid duplicate concurrent writes.
+- If ingestion fails while writing source records or vector indices, written metadata and local files are rolled back to prevent orphaned records.
+- Memes and regular images share the same image `uid` semantics. A `uid` returned by search can be passed either to `memes.send_meme_by_uid` or directly in `<attachment uid="..."/>`.
+- Search modes:
+  - `keyword`: runs only SQLite FTS / LIKE keyword search; whitespace-split Chinese and English keywords participate in FTS matching
+  - `semantic`: runs only Chroma semantic search
+  - `hybrid`: recalls from both keyword and semantic search, then merges and reranks per config
+- Keyword search splits query terms on whitespace to build FTS phrases, so Chinese tags, aliases, or descriptive terms are also recalled via FTS.
+- `query_default_mode` only affects the default when `memes.search_memes` omits `query_mode`.
 
-### 4.28 `[naga]` Naga 外部网关集成
+### 4.28 `[naga]` Naga External Gateway Integration
 
-> **⚠️ 此功能面向与 NagaAgent 对接的高级场景，普通用户不建议开启。**
+> **⚠️ This feature is intended for advanced NagaAgent integration scenarios and is not recommended for general users.**
 
-启用后允许 NagaAgent 通过绑定审批机制向 QQ 群/用户发送回调消息。共享密钥统一使用 `Authorization: Bearer {naga.api_key}`，其中 `messages/send` 与 `unbind` 还会额外校验 `bind_uuid + naga_id + delivery_signature`。
+When enabled, allows NagaAgent to send callback messages to QQ groups/users through a binding approval mechanism. The shared secret consistently uses `Authorization: Bearer {naga.api_key}`, while `messages/send` and `unbind` additionally verify `bind_uuid + naga_id + delivery_signature`.
 
-**开关分层**：
+**Layered Switches**:
 
-| 开关 | 控制范围 | 默认值 |
+| Switch | Scope | Default |
 |------|---------|--------|
-| `[features].nagaagent_mode_enabled` | 进程总闸：是否具备 NagaAgent AI 能力（提示词/工具） | `false` |
-| `[naga].enabled` | 进程总闸：外部网关集成（回调 API、`/naga` 命令、绑定管理） | `false` |
-| `[naga].mode` + 群/私聊名单 | 会话级策略：在总闸打开后决定具体群/私聊是否启用 | `off` |
+| `[features].nagaagent_mode_enabled` | Process master gate: whether NagaAgent AI capabilities (prompts/tools) are enabled | `false` |
+| `[naga].enabled` | Process master gate: external gateway integration (callback API, `/naga` command, binding management) | `false` |
+| `[naga].mode` + group/private lists | Session-level policy: decides per group/private chat once master gates are open | `off` |
 
-- 仅当 `[api].enabled = true`、`[features].nagaagent_mode_enabled = true`、`[naga].enabled = true` 三者同时成立时，外部网关**端点注册**才会生效
-- 若只需 NagaAgent 解答能力而不需要外部回调联动，可只开启 `nagaagent_mode_enabled`
-- `nagaagent_mode_enabled = false` 时强制关闭所有 Naga 功能，无论 `naga.enabled` 与名单配置
-- AI 侧（提示词 / `naga_code_analysis_agent`）与外部网关（`/naga`、绑定、投递）共用同一套 `mode` 名单
-- 会话策略语义对齐 `[access]`，详见 [access-control.md](access-control.md)
+- External gateway **endpoint registration** takes effect only when `[api].enabled = true`, `[features].nagaagent_mode_enabled = true`, and `[naga].enabled = true` are all satisfied.
+- If you only need NagaAgent's Q&A capabilities without external callback integration, enable `nagaagent_mode_enabled` alone.
+- When `nagaagent_mode_enabled = false`, all Naga features are forcibly disabled regardless of `naga.enabled` or allow/block lists.
+- The AI side (prompts / `naga_code_analysis_agent`) and external gateway (`/naga`, bindings, delivery) share the same `mode` lists.
+- Session policy semantics align with `[access]`; see [access-control.md](access-control.md) for details.
 
-| 字段 | 默认值 | 说明 | 约束/回退 |
+| Field | Default | Description | Constraints / Fallback |
 |---|---:|---|---|
-| `enabled` | `false` | 是否启用外部网关集成 | 需同时开启 `nagaagent_mode_enabled` |
-| `api_url` | `""` | Naga 服务器 API 地址 | 为空时无法向远端提交 bind request / revoke 同步 |
-| `api_key` | `""` | Undefined ↔ Naga 共享密钥 | 回调端点通过 `Authorization: Bearer` 校验 |
-| `use_proxy` | `false` | 向 Naga 服务器发起外部请求时是否使用 `[proxy]` 中的代理地址 | |
-| `moderation_enabled` | `true` | 是否启用 Naga 外发消息审核 | 关闭后 `messages/send` 直接跳过审核，返回 `moderation.status=skipped_disabled` |
-| `mode` | `"off"` | 会话级策略：`off` / `blacklist` / `allowlist` | 非法值回退 `off` |
-| `allowed_group_ids` | `[]` | 群白名单 | 仅 `allowlist` 生效；**空 = 拒绝全部群**（fail closed，比 `[access]` 更严） |
-| `blocked_group_ids` | `[]` | 群黑名单 | 仅 `blacklist` 生效 |
-| `allowed_private_ids` | `[]` | 私聊白名单 | 仅 `allowlist` 生效；**空 = 拒绝全部私聊**（fail closed） |
-| `blocked_private_ids` | `[]` | 私聊黑名单 | 仅 `blacklist` 生效 |
+| `enabled` | `false` | Whether to enable external gateway integration | Also requires `nagaagent_mode_enabled` |
+| `api_url` | `""` | Naga server API URL | When empty, cannot submit bind requests / revoke sync remotely |
+| `api_key` | `""` | Undefined ↔ Naga shared key | Callback endpoints authenticate via `Authorization: Bearer` |
+| `use_proxy` | `false` | Whether external requests to the Naga server use the proxy in `[proxy]` | |
+| `moderation_enabled` | `true` | Whether to enable moderation on outbound Naga messages | When disabled, `messages/send` skips moderation and returns `moderation.status=skipped_disabled` |
+| `mode` | `"off"` | Session-level policy: `off` / `blacklist` / `allowlist` | Invalid values fall back to `off` |
+| `allowed_group_ids` | `[]` | Group allowlist | Active in `allowlist` only; **empty = deny all groups** (fail closed, stricter than `[access]`) |
+| `blocked_group_ids` | `[]` | Group blocklist | Active in `blacklist` only |
+| `allowed_private_ids` | `[]` | Private chat allowlist | Active in `allowlist` only; **empty = deny all private chats** (fail closed) |
+| `blocked_private_ids` | `[]` | Private chat blocklist | Active in `blacklist` only |
 
-**会话策略规则**：
-- `mode=off`：不按名单过滤；总闸打开后所有群/私聊会话可用对应能力
-- `mode=blacklist`：仅拦截 `blocked_group_ids` / `blocked_private_ids`
-- `mode=allowlist`：仅放行 `allowed_*`；某维度列表为空表示该维度**全部拒绝**（fail closed）
-- 私聊名单判定：调用方若将当前用户识别为 superadmin，则绕过私聊名单（当前实现固定如此，**不是** `[access].superadmin_bypass_*` 开关）；群聊无 superadmin 绕过
-- 策略拒绝时的表现因入口而异：
-  - 斜杠命令 `/naga`：命令不可见且静默忽略（`/help` 也不展示），**不**返回 HTTP 错误
-  - Runtime API `/api/v1/naga/*`（如 `messages/send`）：HTTP 403，错误信息 `naga policy denied`
-- `/api/v1/naga/*` 端点仅在 `api.enabled`、`nagaagent_mode_enabled`、`naga.enabled` 三者均开启时注册（进程级）
-- Runtime API 关闭时，`/naga` 命令也不会在 `/help` 中显示
+**Session Policy Rules**:
+- `mode=off`: no list filtering; once master gates are open, all group/private chats can use the corresponding capabilities
+- `mode=blacklist`: blocks only `blocked_group_ids` / `blocked_private_ids`
+- `mode=allowlist`: permits only `allowed_*`; an empty list in a dimension **denies everything** in that dimension (fail closed)
+- Private list check: if the caller identifies the current user as superadmin, the private list is bypassed (hardcoded in the current implementation, **not** controlled by `[access].superadmin_bypass_*`); group chats have no superadmin bypass
+- Behavior on policy denial varies by entrypoint:
+  - Slash command `/naga`: command is hidden and silently ignored (also omitted from `/help`), **without** returning an HTTP error
+  - Runtime API `/api/v1/naga/*` (e.g., `messages/send`): HTTP 403 with error message `naga policy denied`
+- `/api/v1/naga/*` endpoints are registered (process-wide) only when `api.enabled`, `nagaagent_mode_enabled`, and `naga.enabled` are all enabled
+- When Runtime API is disabled, the `/naga` command is also hidden from `/help`
 
-**兼容迁移**：
-- 旧字段 `allowed_groups` 仍可读取，会合并进 `allowed_group_ids` 并打印弃用警告
-- 若未显式配置 `mode` 但存在 `allowed_groups`，自动设为 `mode=allowlist`
-- 注意：旧版空 `allowed_groups` 与当前 `allowlist` + 空 `allowed_group_ids` 均拒绝全部群；若需全部放行请使用 `mode=off`
+**Compatibility Migration**:
+- Legacy field `allowed_groups` is still readable, merged into `allowed_group_ids`, and logs a deprecation warning
+- If `mode` is not explicitly set while `allowed_groups` exists, automatically sets `mode=allowlist`
+- Note: both legacy empty `allowed_groups` and current `allowlist` + empty `allowed_group_ids` deny all groups; to allow all, use `mode=off`
 
-**数据存储**：绑定数据持久化在 `data/naga_bindings.json`，Unix 下自动 `chmod 600`。
+**Data Storage**: Binding data is persisted in `data/naga_bindings.json` with `chmod 600` automatically applied on Unix.
 
-`naga.*` 变更需要重启进程才能生效。
+Changes to `naga.*` require restarting the process to take effect.
 
 ---
 
-## 6. 热更新与重启边界
+## 6. Hot Reload & Restart Boundaries
 
-### 5.1 热更新监听对象
+### 5.1 Watched Hot-Reload Targets
 - `config.toml`
 - `config.local.json`
 
-### 5.2 明确“需重启”的字段
-以下变更会被记录为“需重启生效”：
+### 5.2 Explicitly "Restart-Required" Fields
+Changes to the following are logged as "restart required to take effect":
 
 - `logging.level`
 - `logging.file_path`
@@ -1478,94 +1486,94 @@ chiliarch 没有主配置项，也不读取 `CHILIARCH_*` 环境变量。配对�
 - `onebot.token`
 - `webui.url`
 - `webui.port`
-- `api.*`（`enabled/host/port/auth_key/openapi_enabled`）
+- `api.*` (`enabled/host/port/auth_key/openapi_enabled`)
 - `memes.blob_dir`
 - `memes.preview_dir`
 - `memes.db_path`
 - `memes.vector_store_path`
 - `memes.queue_path`
-- `naga.*`（`enabled/api_url/api_key/use_proxy/moderation_enabled/mode/allowed_group_ids/blocked_group_ids/allowed_private_ids/blocked_private_ids`）
-- `models.embedding` / `models.embedding.features.*` / `models.rerank`（嵌入与重排运行时在启动时构造，热更新只提示需重启）
+- `naga.*` (`enabled/api_url/api_key/use_proxy/moderation_enabled/mode/allowed_group_ids/blocked_group_ids/allowed_private_ids/blocked_private_ids`)
+- `models.embedding` / `models.embedding.features.*` / `models.rerank` (embedding and rerank runtimes are built at startup; hot reload only warns that a restart is required)
 
-Management 的 WebUI 配置按 [§4.23](#423-webui) 的时机生效：密码和检查更新开关支持热更新，自动启动开关控制下次启动。机器人运行时日志可能仍把 `webui.password` / `webui.autostart_bot` 归为重启提示，这不表示 Management 必须重启才能使用新密码。
+Management's WebUI settings take effect per [§4.23](#423-webui): password and update-check toggle hot-reload, while the autostart toggle controls the next startup. Bot runtime logs may still list `webui.password` / `webui.autostart_bot` under restart hints, which does not mean Management must restart to use the new password.
 
-### 5.3 明确“会执行热应用”的字段
+### 5.3 Explicitly "Hot-Applied" Fields
 
-- `webui.password` / `webui.check_updates` / `webui.stop_timeout_seconds`（Management 的登录密码、检查更新开关与下次停止的收尾期限刷新）
-- `core.group_llm_queue_max_pending`（下一次普通群聊 LLM 入队使用新上限，保留已接收请求与重试）
-- `onebot.file_send_mode` / `onebot.file_send_host`（新投递读取快照；进行中投递及旧 URL 生命周期不变）
-- 模型发车间隔 / 模型名 / 模型池变更（队列间隔刷新）
-- `models.grok.model_name` / `models.grok.queue_interval_seconds`（队列间隔刷新）
-- `models.summary` / `models.historian` / `models.grok` 的非队列字段会刷新 AI 运行时配置，但不会重建聊天、视觉或 Agent 模型客户端；其中 `models.summary` 热更新会重建摘要服务，`/summary`/`/sum`、SummaryService（如 `/bugfix`）会立即使用专用 summary 模型配置；主 AI 调用的 `summary_agent` 始终走 `models.agent`（及 agent 模型池）。
+- `webui.password` / `webui.check_updates` / `webui.stop_timeout_seconds` (refreshes Management login password, update-check toggle, and graceful stop deadline for the next stop)
+- `core.group_llm_queue_max_pending` (next normal group-chat LLM enqueue uses the new cap; keeps already accepted requests and retries)
+- `onebot.file_send_mode` / `onebot.file_send_host` (new deliveries read a snapshot; in-progress deliveries and existing URL lifetimes are unchanged)
+- Model dispatch intervals / model names / model pool changes (refreshes queue intervals)
+- `models.grok.model_name` / `models.grok.queue_interval_seconds` (refreshes queue interval)
+- Non-queue fields of `models.summary` / `models.historian` / `models.grok` refresh AI runtime config without reconstructing chat, vision, or agent model clients; hot reloading `models.summary` rebuilds the summary service so `/summary`/`/sum` and `SummaryService` (e.g., `/bugfix`) immediately use the dedicated summary model config, while `summary_agent` invoked by main AI always uses `models.agent` (and the agent pool).
 
-#### 消息总结模型路由（易混淆）
+#### Message Summary Model Routing (Commonly Confused)
 
-| 入口 | 使用的模型配置 | 是否走 Agent / 工具 |
+| Entry Point | Model Config Used | Uses Agent / Tools? |
 |------|----------------|---------------------|
-| `/summary`、`/sum` 斜杠命令 | `[models.summary]`，未配置时回退 `[models.agent]` | 否：程序拉取历史后直连 summary 模型（队列 `call_type=message_summary`） |
-| 主 AI 调用 `summary_agent` | `[models.agent]`（及 agent 模型池） | 是：Agent 通过 `fetch_messages` 工具拉取后再总结 |
-| `/bugfix` 等使用 `SummaryService` 的路径 | 同 `/summary`（summary 模型） | 否 |
+| `/summary`, `/sum` slash commands | `[models.summary]`, falling back to `[models.agent]` when unconfigured | No: fetches history programmatically and calls summary model directly (queue `call_type=message_summary`) |
+| Main AI invoking `summary_agent` | `[models.agent]` (and agent model pool) | Yes: Agent fetches via `fetch_messages` tool then summarizes |
+| Paths using `SummaryService` such as `/bugfix` | Same as `/summary` (summary model) | No |
 
-因此：**单独配置 `[models.summary]` 只影响斜杠命令与 SummaryService，不会改变主 AI 对话里 `summary_agent` 的行为。** 若希望对话内总结也使用专用模型，需调整 `[models.agent]` 或模型池，而不是只改 `[models.summary]`。
-- `render.browser_max_concurrency` 会在当前渲染任务空闲后重建渲染并发信号量。
-- `automations.max_concurrent` 会立即调整自动化并发闸门；降低上限不会取消已经运行的工作流。
-- `skills.intro_autogen_*`（Agent intro 生成器配置刷新）
-- `skills.tool_search_*`（主 AI 后续新 `ask()` 的按需工具加载配置刷新）
-- `lxmusic2api.base_url` / `lxmusic2api.api_key`（后续音乐请求与 `music.*` 工具可见性刷新）
-- `search.searxng_url`（搜索客户端刷新）
-- `search.priority` / `search.grok_search_enabled` / `search.firecrawl_search_enabled` / `search.firecrawl.*` 会随运行时配置更新，用于后续 `web_agent` 工具暴露和提示词优先级；无需重启。
-- `api.tool_invoke_callback_use_proxy` 会随运行时配置更新，用于后续 Runtime tool invoke 回调。
-- 各功能段与模型段的 `use_proxy` 会随运行时配置更新；模型 requester 会清理 client cache，后续请求按新的开关与 `[proxy]` 地址选择连接方式。
-- `skills.hot_reload*`（技能热重载任务重启）
-- `skills.hot_reload_interval/debounce`（配置热更新监听器自身重启）
+Therefore: **configuring `[models.summary]` alone affects only slash commands and `SummaryService`, and does not change `summary_agent` inside main AI conversations.** If you want in-conversation summarization to use a dedicated model as well, adjust `[models.agent]` or the model pool rather than only `[models.summary]`.
+- `render.browser_max_concurrency` rebuilds the render concurrency semaphore once current render tasks become idle.
+- `automations.max_concurrent` immediately adjusts the automation concurrency gate; lowering the cap does not cancel already-running workflows.
+- `skills.intro_autogen_*` (refreshes agent intro generator config)
+- `skills.tool_search_*` (refreshes on-demand tool loading config for subsequent new `ask()` calls of main AI)
+- `lxmusic2api.base_url` / `lxmusic2api.api_key` (refreshes subsequent music requests and `music.*` tool visibility)
+- `search.searxng_url` (refreshes search client)
+- `search.priority` / `search.grok_search_enabled` / `search.firecrawl_search_enabled` / `search.firecrawl.*` update with runtime config for subsequent `web_agent` tool exposure and prompt priority; no restart needed.
+- `api.tool_invoke_callback_use_proxy` updates with runtime config for subsequent Runtime tool invoke callbacks.
+- `use_proxy` in feature and model sections updates with runtime config; model requesters clear their client cache so subsequent requests select connectivity using the new toggle and `[proxy]` addresses.
+- `skills.hot_reload*` (restarts the skills hot-reload task)
+- `skills.hot_reload_interval/debounce` (restarts the config hot-reload watcher itself)
 
-配置监听器启动和重启时会先重新读取并应用最新文件，再继续轮询；监听器切换期间保存的变更也会追赶应用。旧监听器收到停止信号后不再发起下一次重载，连续修改监听间隔也只保留使用最新参数的监听任务。读取失败仍保留上次有效配置，监听任务继续运行，文件修正后再次保存即可重新加载。
+When the config watcher starts or restarts, it re-reads and applies the latest file before resuming polling; edits saved while switching watchers are also caught up and applied. An old watcher receiving a stop signal never initiates another reload, and rapid consecutive edits to watch intervals keep only a single watcher task using the latest parameters. On read failure, the last valid configuration is preserved and the watcher keeps running so saving a fixed file reloads cleanly.
 
-### 5.4 其他字段
-- `Config` 对象本身会更新。
+### 5.4 Other Fields
+- The `Config` object itself is updated.
 
-### 5.5 热更新失败的可见性
+### 5.5 Visibility of Hot-Reload Failures
 
-TOML 语法错误、编码错误或读取失败会中止本次加载，热重载保留上次有效的完整配置，包括白名单、Runtime API 密钥和 WebUI 密码；已加载配置的文件被删除时也不会切换为默认值。修正文件并再次保存后会正常重载。`strict=False` 只放宽必填项校验，不允许把损坏的文件作为空配置使用。
+TOML syntax errors, encoding errors, or read failures abort the reload attempt and retain the complete last valid configuration, including allowlists, Runtime API keys, and WebUI passwords; even deleting the loaded config file does not revert to defaults. Fixing and saving the file again restores normal reloading. `strict=False` only relaxes required-field validation and never allows a corrupted file to be loaded as an empty configuration.
 
-运行中的 WebUI 直接从本次已验证的 `Config` 快照刷新设置，不再次读取文件；即使文件随后被其他进程写坏或删除，也不会把密码重置为默认值。首次启动的独立 WebUI 设置加载仍允许用默认设置显示初始化页面，但默认密码始终禁止登录。
+A running WebUI refreshes settings directly from this validated `Config` snapshot without re-reading the file; even if the file is later corrupted or deleted by another process, the password will not reset to default. Standalone WebUI settings loading on first launch still permits showing the setup page with defaults, though logging in with the default password remains forbidden.
 
-热更新在共享的 `Config` 实例上逐字段就地生效，整个过程没有 `await`，同一事件循环内的读方不会在一次读取里看到“改了一半”的对象；跨 `await` 的多次读取仍可能分别落在变更前后，需要严格一致的快照时请在单次读取中取全所需字段。
+Hot reload applies updates in place field by field on the shared `Config` instance with no `await` in between, so readers on the same event loop never see a half-updated object in a single read; multiple reads across `await` points may fall before and after an update, so fetch all required fields in one read when a strictly consistent snapshot is needed.
 
-应用阶段按步骤隔离：单步抛错不会中断后续步骤，失败步骤会以 `error` 级日志逐条打印（`热更新步骤失败`），并在末尾汇总一条“热更新未完全生效（运行时状态与 config.toml 不一致）”。异步步骤（技能热重载、自动化并发、配置监听器重启）使用被强引用跟踪的后台任务，任务异常同样以 `error` 级日志输出（`热更新后台任务失败`）。配置订阅者回调抛错时记录失败回调名单，其余回调继续执行。
+The apply phase is isolated per step: an exception in one step does not abort subsequent steps; each failed step logs at `error` level (`热更新步骤失败` / hot-reload step failed), followed by a summary stating "hot reload did not fully take effect (runtime state out of sync with config.toml)". Asynchronous steps (skills hot reload, automation concurrency, config watcher restart) use strongly-referenced tracked background tasks whose exceptions also log at `error` level (`热更新后台任务失败` / hot-reload background task failed). Exceptions in config subscriber callbacks log the failed callback names while remaining callbacks proceed.
 
-失败的同步回调、应用步骤和后台任务会保留相应变更。修复报错原因后重新保存相同配置也会重试，不必先把字段改成另一个值；已被后续配置覆盖的旧后台失败不会重放旧值。因此若看到上述应用失败日志，需要修复报错原因后重新保存配置；必要时重启进程。
-- 具体功能是否“立刻体现”，取决于模块是“每次读取配置”还是“启动时缓存”。
-- 对于行为不确定项，建议改完观察日志；必要时重启进程确认。
-
----
-
-## 7. 兼容旧字段与隐藏字段
-
-- `models.<x>.deepseek_new_cot_support`：旧 thinking 兼容开关。
-- `[core].keyword_reply_enabled`：旧位置，建议迁移到 `[easter_egg]`。
-- `[bilibili].sessdata`：旧字段，建议改为完整 `cookie`。
-- `[proxy].use_proxy` / `USE_PROXY`：已移除；请改用各功能段或模型段下的 `use_proxy`，默认均为 `false`。
-- `api_endpoints.jkyai_base_url`、`api_endpoints.seniverse_base_url`、`weather.api_key`：代码仍支持，模板中未显式列出。
+Failed sync callbacks, apply steps, and background tasks retain their pending changes. Saving the same config again after fixing the underlying cause retries them without needing to alter a field to another value first; old background failures already superseded by newer configs will not replay stale values. Therefore, if you see those apply-failure logs, fix the root cause and re-save the config—or restart the process if needed.
+- Whether a given feature reflects changes "immediately" depends on whether the module reads config on every use or caches it at startup.
+- For behaviors you are unsure about, check the logs after editing and restart the process if necessary.
 
 ---
 
-## 8. 环境变量兜底（迁移建议）
+## 7. Legacy & Hidden Compatibility Fields
 
-虽然推荐统一写入 `config.toml`，当前仍支持环境变量兜底。规则：
+- `models.<x>.deepseek_new_cot_support`: legacy thinking compatibility switch.
+- `[core].keyword_reply_enabled`: legacy location; migrating to `[easter_egg]` is recommended.
+- `[bilibili].sessdata`: legacy field; migrating to full `cookie` is recommended.
+- `[proxy].use_proxy` / `USE_PROXY`: removed; use per-feature or per-model `use_proxy` instead (all default to `false`).
+- `api_endpoints.jkyai_base_url`, `api_endpoints.seniverse_base_url`, `weather.api_key`: still supported in code, omitted from the template.
 
-1. **仅当 TOML / `from_mapping` 未提供对应项** 时读取环境变量。
-2. 检测到 env 兜底时可能输出 `[配置]` 告警，建议迁移到 TOML。
-3. 主注册表由 `src/Undefined/config/env_registry.py` 维护；变更注册表时请同步更新本节表格。
+---
+
+## 8. Environment Variable Fallbacks (Migration Guide)
+
+Although writing everything into `config.toml` is recommended, environment variable fallbacks remain supported. Rules:
+
+1. Environment variables are read **only when TOML / `from_mapping` does not provide the corresponding field**.
+2. `[配置]` warnings may be logged when env fallback triggers; migrating to TOML is recommended.
+3. The authoritative registry is maintained in `src/Undefined/config/env_registry.py`; keep this table synchronized when modifying the registry.
 
 <!-- env-registry:begin -->
 
-以下环境变量在 **TOML 对应项缺失** 时作为兜底读取。
-完整注册表见 `src/Undefined/config/env_registry.py`。
+The following environment variables act as fallbacks when **the corresponding TOML field is missing**.
+See `src/Undefined/config/env_registry.py` for the full registry.
 
 #### `access`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `access.allowed_group_ids` | `ALLOWED_GROUP_IDS` |
 | `access.allowed_private_ids` | `ALLOWED_PRIVATE_IDS` |
@@ -1575,39 +1583,39 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 #### `api`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `api.tool_invoke_callback_use_proxy` | `API_TOOL_INVOKE_CALLBACK_USE_PROXY` |
 
 #### `api_endpoints`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `api_endpoints.jkyai_base_url` | `JKYAI_BASE_URL` |
 | `api_endpoints.xxapi_base_url` | `XXAPI_BASE_URL` |
 
 #### `attachments`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `attachments.use_proxy` | `ATTACHMENTS_USE_PROXY` |
 | `attachments.remote_download_allow_private_origins` | `ATTACHMENTS_REMOTE_DOWNLOAD_ALLOW_PRIVATE_ORIGINS` |
 
 #### `arxiv`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `arxiv.use_proxy` | `ARXIV_USE_PROXY` |
 
 #### `bilibili`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `bilibili.use_proxy` | `BILIBILI_USE_PROXY` |
 
 #### `core`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `core.admin_qq` | `ADMIN_QQ` |
 | `core.bot_qq` | `BOT_QQ` |
@@ -1616,38 +1624,38 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 #### `features`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `features.pool_enabled` | `MODEL_POOL_ENABLED` |
 
 #### `github`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `github.use_proxy` | `GITHUB_USE_PROXY` |
 
 #### `history`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `history.max_records` | `HISTORY_MAX_RECORDS` |
 
 #### `image_gen`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `image_gen.provider` | `IMAGE_GEN_PROVIDER` |
 | `image_gen.use_proxy` | `IMAGE_GEN_USE_PROXY` |
 
 #### `jm`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `jm.use_proxy` | `JM_USE_PROXY` |
 
 #### `logging`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `logging.backup_count` | `LOG_BACKUP_COUNT` |
 | `logging.file_path` | `LOG_FILE_PATH` |
@@ -1658,13 +1666,13 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 #### `mcp`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `mcp.config_path` | `MCP_CONFIG_PATH` |
 
 #### `models.agent`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `models.agent.api_key` | `AGENT_MODEL_API_KEY` |
 | `models.agent.api_mode` | `AGENT_MODEL_API_MODE` |
@@ -1690,7 +1698,7 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 #### `models.chat`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `models.chat.api_key` | `CHAT_MODEL_API_KEY` |
 | `models.chat.api_mode` | `CHAT_MODEL_API_MODE` |
@@ -1716,7 +1724,7 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 #### `models.embedding`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `models.embedding.api_key` | `EMBEDDING_MODEL_API_KEY` |
 | `models.embedding.api_url` | `EMBEDDING_MODEL_API_URL` |
@@ -1726,7 +1734,7 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 #### `models.grok`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `models.grok.api_key` | `GROK_MODEL_API_KEY` |
 | `models.grok.api_mode` | `GROK_MODEL_API_MODE` |
@@ -1752,7 +1760,7 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 #### `models.historian`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `models.historian.use_proxy` | `HISTORIAN_MODEL_USE_PROXY` |
 | `models.historian.reasoning_content_replay` | `HISTORIAN_MODEL_REASONING_CONTENT_REPLAY` |
@@ -1761,19 +1769,19 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 #### `models.image_edit`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `models.image_edit.use_proxy` | `IMAGE_EDIT_MODEL_USE_PROXY` |
 
 #### `models.image_gen`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `models.image_gen.use_proxy` | `IMAGE_GEN_MODEL_USE_PROXY` |
 
 #### `models.naga`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `models.naga.api_key` | `NAGA_MODEL_API_KEY` |
 | `models.naga.api_mode` | `NAGA_MODEL_API_MODE` |
@@ -1799,7 +1807,7 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 #### `models.rerank`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `models.rerank.api_key` | `RERANK_MODEL_API_KEY` |
 | `models.rerank.api_url` | `RERANK_MODEL_API_URL` |
@@ -1809,7 +1817,7 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 #### `models.security`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `models.security.api_key` | `SECURITY_MODEL_API_KEY` |
 | `models.security.api_mode` | `SECURITY_MODEL_API_MODE` |
@@ -1835,7 +1843,7 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 #### `models.vision`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `models.vision.api_key` | `VISION_MODEL_API_KEY` |
 | `models.vision.api_mode` | `VISION_MODEL_API_MODE` |
@@ -1861,7 +1869,7 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 #### `models.summary`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `models.summary.use_proxy` | `SUMMARY_MODEL_USE_PROXY` |
 | `models.summary.reasoning_content_replay` | `SUMMARY_MODEL_REASONING_CONTENT_REPLAY` |
@@ -1870,26 +1878,26 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 #### `messages`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `messages.use_proxy` | `MESSAGES_USE_PROXY` |
 
 #### `lxmusic2api`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `lxmusic2api.api_key` | `LXMUSIC2API_API_KEY` |
 | `lxmusic2api.base_url` | `LXMUSIC2API_BASE_URL` |
 
 #### `naga`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `naga.use_proxy` | `NAGA_USE_PROXY` |
 
 #### `onebot`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `onebot.token` | `ONEBOT_TOKEN` |
 | `onebot.file_send_mode` | `ONEBOT_FILE_SEND_MODE` |
@@ -1898,7 +1906,7 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 #### `render`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `render.browser_executable_path` | `RENDER_BROWSER_EXECUTABLE_PATH` |
 | `render.long_image_default_padding` | `RENDER_LONG_IMAGE_DEFAULT_PADDING` |
@@ -1907,7 +1915,7 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 #### `search`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `search.use_proxy` | `SEARCH_USE_PROXY` |
 | `search.priority` | `SEARCH_PRIORITY` |
@@ -1918,7 +1926,7 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 #### `skills`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `skills.hot_reload` | `SKILLS_HOT_RELOAD` |
 | `skills.intro_hash_path` | `AGENT_INTRO_HASH_PATH` |
@@ -1929,7 +1937,7 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 #### `token_usage`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `token_usage.max_archives` | `TOKEN_USAGE_MAX_ARCHIVES` |
 | `token_usage.max_size_mb` | `TOKEN_USAGE_MAX_SIZE_MB` |
@@ -1937,7 +1945,7 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 #### `tools`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `tools.description_max_len` | `TOOLS_DESCRIPTION_MAX_LEN` |
 | `tools.dot_delimiter` | `TOOLS_DOT_DELIMITER` |
@@ -1945,27 +1953,27 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 #### `weather`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `weather.api_key` | `WEATHER_API_KEY` |
 
 #### `webui`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `webui.stop_timeout_seconds` | `WEBUI_STOP_TIMEOUT_SECONDS` |
 
 #### `xxapi`
 
-| TOML 路径 | 环境变量 |
+| TOML Path | Environment Variable |
 |-----------|----------|
 | `xxapi.api_token` | `XXAPI_API_TOKEN` |
 
-#### 备用 / 兼容环境变量
+#### Fallback / Compatibility Environment Variables
 
-以下变量不在主注册表中，但在解析时仍会被读取：
+The following variables are not in the primary registry but are still read during parsing:
 
-| 环境变量 | 映射 TOML 路径 |
+| Environment Variable | Mapped TOML Path |
 |----------|----------------|
 | `EASTER_EGG_AGENT_CALL_MESSAGE_MODE` | `easter_egg.agent_call_message_enabled` |
 | `EASTER_EGG_CALL_MESSAGE_MODE` | `easter_egg.agent_call_message_enabled` |
@@ -1974,16 +1982,16 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 <!-- env-registry:end -->
 
-建议：
+Recommendations:
 
-1. 把长期配置迁移到 `config.toml`。
-2. 环境变量只保留临时覆写、CI 密钥或库嵌入场景的敏感项注入。
+1. Migrate long-term settings into `config.toml`.
+2. Reserve environment variables for temporary overrides, CI secrets, or injecting sensitive items in library-embedding scenarios.
 
-## 9. 运维建议（生产环境）
+## 9. Production Operations Recommendations
 
-1. 首次部署先改 `webui.password`，避免默认密码模式。
-2. 显式配置 `access.mode`，不要依赖 legacy 行为。
-3. 启用 `knowledge`/`cognitive` 前先验证 embedding/rerank 配置是否齐全。
-4. 若使用模型池，先确认 `features.pool_enabled=true`。
-5. 修改 `onebot`、`logging`、`webui` 后直接重启。
-6. 观察启动日志中的 `[配置]` 告警，优先处理“自动回退”信息。
+1. Change `webui.password` on first deployment to exit default-password mode.
+2. Explicitly configure `access.mode` instead of relying on legacy behavior.
+3. Verify embedding/rerank settings are complete before enabling `knowledge`/`cognitive`.
+4. If using model pools, confirm `features.pool_enabled=true` first.
+5. Restart directly after modifying `onebot`, `logging`, or `webui`.
+6. Watch `[配置]` warnings in startup logs and address "auto fallback" notices first.

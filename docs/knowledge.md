@@ -1,68 +1,73 @@
-# 本地知识库
+<p align="center">
+  <a href="knowledge.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="knowledge.zh-CN.md">简体中文</a></sub>
+</p>
 
-## 功能概述
+# Local Knowledge Base
 
-将本地纯文本文件向量化后存入 ChromaDB，AI 可通过三个工具查询：
+## Overview
 
-| 工具 | 说明 |
-|------|------|
-| `knowledge_list` | 列出所有可用知识库及 `intro.md` 简介 |
-| `knowledge_text_search` | 关键词搜索原始文本 |
-| `knowledge_semantic_search` | 语义相似度搜索 |
+Vectorizes local plain-text files into ChromaDB, allowing the AI to query them through three tools:
 
-## 目录结构
+| Tool | Description |
+|------|-------------|
+| `knowledge_list` | List all available knowledge bases and their `intro.md` summaries |
+| `knowledge_text_search` | Keyword search across raw text |
+| `knowledge_semantic_search` | Semantic similarity search |
+
+## Directory Structure
 
 ```
-knowledge/                        # 项目根目录，仅存数据
-└── {知识库名}/
-    ├── intro.md                  # 必填：给 AI 看的知识库简介
-    ├── texts/                    # 必填：原始文本目录（支持子目录）
-    ├── chroma/                   # ChromaDB 向量库（自动生成）
-    └── .manifest.json            # 文件 hash 记录（自动生成）
+knowledge/                        # Project root directory, data only
+└── {kb_name}/
+    ├── intro.md                  # Required: knowledge base intro for the AI
+    ├── texts/                    # Required: raw text directory (subdirectories supported)
+    ├── chroma/                   # ChromaDB vector store (auto-generated)
+    └── .manifest.json            # File hash records (auto-generated)
 ```
 
-`knowledge/` 下不放代码，只有数据文件。`intro.md` 用于让 AI 先理解“这个库讲什么”，再决定是否调用搜索工具。系统会自动递归扫描 `texts/` 下的常见纯文本文件（如 `md/txt/html/htm` 等），并忽略 `chroma/`、`.manifest.json`、`intro.md`。`chroma/` 和 `.manifest.json` 已加入 `.gitignore`。
+No application code goes under `knowledge/`, only data files. `intro.md` lets the AI understand "what this knowledge base is about" before deciding whether to call search tools. The system automatically scans `texts/` recursively for common plain-text files (such as `md/txt/html/htm`), ignoring `chroma/`, `.manifest.json`, and `intro.md`. `chroma/` and `.manifest.json` are included in `.gitignore`.
 
-## 快速开始
+## Quick Start
 
-**1. 配置 `config.toml`**
+**1. Configure `config.toml`**
 
 ```toml
 [models.embedding]
 api_url = "https://api.openai.com/v1"
 api_key = "sk-xxx"
 model_name = "text-embedding-3-small"
-queue_interval_seconds = 0.0      # 发车间隔（秒，<=0 表示立即发车）
-dimensions = 512                  # 向量维度（可选，0或不填则使用模型默认值）
-query_instruction = ""            # 查询端指令前缀（Qwen3-Embedding 等模型需要）
-document_instruction = ""         # 文档端指令前缀（E5 系列需要 "passage: "）
+queue_interval_seconds = 0.0      # Dispatch interval (seconds, <= 0 means dispatch immediately)
+dimensions = 512                  # Vector dimensions (optional; 0 or omitted uses model default)
+query_instruction = ""            # Query-side instruction prefix (required by Qwen3-Embedding, etc.)
+document_instruction = ""         # Document-side instruction prefix (E5 series requires "passage: ")
 
 [models.rerank]
 api_url = "https://api.openai.com/v1"
 api_key = "sk-xxx"
 model_name = "text-rerank-001"
-queue_interval_seconds = 0.0      # 发车间隔（秒，<=0 表示立即发车）
-query_instruction = ""            # 查询端指令前缀（部分重排模型需要）
+queue_interval_seconds = 0.0      # Dispatch interval (seconds, <= 0 means dispatch immediately)
+query_instruction = ""            # Query-side instruction prefix (required by some rerank models)
 
 [knowledge]
 enabled = true
-base_dir = "knowledge"            # 知识库根目录
-auto_scan = true                  # 定期扫描文本变更
-auto_embed = true                 # 发现变更自动嵌入
-scan_interval = 60                # 扫描间隔（秒）
-embed_batch_size = 64             # 每批嵌入块数
-chunk_size = 10                   # 每个向量块包含的行数（滑动窗口大小）
-chunk_overlap = 2                 # 相邻块重叠的行数
-default_top_k = 5                 # 语义搜索默认召回数
-enable_rerank = true              # 是否启用重排（可被 tool 参数覆盖）
-rerank_top_k = 3                  # 重排后返回数量（必须小于 default_top_k）
+base_dir = "knowledge"            # Knowledge base root directory
+auto_scan = true                  # Periodically scan for text changes
+auto_embed = true                 # Automatically embed detected changes
+scan_interval = 60                # Scan interval (seconds)
+embed_batch_size = 64             # Number of chunks per embedding batch
+chunk_size = 10                   # Number of lines per vector chunk (sliding window size)
+chunk_overlap = 2                 # Overlapping lines between adjacent chunks
+default_top_k = 5                 # Default semantic search recall count
+enable_rerank = true              # Whether to enable reranking (overridable via tool parameter)
+rerank_top_k = 3                  # Number of results returned after reranking (must be < default_top_k)
 ```
 
-> `[models.embedding]` 是知识库、认知记忆、梗库共用的默认嵌入配置。若知识库需要独立的模型或参数，
-> 在 `[models.embedding.features.knowledge]` 中设置 `use_default = false` 后按字段覆写；
-> 详见 [配置文档](configuration.md#44101-modelsembeddingfeaturesname-按功能覆写)。
+> `[models.embedding]` is the shared default embedding configuration for the knowledge base, cognitive memory, and meme library. If the knowledge base needs a separate model or parameters, set `use_default = false` under `[models.embedding.features.knowledge]` and override individual fields;
+> see [Configuration Guide](configuration.md#44101-modelsembeddingfeaturesname-per-feature-overrides) for details.
 
-**2. 准备知识库目录（含 `intro.md`）**
+**2. Prepare the Knowledge Base Directory (including `intro.md`)**
 
 ```
 knowledge/
@@ -75,214 +80,214 @@ knowledge/
             └── policy.html
 ```
 
-`intro.md` 示例（简洁、可判别）：
+Example `intro.md` (concise and distinguishable):
 
 ```md
 这个知识库用于心脏医学研究，包含冠心病、心律失常、心力衰竭相关文献摘要与术语说明。
 ```
 
-**3. 启动机器人**
+**3. Start the Bot**
 
-启动后自动扫描并嵌入，日志中会出现：
+After startup, it automatically scans and embeds, producing log lines such as:
 
 ```
 [知识库] 初始化完成: base_dir=knowledge
 [知识库] kb=my_docs file=texts/faq.txt lines=42
 ```
 
-## 工具用法
+## Tool Usage
 
-### knowledge_list
+### `knowledge_list`
 
-列出知识库（结构化紧凑输出）。建议先调用它，再根据简介选择 `knowledge_base`。
+Lists knowledge bases (compact structured output). Recommended to call first, then choose `knowledge_base` based on the introductions.
 
-| 参数 | 类型 | 必填 | 说明 |
-|------|------|------|------|
-| `only_ready` | boolean | | 是否仅返回已配置 `intro.md` 的知识库，默认 `true` |
-| `include_intro` | boolean | | 是否返回简介，默认 `true` |
-| `include_has_intro` | boolean | | 是否返回 `has_intro` 字段，默认 `false` |
-| `intro_max_chars` | integer | | 每个简介最大字符数，默认 `120` |
-| `max_items` | integer | | 最多返回知识库条目，默认 `50` |
-| `name_keyword` | string | | 按名称关键词过滤（不区分大小写） |
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `only_ready` | boolean | | Whether to return only knowledge bases with `intro.md` configured, default `true` |
+| `include_intro` | boolean | | Whether to return introductions, default `true` |
+| `include_has_intro` | boolean | | Whether to return the `has_intro` field, default `false` |
+| `intro_max_chars` | integer | | Maximum characters per introduction, default `120` |
+| `max_items` | integer | | Maximum number of knowledge base entries to return, default `50` |
+| `name_keyword` | string | | Filter by name keyword (case-insensitive) |
 
 ```json
 {"ok":true,"count":1,"truncated":false,"items":[{"name":"cardio_research","intro":"心脏医学研究资料"}]}
 ```
 
-### knowledge_text_search
+### `knowledge_text_search`
 
-在原始文本中按关键词搜索（结构化紧凑输出）。
+Searches raw text by keyword (compact structured output).
 
-| 参数 | 类型 | 必填 | 说明 |
-|------|------|------|------|
-| `knowledge_base` | string | ✓ | 知识库名称 |
-| `keyword` | string | ✓ | 搜索关键词 |
-| `max_lines` | integer | | 最多返回行数，默认 20 |
-| `max_chars` | integer | | 搜索阶段总字符上限，默认 2000 |
-| `max_chars_per_item` | integer | | 每条结果最大字符数，默认 180 |
-| `case_sensitive` | boolean | | 是否大小写敏感，默认 `false` |
-| `source_keyword` | string | | 按 `source` 路径关键词过滤 |
-| `include_source` | boolean | | 是否输出 `source`，默认 `true` |
-| `include_line` | boolean | | 是否输出 `line`，默认 `true` |
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `knowledge_base` | string | ✓ | Knowledge base name |
+| `keyword` | string | ✓ | Search keyword |
+| `max_lines` | integer | | Maximum lines to return, default `20` |
+| `max_chars` | integer | | Total character limit during search phase, default `2000` |
+| `max_chars_per_item` | integer | | Maximum characters per result item, default `180` |
+| `case_sensitive` | boolean | | Whether matching is case-sensitive, default `false` |
+| `source_keyword` | string | | Filter by `source` path keyword |
+| `include_source` | boolean | | Whether to output `source`, default `true` |
+| `include_line` | boolean | | Whether to output `line`, default `true` |
 
-返回示例：
+Example response:
 
 ```json
 {"ok":true,"knowledge_base":"my_docs","keyword":"重置密码","count":2,"items":[{"source":"texts/faq.txt","line":12,"text":"如何重置密码？"},{"source":"texts/manual.txt","line":5,"text":"密码长度不少于8位"}]}
 ```
 
-### knowledge_semantic_search
+### `knowledge_semantic_search`
 
-通过嵌入向量计算语义相似度，返回结构化结果。
+Computes semantic similarity using embedding vectors and returns structured results.
 
-| 参数 | 类型 | 必填 | 说明 |
-|------|------|------|------|
-| `knowledge_base` | string | ✓ | 知识库名称 |
-| `query` | string | ✓ | 查询文本 |
-| `top_k` | integer | | 语义召回数量，默认取配置值 |
-| `enable_rerank` | boolean | | 是否启用重排；不传则使用配置默认值 |
-| `rerank_top_k` | integer | | 重排返回数量，需小于语义召回数量 |
-| `min_relevance` | number | | 相关度阈值（0-1），默认 0 |
-| `source_keyword` | string | | 按 `source` 路径关键词过滤 |
-| `max_chars_per_item` | integer | | 每条结果最大字符数，默认 220 |
-| `include_rerank_score` | boolean | | 是否输出 `rerank_score`，默认 `true` |
-| `deduplicate` | boolean | | 是否按 `source+text` 去重，默认 `true` |
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `knowledge_base` | string | ✓ | Knowledge base name |
+| `query` | string | ✓ | Query text |
+| `top_k` | integer | | Semantic recall count, defaults to config value |
+| `enable_rerank` | boolean | | Whether to enable reranking; uses config default if omitted |
+| `rerank_top_k` | integer | | Number of results returned after reranking, must be less than semantic recall count |
+| `min_relevance` | number | | Relevance threshold (`0-1`), default `0` |
+| `source_keyword` | string | | Filter by `source` path keyword |
+| `max_chars_per_item` | integer | | Maximum characters per result item, default `220` |
+| `include_rerank_score` | boolean | | Whether to output `rerank_score`, default `true` |
+| `deduplicate` | boolean | | Whether to deduplicate by `source+text`, default `true` |
 
-返回示例：
+Example response:
 
 ```json
 {"ok":true,"knowledge_base":"my_docs","query":"怎么重置密码","count":2,"items":[{"source":"texts/faq.txt","text":"重置密码需要验证手机号","relevance":0.91,"rerank_score":0.981245},{"source":"texts/faq.txt","text":"忘记密码可联系客服","relevance":0.87,"rerank_score":0.9123}]}
 ```
 
-### 参数优先级与约束
+### Parameter Precedence and Constraints
 
-`knowledge_semantic_search` 参数优先级：
+Parameter precedence for `knowledge_semantic_search`:
 
-1. tool 调用参数（`top_k` / `enable_rerank` / `rerank_top_k`）
-2. `config.toml` 中 `[knowledge]` 默认值
+1. Tool call parameters (`top_k` / `enable_rerank` / `rerank_top_k`)
+2. `[knowledge]` defaults in `config.toml`
 
-约束规则：
+Constraint rules:
 
-- `top_k`、`rerank_top_k` 必须为正整数
-- `rerank_top_k` 必须小于本次语义召回数量（即本次 `top_k` 生效值）
-- 当约束不满足时，系统会自动降级：缩小 `rerank_top_k` 或禁用重排（并输出日志告警）
+- `top_k` and `rerank_top_k` must be positive integers
+- `rerank_top_k` must be strictly less than the semantic recall count for this call (the effective `top_k`)
+- When constraints are violated, the system automatically degrades by reducing `rerank_top_k` or disabling reranking (and logs a warning)
 
-## 工作原理
+## How It Works
 
-### 文本切分
+### Text Chunking
 
-每个文本文件（如 `.txt/.md/.html/.htm`）先按行切分并忽略空行，再用**滑动窗口**合并为向量块：
+Each text file (e.g., `.txt/.md/.html/.htm`) is split by line with blank lines ignored, then combined into vector chunks using a **sliding window**:
 
 ```
-原始行: [l1, l2, l3, l4, l5, l6, l7]
+Raw lines: [l1, l2, l3, l4, l5, l6, l7]
 chunk_size=4, chunk_overlap=1 → step=3
 
-块1: l1\nl2\nl3\nl4
-块2: l4\nl5\nl6\nl7
+Chunk 1: l1\nl2\nl3\nl4
+Chunk 2: l4\nl5\nl6\nl7
 ```
 
-- `chunk_size`：每块包含的行数（默认 10）
-- `chunk_overlap`：相邻块重叠的行数（默认 2），保证语义连续性
+- `chunk_size`: Number of lines per chunk (default `10`)
+- `chunk_overlap`: Overlapping lines between adjacent chunks (default `2`) to preserve semantic continuity
 
-### 增量嵌入
+### Incremental Embedding
 
-`.manifest.json` 记录每个文件的 SHA256 hash。扫描时只对新增或内容变更的文件重新嵌入，未变更的文件跳过。
+`.manifest.json` records each file's SHA256 hash. During scanning, only newly added or modified files are re-embedded; unchanged files are skipped.
 
-变更文件先完成读取与嵌入，再写入新块，成功后才删除该来源的旧块并更新 hash。hash 或正文读取遇到暂时性 I/O、编码错误时，保留旧索引和旧 hash，并继续扫描其他文件；嵌入或新块写入失败也保留旧索引供下次重试。扫描前删除文件，或扫描列出文件后在 hash / 正文读取时确认文件已不存在，都会移除其索引和 manifest 条目；把内容清空则移除旧索引并记录新的 hash。索引写入与清理串行执行，取消时先等待已发起的磁盘操作完成。
+Modified files finish reading and embedding first, then write new chunks; only after that succeeds are old chunks for that source removed and the hash updated. If hashing or body reading encounters a transient I/O or encoding error, the old index and old hash are preserved and scanning continues with other files; if embedding or writing new chunks fails, the old index is likewise retained for retry on the next run. Files deleted before a scan—or confirmed missing during hash/body reading after being listed—have their index entries and manifest records removed; emptying a file removes old index entries and records the new hash. Index writes and cleanups execute serially, and cancellation waits for already-initiated disk operations to finish.
 
-### 站台/发车队列
+### Platform / Dispatch Queue
 
-嵌入与重排请求都通过内置队列串行发送，按各自 `queue_interval_seconds` 控制发车间隔；embedding/rerank 默认值均为 `0.0`，非正数都表示请求到达立即发车。多行文本按 `embed_batch_size` 分批，每批一次 API 调用。
+Both embedding and rerank requests are sent serially through built-in queues, paced by their respective `queue_interval_seconds`; both `embedding` and `rerank` default to `0.0`, where any non-positive value dispatches requests immediately upon arrival. Multi-line texts are grouped by `embed_batch_size`, with one API call per batch.
 
-调用方取消仍在排队的请求时，队列会在出队时跳过该请求，不调用模型，也不消耗发车间隔；已经发给模型的请求不在这个排队取消规则内。
+When a caller cancels a request that is still queued, the queue skips it upon dequeue without calling the model or consuming a dispatch interval; requests already sent to the model are outside this queue cancellation rule.
 
 ```
-texts → split_lines → [batch 1, batch 2, ...] → Queue → API (间隔发车)
+texts → split_lines → [batch 1, batch 2, ...] → Queue → API (paced dispatch)
 ```
 
-### 两阶段检索（可选重排）
+### Two-Stage Retrieval (Optional Reranking)
 
-语义检索支持两阶段：
+Semantic retrieval supports two stages:
 
-1. 向量召回：先按相似度召回 `top_k` 条
-2. 重排：若启用重排，再对召回结果执行 rerank，最终返回 `rerank_top_k` 条
+1. Vector recall: Recalls `top_k` candidates by similarity first
+2. Reranking: If enabled, runs rerank on recalled results and finally returns `rerank_top_k` items
 
-重排开启条件：
+Conditions to enable reranking:
 
-- `knowledge.enable_rerank = true` 或 tool 参数 `enable_rerank=true`
-- `models.rerank` 配置完整
-- `rerank_top_k < 语义召回数量`
+- `knowledge.enable_rerank = true` or tool parameter `enable_rerank=true`
+- `models.rerank` is fully configured
+- `rerank_top_k < semantic recall count`
 
-若你的重排模型要求指令前缀（例如 `Instruct: ...\nQuery: `），可配置 `models.rerank.query_instruction`，系统会在重排请求时自动拼接到 `query` 前。
+If your rerank model requires an instruction prefix (such as `Instruct: ...\nQuery: `), configure `models.rerank.query_instruction` and the system will automatically prepend it to `query` on rerank requests.
 
-### 统一 OpenAI 请求层与 Token 统计
+### Unified OpenAI Request Layer & Token Accounting
 
-知识库检索中的嵌入和重排都走统一的 OpenAI 请求层（OpenAI SDK）：
+Both embedding and reranking in knowledge base retrieval go through the unified OpenAI request layer (OpenAI SDK):
 
-- 嵌入：`/v1/embeddings`
-- 重排：`/v1/rerank`
+- Embedding: `/v1/embeddings`
+- Reranking: `/v1/rerank`
 
-这样做的好处：
+Benefits:
 
-- 统一复用连接池、base_url 兼容处理、错误处理逻辑
-- 便于后续扩展新的检索相关能力
-- 统一记录 token 使用，方便 `/stats` 统计
+- Shared connection pooling, `base_url` compatibility handling, and error handling logic
+- Easier extension of future retrieval capabilities
+- Unified token usage tracking for `/stats` reporting
 
-`/stats` 中可看到新增调用类型：
+New call types appear in `/stats`:
 
 - `embedding`
 - `rerank`
 
-> 若上游响应缺失 usage 字段，系统会回退到本地估算，确保统计口径连续可用。
+> If an upstream response lacks a `usage` field, the system falls back to local estimation to keep statistics continuous and usable.
 
-### 向量存储
+### Vector Storage
 
-使用 ChromaDB 的 cosine 距离度量。每行内容的 SHA256 前 16 位作为 ID，重复内容自动去重（upsert）。
+Uses ChromaDB's cosine distance metric. The first 16 characters of each line's SHA256 hash serve as the ID, automatically deduplicating identical content (`upsert`).
 
-## 嵌入模型适配
+## Embedding Model Adaptation
 
-不同嵌入模型对输入格式的要求不同，主要区别在于**查询端是否需要拼接指令前缀**。
+Different embedding models require different input formats—mainly **whether an instruction prefix must be prepended on the query side**.
 
-### query_instruction 与 document_instruction 说明
+### `query_instruction` and `document_instruction`
 
-部分模型（如 Qwen3-Embedding、E5、BGE、Instructor 系列）在训练时采用了带指令的对比学习，Query 和 Document 的向量空间是分开优化的。对这类模型，需要在文本前拼接对应指令，否则检索效果会大幅下降。
+Some models (such as Qwen3-Embedding, E5, BGE, and Instructor series) are trained with instruction-conditioned contrastive learning, where the Query and Document vector spaces are optimized separately. For these models, corresponding instructions must be prepended to the text, or retrieval quality drops significantly.
 
-| 配置项 | 作用时机 | 说明 |
-|--------|---------|------|
-| `query_instruction` | 语义搜索时，拼接到查询文本前 | Qwen3、BGE 等只有 Query 端需要 |
-| `document_instruction` | 嵌入文档时，拼接到每行文本前 | E5 系列 Document 端也需要前缀 |
+| Config Key | When Applied | Description |
+|------------|--------------|-------------|
+| `query_instruction` | During semantic search, prepended to query text | Only needed on Query side for Qwen3, BGE, etc. |
+| `document_instruction` | During document embedding, prepended to each line | E5 series also requires a Document-side prefix |
 
-两者默认为空，不填则不拼接。
+Both default to empty (no prefix prepended when left blank).
 
-### 各模型配置示例
+### Model Configuration Examples
 
-**OpenAI text-embedding-3-* / ada-002**（无需指令）
+**OpenAI `text-embedding-3-*` / `ada-002`** (no instruction needed)
 
 ```toml
 [models.embedding]
 api_url = "https://api.openai.com/v1"
 api_key = "sk-xxx"
 model_name = "text-embedding-3-small"
-dimensions = 512   # text-embedding-3-* 支持，ada-002 不支持此参数
+dimensions = 512   # Supported by text-embedding-3-*; ada-002 does not support this parameter
 ```
 
-**Qwen3-Embedding**（需要指令，格式：`Instruct: {任务描述}\nQuery: `）
+**Qwen3-Embedding** (requires instruction, format: `Instruct: {task_description}\nQuery: `)
 
 ```toml
 [models.embedding]
-api_url = "http://localhost:8000/v1"   # 本地部署地址
+api_url = "http://localhost:8000/v1"   # Local deployment URL
 api_key = "EMPTY"
 model_name = "Qwen/Qwen3-Embedding"
 query_instruction = "Instruct: 为这个搜索查询检索相关文档\nQuery: "
 ```
 
-代码检索场景可换为：
+For code retrieval scenarios, switch to:
 
 ```toml
 query_instruction = "Instruct: 为这个搜索查询检索相关代码片段\nQuery: "
 ```
 
-**BGE 系列**（如 `BAAI/bge-large-zh-v1.5`）
+**BGE Series** (e.g., `BAAI/bge-large-zh-v1.5`)
 
 ```toml
 [models.embedding]
@@ -290,7 +295,7 @@ model_name = "BAAI/bge-large-zh-v1.5"
 query_instruction = "为这个句子生成表示以用于检索相关文章："
 ```
 
-**E5 系列**（如 `intfloat/multilingual-e5-large`，Query 和 Document 都需要前缀）
+**E5 Series** (e.g., `intfloat/multilingual-e5-large`, requires prefixes on both Query and Document)
 
 ```toml
 [models.embedding]
@@ -299,23 +304,23 @@ query_instruction = "query: "
 document_instruction = "passage: "
 ```
 
-> 具体指令内容以各模型官方文档为准。不确定时可先不填，观察检索效果后再调整。
+> Refer to each model's official documentation for exact instruction strings. When unsure, leave them blank first and tune based on observed retrieval quality.
 
-## 重排模型适配
+## Rerank Model Adaptation
 
-重排模型使用 OpenAI 兼容 `/v1/rerank` 接口，核心输入为：
+Rerank models use the OpenAI-compatible `/v1/rerank` endpoint with core inputs:
 
-- `query`：查询文本
-- `documents`：待重排文档列表
-- `top_n`：返回数量
+- `query`: Query text
+- `documents`: List of candidate documents to rerank
+- `top_n`: Number of items to return
 
-### query_instruction 说明
+### `query_instruction` Notes
 
-部分重排模型要求在 Query 前拼接任务指令，可通过 `models.rerank.query_instruction` 配置。该前缀只作用于**重排阶段**，不影响向量召回阶段的嵌入输入。
+Some rerank models require prepending a task instruction to the Query, configurable via `models.rerank.query_instruction`. This prefix applies only to the **rerank stage** and does not affect embedding inputs during vector recall.
 
-### 配置示例
+### Configuration Examples
 
-**无需指令前缀**
+**No instruction prefix required**
 
 ```toml
 [models.rerank]
@@ -325,7 +330,7 @@ model_name = "text-rerank-001"
 query_instruction = ""
 ```
 
-**需要指令前缀（示例）**
+**Instruction prefix required (example)**
 
 ```toml
 [models.rerank]
@@ -335,17 +340,17 @@ model_name = "my-rerank-model"
 query_instruction = "Instruct: 为这个搜索查询重排候选文档\nQuery: "
 ```
 
-> 指令模板请以具体模型文档为准。
+> Refer to the specific model's documentation for the exact instruction template.
 
-## 手动触发嵌入
+## Manually Triggering Embedding
 
-如果关闭了自动扫描，可以通过重启机器人触发一次全量扫描，或将 `auto_scan` + `auto_embed` 临时设为 `true` 后热更新配置。
+If automatic scanning is disabled, you can trigger a full scan by restarting the bot, or temporarily set `auto_scan` + `auto_embed` to `true` and hot-reload the configuration.
 
-## 注意事项
+## Notes
 
-- 支持常见纯文本格式（如 `.txt/.md/.markdown/.html/.htm/.rst/.csv/.tsv/.json/.yaml/.yml/.xml/.log/.ini/.cfg/.conf`）
-- 文本文件应使用 UTF-8 编码
-- `chroma/` 目录较大时可手动删除后重新嵌入（会触发全量重建）
-- 嵌入模型需兼容 OpenAI `/v1/embeddings` 接口
-- 重排模型需兼容 OpenAI `/v1/rerank` 接口
-- 建议先确认重排模型是否要求 `query_instruction` 前缀，避免相关性下降
+- Supports common plain-text formats (such as `.txt/.md/.markdown/.html/.htm/.rst/.csv/.tsv/.json/.yaml/.yml/.xml/.log/.ini/.cfg/.conf`)
+- Text files should use UTF-8 encoding
+- When `chroma/` grows large, you can delete it manually and re-embed (triggers a full rebuild)
+- Embedding models must be compatible with the OpenAI `/v1/embeddings` API
+- Rerank models must be compatible with the OpenAI `/v1/rerank` API
+- Check whether your rerank model requires a `query_instruction` prefix to avoid degraded relevance

@@ -1,44 +1,50 @@
-# Management API 与远程管理
+<p align="center">
+  <a href="management-api.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="management-api.zh-CN.md">简体中文</a></sub>
+</p>
 
-本文档说明 `Undefined-webui` 暴露的 **Management API**。它负责控制面能力：登录、token 刷新、配置编辑、日志读取、Bot 启停、bootstrap 探针，以及对主进程 Runtime API 的代理访问。
+# Management API & Remote Management
 
-> 简单理解：
+This document describes the **Management API** exposed by `Undefined-webui`. It provides control-plane capabilities: login, token refresh, configuration editing, log reading, Bot start/stop, bootstrap probes, and proxied access to the main process's Runtime API.
+
+> At a glance:
 >
-> - **Management API**：面向 WebUI / 桌面端 / Android App 的管理入口
-> - **Runtime API**：面向机器人主进程运行态与集成能力
+> - **Management API**: The management entrypoint for the WebUI / desktop client / Android App
+> - **Runtime API**: Runtime capabilities and integrations exposed by the main bot process
 >
-> 配置缺失、配置损坏、主进程未启动时，优先依赖 Management API 完成恢复。
+> When configuration is missing, corrupted, or the main process cannot start, rely on the Management API first for recovery.
 
-## 1. 推荐入口
+## 1. Recommended Entrypoint
 
-推荐先运行：
+Run the following first:
 
 ```bash
 uv run Undefined-webui
 ```
 
-然后：
+Then:
 
-1. 在浏览器中打开 WebUI
-2. 登录并修改密码（首次）
-3. 编辑配置、保存并校验
-4. 直接在控制台启动 Bot
-5. 如需远程管理，再让桌面端或 Android App 连接同一个 Management API 地址
+1. Open the WebUI in your browser
+2. Log in and change the password (on first use)
+3. Edit, save, and validate the configuration
+4. Start the Bot directly from the console
+5. For remote management, connect the desktop client or Android App to the same Management API address
 
-> WebUI 各页面的功能和操作详见 [WebUI 使用指南](webui-guide.md)。
+> For details on each WebUI page and its operations, see the [WebUI User Guide](webui-guide.md).
 
-## 2. 鉴权模型
+## 2. Authentication Model
 
-Management API 兼容两套鉴权：
+The Management API supports two authentication mechanisms:
 
-- **Cookie Session**：浏览器 WebUI 继续沿用
-- **Bearer Token**：桌面端 / Android App 推荐使用
+- **Cookie Session**: Continued support for the browser WebUI
+- **Bearer Token**: Recommended for the desktop client / Android App
 
-### 登录
+### Login
 
 - `POST /api/v1/management/auth/login`
 
-请求体：
+Request body:
 
 ```json
 {
@@ -46,7 +52,7 @@ Management API 兼容两套鉴权：
 }
 ```
 
-成功后返回：
+Successful response:
 
 ```json
 {
@@ -59,20 +65,20 @@ Management API 兼容两套鉴权：
 }
 ```
 
-同时浏览器会收到兼容旧逻辑的 session cookie。
+For backward compatibility, browsers also receive a session cookie.
 
-登录态会持久化到 `data/cache/webui_sessions.json`，控制台进程重启后仍然有效：
+Login state is persisted to `data/cache/webui_sessions.json` and remains valid across console process restarts:
 
-- access token 有效期 15 分钟，客户端应在到期前调用 refresh。
-- refresh token 与 cookie session 有效期 30 天；每次刷新轮换后重新计时，旧 refresh token 立即失效。
-- 活跃会话在剩余有效期不足一半时自动续期；前端令牌保存在浏览器 `localStorage`，关闭浏览器或重启控制台都不需要重新登录。
-- 修改管理密码（包括直接编辑 `config.toml` 后重启）会作废全部旧会话。
+- The access token is valid for 15 minutes; clients should call refresh before it expires.
+- Both the refresh token and cookie session are valid for 30 days; each refresh rotates the token and resets the timer, immediately invalidating the old refresh token.
+- Active sessions automatically renew when less than half of their remaining lifetime is left; frontend tokens are stored in browser `localStorage`, so closing the browser or restarting the console does not require logging in again.
+- Changing the management password (including directly editing `config.toml` and restarting) invalidates all existing sessions.
 
-### 刷新 token
+### Refresh Token
 
 - `POST /api/v1/management/auth/refresh`
 
-请求体：
+Request body:
 
 ```json
 {
@@ -80,27 +86,27 @@ Management API 兼容两套鉴权：
 }
 ```
 
-### 查询会话
+### Query Session
 
-WebUI 的并发请求共用同一次 refresh token 轮换；旧会话的迟到刷新响应不会覆盖新登录的令牌，也不会清除新会话。浏览器的 Cookie Session 认证继续兼容。
+Concurrent WebUI requests share the same refresh token rotation; a late refresh response from an old session will neither overwrite a newly logged-in token nor clear the new session. Browser Cookie Session authentication remains compatible.
 
 - `GET /api/v1/management/auth/session`
 
-返回当前是否已认证、是否仍在使用默认密码、配置文件是否存在，以及控制面的 capabilities。
+Returns whether the client is currently authenticated, whether the default password is still in use, whether the configuration file exists, and the control-plane capabilities.
 
-### 登出
+### Logout
 
 - `POST /api/v1/management/auth/logout`
 
-会撤销当前 bearer token / refresh token / cookie session。
+Revokes the current bearer token / refresh token / cookie session.
 
-## 3. Bootstrap 与 Capabilities 探针
+## 3. Bootstrap & Capabilities Probes
 
 ### Bootstrap probe
 
 - `GET /api/v1/management/probes/bootstrap`
 
-用于描述“当前实例是否已经进入可修复/可启动状态”。典型字段：
+Describes whether the current instance is ready to be repaired or started. Typical fields:
 
 - `config_exists`
 - `toml_valid`
@@ -111,28 +117,28 @@ WebUI 的并发请求共用同一次 refresh token 轮换；旧会话的迟到�
 - `runtime_reachable`
 - `advice`
 
-适合 WebUI 和 App 在首页直接判断：
+Useful for the WebUI and App home screen to determine directly:
 
-- 是否需要先补配置
-- 是否需要先改密码
-- 是否只是 Runtime 未启动
-- 是否可以直接点“启动 Bot”
+- Whether configuration needs to be completed first
+- Whether the password needs to be changed first
+- Whether the Runtime simply has not been started yet
+- Whether the user can directly click "Start Bot"
 
 ### Capabilities probe
 
 - `GET /api/v1/management/probes/capabilities`
 
-用于告诉客户端当前控制面支持哪些能力，例如：
+Tells the client which capabilities the current control plane supports, such as:
 
-- token 鉴权（`capabilities.auth` 返回 `access_token_ttl_seconds` 与 `refresh_token_ttl_seconds`）
-- bootstrap probe
-- runtime proxy
-- config read/write/validate
-- logs read/stream
-- bot start/stop/update-restart
-- 桌面端 / Android 客户端支持
+- Token authentication (`capabilities.auth` returns `access_token_ttl_seconds` and `refresh_token_ttl_seconds`)
+- Bootstrap probe
+- Runtime proxy
+- Config read/write/validate
+- Logs read/stream
+- Bot start/stop/update-restart
+- Desktop / Android client support
 
-## 4. 配置相关接口
+## 4. Configuration Endpoints
 
 - `GET /api/v1/management/config`
 - `POST /api/v1/management/config`
@@ -141,42 +147,42 @@ WebUI 的并发请求共用同一次 refresh token 轮换；旧会话的迟到�
 - `POST /api/v1/management/config/validate`
 - `POST /api/v1/management/config/sync-template`
 
-说明：
+Notes:
 
-- `config`：读取/整体保存源文本
-- `summary`：读取结构化配置摘要与注释映射
-- `patch`：按路径增量修改
-- `validate`：先做 TOML 语法校验，再做严格配置校验
-- `sync-template`：把 `config.toml.example` 中新增字段/注释同步到当前配置
+- `config`: Read / overwrite the full raw configuration text
+- `summary`: Read the structured configuration summary and comment mappings
+- `patch`: Apply incremental updates by path
+- `validate`: Perform TOML syntax validation first, followed by strict configuration validation
+- `sync-template`: Sync newly added fields/comments from `config.toml.example` into the current configuration
 
-整体保存、PATCH、历史恢复、模板同步及密码更新使用同一文件读改写锁，原子落盘后在主事件循环更新运行时配置。请求取消会先等待写入与更新收敛；密码更新同时刷新管理设置并撤销旧会话令牌。历史列表和恢复读取与备份裁剪串行，已被裁剪的备份恢复返回 `404`。
+Full saves, PATCH updates, history restores, template syncs, and password updates share the same file read-modify-write lock, persisting atomically to disk before updating the runtime configuration on the main event loop. Request cancellation waits for disk writes and runtime updates to converge; password updates simultaneously refresh management settings and revoke old session tokens. History listing and restore reads are serialized with backup pruning; attempting to restore a pruned backup returns `404`.
 
-WebUI 历史恢复同时检查 HTTP 状态及响应中的 `success`，失败时显示服务端错误并保留当前表单与历史面板，不会误报恢复成功或重载覆盖当前编辑。
+WebUI history restore checks both the HTTP status and `success` in the response; on failure, it displays the server error and preserves the current form and history panel without falsely reporting restore success or reloading and overwriting unsaved edits.
 
-## 5. 日志、系统与 Bot 控制
+## 5. Logs, System & Bot Control
 
-### 日志
+### Logs
 
 - `GET /api/v1/management/logs`
 - `GET /api/v1/management/logs/files`
 - `GET /api/v1/management/logs/stream`
 
-`logs` 与 `logs/stream` 支持 `lines` 查询参数，默认返回最近 1000 行，范围 `1..10000`。
+`logs` and `logs/stream` accept a `lines` query parameter, returning the last 1000 lines by default, with a valid range of `1..10000`.
 
-### 系统信息
+### System Information
 
 - `GET /api/v1/management/system`
 
-### Bot 控制
+### Bot Control
 
 - `GET /api/v1/management/status`
 - `POST /api/v1/management/bot/start`
 - `POST /api/v1/management/bot/stop`
 - `POST /api/v1/management/update-restart`
 
-## 6. Runtime 代理
+## 6. Runtime Proxy
 
-Management API 会把运行态相关能力统一代理到主进程 Runtime API，便于客户端只连接一个入口：
+The Management API uniformly proxies runtime capabilities to the main process's Runtime API so clients only need to connect to a single entrypoint:
 
 - `GET /api/v1/management/runtime/meta`
 - `GET /api/v1/management/runtime/openapi`
@@ -225,21 +231,21 @@ Management API 会把运行态相关能力统一代理到主进程 Runtime API�
 - `GET /api/v1/management/runtime/chat/jobs/{job_id}/events`
 - `POST /api/v1/management/runtime/chat/jobs/{job_id}/cancel`
 
-所有 Runtime 代理端点都会先校验 Management session / access token，再由 WebUI 后端注入 `X-Undefined-API-Key`；浏览器不会接触 Runtime `[api].auth_key`。
+All Runtime proxy endpoints first verify the Management session / access token, then the WebUI backend injects `X-Undefined-API-Key`; the browser never has access to the Runtime `[api].auth_key`.
 
 ### `runtime/commands`
 
-代理 Runtime 斜杠命令 REST 资源，供 WebChat `/` 补全面板和管理端命令浏览使用。
+Proxies the Runtime slash-command REST resource for the WebChat `/` autocomplete palette and management command browsing.
 
-- 参数：
-  - `scope`：默认 `webui`；也可传 `private` / `group`。
-  - `q`、`include_hidden`、`include_unavailable`、`sender_id`、`user_id`、`group_id`：原样透传给 Runtime。
-- 校验：
-  - Management 登录态或 access token 必须有效。
-  - 后端注入 `X-Undefined-API-Key`。
-- 响应：
-  - `200`：命令、别名、子命令、用法、权限和当前 scope 可用性。
-  - Runtime 鉴权或配置错误会透传对应错误状态。
+- Parameters:
+  - `scope`: Defaults to `webui`; also accepts `private` / `group`.
+  - `q`, `include_hidden`, `include_unavailable`, `sender_id`, `user_id`, `group_id`: Passed through verbatim to Runtime.
+- Validation:
+  - Management login session or access token must be valid.
+  - The backend injects `X-Undefined-API-Key`.
+- Responses:
+  - `200`: Commands, aliases, subcommands, usage, permissions, and availability in the current scope.
+  - Runtime authentication or configuration errors pass through their corresponding error status codes.
 
 ```http
 GET /api/v1/management/runtime/commands?scope=webui&q=help
@@ -247,20 +253,20 @@ GET /api/v1/management/runtime/commands?scope=webui&q=help
 
 ### `runtime/chat/conversations`
 
-管理 WebChat 多对话，支持查询、新建、重命名和删除。
+Manages multiple WebChat conversations, supporting listing, creating, renaming, and deleting.
 
-- 参数 / Body：
-  - `GET` 无必填参数。
-  - `POST` 可传 `{"title":"..."}`。
-  - `PATCH` 传 `{"title":"..."}`。
-  - `DELETE` 使用路径参数 `conversation_id`。
-- 校验：
-  - 删除会话与接受新任务共用串行边界；存在运行中或收尾落盘的 WebChat job 时返回 `409`，已删除会话创建新任务返回 `404`。
-  - 新建、改名、清空、旧历史迁移与标题更新在原子落盘成功后才发布缓存；删除在文件移除后才撤销缓存和标题任务。磁盘错误保留上次成功状态；旧历史迁移失败不写完成标记，可恢复存储后重试。写入已开始后收到取消，会等待持久操作和缓存更新收敛再释放会话锁。
-- 响应：
-  - `200` / `201`：会话列表或会话对象。
-  - `404`：会话不存在。
-  - `409`：仍有 WebChat job 阻塞会话删除。
+- Parameters / Body:
+  - `GET`: No required parameters.
+  - `POST`: Optional `{"title":"..."}`.
+  - `PATCH`: Requires `{"title":"..."}`.
+  - `DELETE`: Uses path parameter `conversation_id`.
+- Validation:
+  - Conversation deletion shares a serialization boundary with accepting new jobs; returns `409` if a WebChat job is currently running or finalizing history to disk, and creating a new job on a deleted conversation returns `404`.
+  - Creating, renaming, clearing, migrating legacy history, and updating titles publish to the cache only after atomic disk persistence succeeds; deletion revokes the cache entry and title task only after the file is removed. Disk errors preserve the previous successful state; failed legacy history migration does not write the completion marker and can be retried after storage recovers. If a request is cancelled after writing begins, it waits for the persistent operation and cache update to converge before releasing the conversation lock.
+- Responses:
+  - `200` / `201`: Conversation list or conversation object.
+  - `404`: Conversation does not exist.
+  - `409`: A WebChat job is still blocking conversation deletion.
 
 ```json
 {
@@ -272,30 +278,30 @@ GET /api/v1/management/runtime/commands?scope=webui&q=help
 }
 ```
 
-### `runtime/chat`、`runtime/chat/history`、`runtime/chat/jobs`、`runtime/chat/jobs/active`
+### `runtime/chat`, `runtime/chat/history`, `runtime/chat/jobs`, `runtime/chat/jobs/active`
 
-代理 WebChat 发送、历史分页、后台 job 创建和 active job 查询；`conversation_id` 会在 body 或 query 中原样透传。
+Proxies WebChat message sending, history pagination, background job creation, and active job queries; `conversation_id` is passed through verbatim in the body or query string.
 
-- 参数 / Body：
-  - `conversation_id`：可选；不传时使用 Runtime 默认兼容会话。
-  - `POST runtime/chat`：`message` 必填，`stream` 可选。
-  - `GET runtime/chat/history`：`limit`、`before`、`conversation_id`。
-  - `DELETE runtime/chat/history`：`conversation_id`。
-  - `POST runtime/chat/jobs`：`message` 必填，支持字符串或结构化 `{text, attachment_ids, references}`，`conversation_id` 可选。
-  - `GET runtime/chat/jobs/active`：`conversation_id` 可选。
-- 校验：
-  - Runtime 会检查 `conversation_id` 是否存在。
-  - `POST runtime/chat` 在 `stream=false` 时也会创建并等待 Runtime WebChat job；同一会话运行中或收尾落盘时再次发送会透传 `409`，不同会话可以并发运行。
-  - 删除历史时，如果目标会话仍有运行中或收尾落盘中的 job，会透传 `409`。
-- 响应：
-  - `200` / `202`：聊天结果、历史页、job 快照或 active job。
-  - `404`：会话不存在。
-  - `409`：job 正在运行或历史尚未完成落盘。
-- 元数据语义：
-  - `webchat.duration_ms`、`webchat.events`、`webchat.timeline`、`current_timeline`、`current_tool_calls`、`stage` / `agent_stage` 是 **display-only**，用于刷新后恢复工具 / Agent 展示块、阶段和耗时。
-  - Job 快照的 `current_timeline` 包含截至 `last_seq` 的完整正文与嵌套调用；客户端接受后从 `last_seq` 续流。增量重放缓冲保留最近 1000 条事件，完整展示快照和历史不按这个上限截断。
-  - 这些 WebChat 展示元数据不是 **AI-context**，不会作为后续 AI 对话上下文注入。
-  - 工具 / Agent 输入输出预览由 Runtime 统一脱敏和截断。
+- Parameters / Body:
+  - `conversation_id`: Optional; uses the Runtime default compatibility conversation when omitted.
+  - `POST runtime/chat`: `message` is required, `stream` is optional.
+  - `GET runtime/chat/history`: `limit`, `before`, `conversation_id`.
+  - `DELETE runtime/chat/history`: `conversation_id`.
+  - `POST runtime/chat/jobs`: `message` is required, supporting a plain string or structured `{text, attachment_ids, references}`; `conversation_id` is optional.
+  - `GET runtime/chat/jobs/active`: `conversation_id` is optional.
+- Validation:
+  - Runtime verifies whether `conversation_id` exists.
+  - Even with `stream=false`, `POST runtime/chat` creates and waits for a Runtime WebChat job; sending again while the same conversation is running or finalizing history passes through `409`, while different conversations can run concurrently.
+  - When deleting history, if the target conversation still has a job running or finalizing history, `409` is passed through.
+- Responses:
+  - `200` / `202`: Chat result, history page, job snapshot, or active job.
+  - `404`: Conversation does not exist.
+  - `409`: A job is currently running or history has not finished persisting to disk.
+- Metadata semantics:
+  - `webchat.duration_ms`, `webchat.events`, `webchat.timeline`, `current_timeline`, `current_tool_calls`, and `stage` / `agent_stage` are **display-only**, used to restore tool / Agent display blocks, stages, and durations after a page refresh.
+  - A job snapshot's `current_timeline` contains the complete response text and nested calls up to `last_seq`; after accepting it, the client resumes streaming from `last_seq`. The incremental replay buffer retains the most recent 1,000 events, while full display snapshots and history are not truncated by this limit.
+  - This WebChat display metadata is not **AI-context** and is never injected into subsequent AI conversation context.
+  - Tool / Agent input and output previews are uniformly sanitized and truncated by Runtime.
 
 ```json
 {
@@ -310,20 +316,20 @@ GET /api/v1/management/runtime/commands?scope=webui&q=help
 
 ### `runtime/chat/attachments`
 
-代理 Runtime 原生附件接口。Undefined Chat 原生客户端直连 Runtime 时使用同一组端点；WebUI 浏览器客户端通过 Management 代理访问，浏览器仍不会接触 Runtime API Key。
+Proxies the Runtime native attachment endpoints. Undefined Chat native clients use the same set of endpoints directly against Runtime; the WebUI browser client accesses them through the Management proxy so the browser never touches the Runtime API Key.
 
-- 参数 / Body：
-  - `GET runtime/chat/attachments/capabilities`：返回上传上限和 multipart 字段名。
-  - `POST runtime/chat/attachments`：`multipart/form-data` 字段 `file` 必填。
-  - `GET runtime/chat/attachments/{attachment_id}`：下载附件。
-  - `GET runtime/chat/attachments/{attachment_id}/preview`：预览可预览附件。
-- 校验：
-  - Management 登录态或 access token 必须有效。
-  - Runtime 附件大小限制会返回 `413`。
-- 响应：
-  - `201`：`{ "attachment": {"id": "...", "name": "...", "size": 123, "media_type": "...", "kind": "..."} }`。
-  - `400`：缺少 `file` 字段或 multipart body 无效。
-  - `413`：文件超过限制。
+- Parameters / Body:
+  - `GET runtime/chat/attachments/capabilities`: Returns upload size limits and the multipart field name.
+  - `POST runtime/chat/attachments`: `multipart/form-data` field `file` is required.
+  - `GET runtime/chat/attachments/{attachment_id}`: Downloads the attachment.
+  - `GET runtime/chat/attachments/{attachment_id}/preview`: Previews previewable attachments.
+- Validation:
+  - Management login session or access token must be valid.
+  - Runtime attachment size limits return `413`.
+- Responses:
+  - `201`: `{ "attachment": {"id": "...", "name": "...", "size": 123, "media_type": "...", "kind": "..."} }`.
+  - `400`: Missing `file` field or invalid multipart body.
+  - `413`: File exceeds size limit.
 
 ```http
 POST /api/v1/management/runtime/chat/attachments
@@ -342,7 +348,7 @@ Content-Type: multipart/form-data
 }
 ```
 
-发送消息时只把 Runtime 返回的 id 放入结构化消息：
+When sending a message, include only the IDs returned by Runtime in the structured message:
 
 ```json
 {
@@ -354,26 +360,26 @@ Content-Type: multipart/form-data
 }
 ```
 
-`runtime/chat/files` 仍保留为旧 WebUI 浏览器文件缓存兼容路径；新客户端和新 WebChat 功能应使用 `runtime/chat/attachments`。其 `runtime/chat/file?id=...` 下载响应支持 gzip 协商，可压缩的文本 / HTML 文件会保留 MIME、UTF-8 charset 和附件下载头。
+`runtime/chat/files` is retained as a legacy compatibility path for browser file caching in older WebUI versions; new clients and new WebChat features should use `runtime/chat/attachments`. Its `runtime/chat/file?id=...` download response supports gzip negotiation, and compressible text / HTML files preserve their MIME type, UTF-8 charset, and attachment download headers.
 
-WebUI 内嵌聊天渲染 `<attachment uid="..."/>` / `<pic uid="..."/>` 图片时会把 Runtime 返回的 `/api/v1/chat/attachments/{uid}/preview` 规整为 Management 代理路径 `/api/runtime/chat/attachments/{uid}/preview`，浏览器不直接请求 Runtime API。普通 Markdown 图片（如 `![Image #1](https://...)`）仍由前端安全 renderer 输出可点击预览的 `<img>`，浏览器直接加载 HTTP/HTTPS 图片，不走附件代理。WebUI CSP 的 `img-src` 允许 HTTP/HTTPS 来源；脚本与 API 请求继续受原有 `script-src` / `connect-src` 限制。
+When rendering `<attachment uid="..."/>` / `<pic uid="..."/>` images in the embedded WebUI chat, `/api/v1/chat/attachments/{uid}/preview` returned by Runtime is normalized to the Management proxy path `/api/runtime/chat/attachments/{uid}/preview` so the browser never calls the Runtime API directly. Regular Markdown images (such as `![Image #1](https://...)`) are still rendered by the frontend safe renderer as clickable preview `<img>` elements, and the browser loads HTTP/HTTPS images directly without going through the attachment proxy. WebUI CSP `img-src` allows HTTP/HTTPS origins, while scripts and API requests remain restricted by the existing `script-src` / `connect-src` rules.
 
 ### `runtime/chat/jobs/{job_id}/events`
 
-按 `conversation_id + job_id + seq` 续接 WebChat job 事件，支持 JSON 增量查询和兼容 SSE。
+Resumes WebChat job events by `conversation_id + job_id + seq`, supporting both incremental JSON polling and compatible SSE.
 
-WebUI 每次轮询还会校验请求身份；切换会话后重新续接同一任务时，旧响应不会重复追加正文或改写当前重试状态。发送新消息后，发送前发起的迟到历史响应也不能清空当前用户消息和实时回复。
+The WebUI also verifies request identity on each poll; when switching conversations and re-attaching to the same job, stale responses will neither append duplicate message text nor overwrite the current retry state. After sending a new message, late history responses initiated before the send also cannot clear the current user message or live reply.
 
-- 参数：
-  - `conversation_id`：可选；传入时必须与 job 所属会话一致。
-  - `after`：返回大于该 `seq` 的事件。
-  - `format=json`：显式 JSON 查询。
-  - `Accept: text/event-stream`：透传 Runtime WebChat SSE。
-- 校验：
-  - `conversation_id` 不一致时返回 `404`，避免跨会话误续接。
-- 响应：
-  - 默认 JSON：持久事件、当前顶层 `stage` 快照、当前 `agent_stage` 快照、`current_tool_calls`、耗时字段和 `job.history_finalized`。`done` / `error` / `cancelled` 终态可能先于历史收尾发布；WebUI 保留发送锁并继续轮询，直到 `history_finalized=true` 后刷新权威历史，刷新成功才释放任务；刷新失败时保留发送锁并通过现有轮询重试。
-  - SSE：事件帧和 keep-alive 由 Runtime 透传。
+- Parameters:
+  - `conversation_id`: Optional; if provided, must match the conversation that owns the job.
+  - `after`: Returns events with a `seq` greater than this value.
+  - `format=json`: Explicit JSON query.
+  - `Accept: text/event-stream`: Passes through Runtime WebChat SSE.
+- Validation:
+  - Returns `404` when `conversation_id` does not match, preventing accidental cross-conversation resumption.
+- Responses:
+  - Default JSON: Persistent events, current top-level `stage` snapshot, current `agent_stage` snapshot, `current_tool_calls`, duration fields, and `job.history_finalized`. Terminal states `done` / `error` / `cancelled` may be published before history finalization completes; the WebUI keeps the send lock and continues polling until `history_finalized=true`, then refreshes authoritative history and releases the job only after refresh succeeds; if refresh fails, it keeps the send lock and retries via the existing polling loop.
+  - SSE: Event frames and keep-alive comments are passed through from Runtime.
 
 ```json
 {
@@ -397,11 +403,11 @@ event: stage
 data: {"stage":"waiting_tools"}
 ```
 
-自动化代理用于 WebUI“自动化”页。Management API 会先校验 WebUI 登录态，再在服务端注入 Runtime API 的 `X-Undefined-API-Key` 请求头；浏览器前端不会直接接触 `[api].auth_key`。
+The automations proxy powers the WebUI "Automations" page. The Management API verifies the WebUI login session first, then injects the Runtime API `X-Undefined-API-Key` header server-side; the browser frontend never touches `[api].auth_key`.
 
-微信代理用于 WebUI“微信接入”页，覆盖状态、二维码登录、验证码、帐号启停/改绑/解绑、未知来源隔离和审计。二维码端点按二进制响应代理并保留禁止缓存语义；其他端点按 JSON 代理。iLink 凭据和 Runtime API Key 都只存在于服务端，详见 [微信 iLink 接入](wechat-ilink.md)。
+The WeChat proxy powers the WebUI "WeChat Integration" page, covering status, QR code login, verification codes, account enable/disable/rebind/unbind, unknown-source quarantine, and audit logs. The QR code endpoint is proxied as a binary response while preserving no-cache semantics; other endpoints are proxied as JSON. Both iLink credentials and the Runtime API Key remain strictly server-side; see [WeChat iLink Integration](wechat-ilink.md) for details.
 
-除此之外，Management API 还额外代理了表情包库管理接口：
+In addition, the Management API proxies the meme library management endpoints:
 
 - `GET /api/v1/management/memes`
 - `GET /api/v1/management/memes/stats`
@@ -413,31 +419,31 @@ data: {"stage":"waiting_tools"}
 - `POST /api/v1/management/memes/{uid}/reanalyze`
 - `POST /api/v1/management/memes/{uid}/reindex`
 
-说明：
-- `GET /api/v1/management/memes` 支持：
-  - `q`：列表关键词过滤
-  - `query_mode`：`keyword` / `semantic` / `hybrid`
-  - `keyword_query`：单独的关键词查询词（可选）
-  - `semantic_query`：单独的语义查询词（可选）
-  - `top_k`：检索候选数；带查询模式时优先用于检索
-  - `enabled`：`true/false`
-  - `animated`：`true/false`
-  - `pinned`：`true/false`
-  - `sort`：`updated_at` / `use_count` / `created_at`
+Notes:
+- `GET /api/v1/management/memes` supports:
+  - `q`: List keyword filter
+  - `query_mode`: `keyword` / `semantic` / `hybrid`
+  - `keyword_query`: Separate keyword query term (optional)
+  - `semantic_query`: Separate semantic query term (optional)
+  - `top_k`: Number of retrieval candidates; prioritized for retrieval when query mode is active
+  - `enabled`: `true/false`
+  - `animated`: `true/false`
+  - `pinned`: `true/false`
+  - `sort`: `updated_at` / `use_count` / `created_at`
   - `page` / `page_size`
-- 管理页的“重跑分析”会重新走两阶段 LLM 管线：
-  1. 判定是否表情包
-  2. 生成纯文本描述与标签
-- 管理页的“重建索引”只重建向量索引，不重新跑判定。
-- 重分析期间可编辑或删除条目；旧结果会在核对编辑修订和记录身份后丢弃，包含旧任务的删除判定。不会覆盖人工修改、恢复已删除条目或影响同 UID 重新入库的记录。分析保留最新使用次数；已开始的记录与索引写入在取消时仍会先完成收尾。
+- "Reanalyze" on the management page re-runs the two-stage LLM pipeline:
+  1. Determine whether the image is a meme
+  2. Generate plain-text description and tags
+- "Reindex" on the management page rebuilds only the vector index without re-running classification.
+- Entries can still be edited or deleted during reanalysis; stale results are discarded after checking the edit revision and record identity, including deletion verdicts from older tasks. This will never overwrite manual edits, resurrect deleted entries, or affect a newly ingested record with the same UID. Analysis preserves the latest usage count; record and index writes that have already started still finish cleanly upon cancellation.
 
-## 7. 适用场景
+## 7. When to Use
 
-推荐使用 Management API 的场景：
+Recommended scenarios for using the Management API:
 
-- 首次部署，`config.toml` 还没补齐
-- 配置损坏，主进程起不来
-- 想远程修改配置、看日志、重启 Bot
-- 想让桌面端 / Android App 共用统一管理入口
+- Initial deployment when `config.toml` has not been completed yet
+- Corrupted configuration preventing the main process from starting
+- Remotely modifying configuration, viewing logs, or restarting the Bot
+- Sharing a unified management entrypoint across desktop and Android Apps
 
-如果你只关心主进程的运行态能力和第三方集成，可以直接看 [Runtime API / OpenAPI 文档](openapi.md)。
+If you only need runtime capabilities of the main process and third-party integrations, see the [Runtime API / OpenAPI Guide](openapi.md).

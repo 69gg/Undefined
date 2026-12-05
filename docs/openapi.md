@@ -1,17 +1,23 @@
-# Runtime API / OpenAPI 指南
+<p align="center">
+  <a href="openapi.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="openapi.zh-CN.md">简体中文</a></sub>
+</p>
 
-本文档说明 Undefined 主进程暴露的 Runtime API（含 OpenAPI 文档），以及 WebUI / App 如何通过 Management API 代理或原生客户端安全调用。
+# Runtime API / OpenAPI Guide
 
-> 职责边界：
+This document describes the Runtime API (including OpenAPI documentation) exposed by the Undefined main process, and how the WebUI / App safely calls it via the Management API proxy or native clients.
+
+> Boundary of responsibilities:
 >
-> - **Management API**：配置、日志、Bot 启停、bootstrap probe、远程管理入口
-> - **Runtime API**：主进程运行态能力（探针、记忆、认知、AI Chat、表情包库）
+> - **Management API**: Configuration, logs, Bot start/stop, bootstrap probes, remote management entrypoint
+> - **Runtime API**: Main process runtime capabilities (probes, memory, cognition, AI Chat, meme library)
 >
-> 如果你想看控制面接口，请同时参考 [Management API 文档](management-api.md)。如果你要接入原生聊天客户端，请参考 [Undefined Chat](undefined-chat.md)。
+> For control-plane endpoints, also refer to the [Management API Documentation](management-api.md). For integrating native chat clients, refer to [Undefined Chat](undefined-chat.md).
 
-## 1. 配置项
+## 1. Configuration
 
-在 `config.toml` 中使用 `[api]`：
+Use `[api]` in `config.toml`:
 
 ```toml
 [api]
@@ -21,7 +27,7 @@ port = 8788
 auth_key = "changeme"
 openapi_enabled = true
 
-# 工具调用 API
+# Tool invocation API
 tool_invoke_enabled = false
 tool_invoke_expose = "tools+toolsets"
 tool_invoke_allowlist = []
@@ -30,18 +36,18 @@ tool_invoke_timeout = 120
 tool_invoke_callback_timeout = 10
 ```
 
-- `enabled`：是否启动 Runtime API。
-- `host` / `port`：监听地址和端口。
-- `auth_key`：API 鉴权密钥（请求头 `X-Undefined-API-Key`）。
-- `openapi_enabled`：是否开放 `/openapi.json`。
-- `tool_invoke_enabled`：是否启用工具调用 API（默认关闭，需显式开启）。
-- `tool_invoke_expose`：暴露的工具范围（`tools` / `toolsets` / `tools+toolsets` / `agents` / `all`）。
-- `tool_invoke_allowlist`：工具白名单（非空时覆盖 `expose` 规则）。
-- `tool_invoke_denylist`：工具黑名单（始终优先）。
-- `tool_invoke_timeout`：单次调用超时（秒）。
-- `tool_invoke_callback_timeout`：回调请求超时（秒）。
+- `enabled`: Whether to start the Runtime API.
+- `host` / `port`: Bind address and port.
+- `auth_key`: API authentication key (request header `X-Undefined-API-Key`).
+- `openapi_enabled`: Whether to expose `/openapi.json`.
+- `tool_invoke_enabled`: Whether to enable the Tool Invocation API (disabled by default; must be explicitly enabled).
+- `tool_invoke_expose`: Scope of exposed tools (`tools` / `toolsets` / `tools+toolsets` / `agents` / `all`).
+- `tool_invoke_allowlist`: Tool allowlist (overrides the `expose` rule when non-empty).
+- `tool_invoke_denylist`: Tool denylist (always takes highest precedence).
+- `tool_invoke_timeout`: Timeout per invocation (seconds).
+- `tool_invoke_callback_timeout`: Timeout for callback requests (seconds).
 
-默认值：
+Defaults:
 
 - `enabled = true`
 - `host = 127.0.0.1`
@@ -55,76 +61,76 @@ tool_invoke_callback_timeout = 10
 - `tool_invoke_timeout = 120`
 - `tool_invoke_callback_timeout = 10`
 
-建议第一时间修改 `auth_key`，不要在公网直接暴露该端口。
+Change `auth_key` immediately and never expose this port directly to the public internet.
 
-## 2. 鉴权规则
+## 2. Authentication Rules
 
-- 除 `/api/v1/naga/*` 及下述使用单文件令牌的 GET／HEAD 下载路由外，所有 `/api/*` 路由都要求请求头：
+- Except for `/api/v1/naga/*` and the single-file-token GET/HEAD download routes described below, all `/api/*` routes require the request header:
 
 ```http
 X-Undefined-API-Key: <your_key>
 ```
 
-- `health` 与 `openapi.json` 不要求该 Header（仅用于探活与文档发现）。
+- `health` and `openapi.json` do not require this header (used only for liveness checks and documentation discovery).
 
-## 3. OpenAPI 文档
+## 3. OpenAPI Specification
 
-- 文档地址：`GET /openapi.json`
-- 若 `openapi_enabled = false`，返回 `404`。
+- Endpoint: `GET /openapi.json`
+- Returns `404` if `openapi_enabled = false`.
 
-示例：
+Example:
 
 ```bash
 curl http://127.0.0.1:8788/openapi.json
 ```
 
-## 4. 主要接口
+## 4. Core Endpoints
 
-### OneBot 临时文件下载
+### OneBot Temporary File Download
 
 ```text
 GET  /api/v1/onebot/files/{file_id}?token=...
 HEAD /api/v1/onebot/files/{file_id}?token=...
 ```
 
-仅 `[onebot].file_send_mode = "url"` 在进程内部登记本地文件时产生下载链接，无公共上传或任意本地路径参数。每个 ID 对应独立随机令牌，权限仅限该文件；`X-Undefined-API-Key` 不能替代此令牌，该令牌也不能调用其他 Runtime API。此路由不借用或扩大 WebChat 附件作用域。
+Download links are generated only when `[onebot].file_send_mode = "url"` registers a local file internally within the process; there is no public upload endpoint or arbitrary local path parameter. Each ID corresponds to an independent random token scoped strictly to that file; `X-Undefined-API-Key` cannot substitute for this token, nor can this token be used to call any other Runtime API. This route does not borrow from or expand the WebChat attachment scope.
 
-支持 GET、HEAD、Range（`206`）和有效期内重复读取。缺少或错误令牌为 `401`，文件不存在或过期为 `404`，无效 Range 为 `416`。链接与独立副本保留 16 分钟，过期拒绝新读取，已有下载结束后删除副本。业务清理源文件及切换发送模式不会提前撤销链接。正常停止清理本实例缓存；启动只回收 `data/cache/onebot_files` 中本模块命名且已过期的遗留缓存。
+Supports GET, HEAD, Range (`206`), and repeated reads within the validity window. Missing or invalid tokens return `401`, missing or expired files return `404`, and invalid Range requests return `416`. Both the link and its isolated copy are retained for 16 minutes; once expired, new reads are rejected and the copy is deleted after any in-progress downloads finish. Cleaning up the source file at the business layer or switching the send mode does not revoke the link early. Graceful shutdown cleans up the current instance's cache; startup only reclaims expired legacy cache files named by this module in `data/cache/onebot_files`.
 
-服务复用 Runtime 实际监听端口。`onebot.file_send_host` 仅用于生成协议端可达的 URL，不能改变绑定地址；绑定仍由 `[api].host` 控制。文件 URL 令牌和 Stream 分块内容不会写入 Bot 请求日志及 Runtime 访问日志，反向代理也应隐藏查询串。
+The service reuses the actual listening port of Runtime. `onebot.file_send_host` is only used to construct a URL reachable by the protocol client and does not change the bind address; binding is still controlled by `[api].host`. File URL tokens and Stream chunk contents are never written to Bot request logs or Runtime access logs, and reverse proxies should also strip or hide query strings.
 
-### 健康检查
+### Health Check
 
 - `GET /health`
 
-返回运行状态、版本和时间戳。
+Returns running status, version, and timestamp.
 
-### 探针
+### Probes
 
-- `GET /api/v1/probes/internal`：进程内部探针。
-- `GET /api/v1/probes/external`：外部依赖探测。
+- `GET /api/v1/probes/internal`: In-process internal probe.
+- `GET /api/v1/probes/external`: External dependency probe.
 
-#### 内部探针响应字段
+#### Internal Probe Response Fields
 
-| 字段 | 类型 | 说明 |
+| Field | Type | Description |
 |---|---|---|
-| `timestamp` | `string` | ISO 时间戳 |
-| `version` | `string` | Undefined 版本号 |
-| `python` | `string` | Python 版本（如 `3.12.4`） |
-| `platform` | `string` | 操作系统（如 `Linux`） |
-| `uptime_seconds` | `float` | 进程运行时长（秒） |
-| `onebot` | `object` | OneBot 连接状态（`connected`、`running`、`ws_url` 等） |
-| `queues` | `object` | 请求队列快照（`processor_count`、`inflight_count`、`totals` 按优先级分布；lane 包含 `superadmin`、`group_superadmin`、`private`、`group_mention`、`group_normal`、`background`，`retry` 表示各 lane 中待执行的 LLM 重试请求数） |
-| `message_batcher` | `object` | 消息合并器快照（`config` 含 `enabled`/`window_seconds`/`pre_send_seconds`/`speculative_enabled`/`strategy`/`max_window_seconds`/`max_messages_per_batch`/`group_enabled`/`private_enabled`/`allow_cancel_after_send`/`shutdown`；`pending_buckets` 当前缓冲桶数；`buckets[]` 列出每个桶的 `scope`/`sender_id`/`count`/`elapsed_seconds`/`phase`（`typing`/`speculating`/`finalizing`）/`has_inflight`/`has_speculative_dispatch`） |
-| `memory` | `object` | 长期记忆（`count`：条数） |
-| `cognitive` | `object` | 认知服务（`enabled`、`queue`） |
-| `scheduler` | `object` | 自动化摘要（`available`、`count`、`running`；与 `automations` 相同） |
-| `automations` | `object` | 与 `scheduler` 相同的自动化摘要 |
-| `api` | `object` | Runtime API 配置（`enabled`、`host`、`port`、`openapi_enabled`） |
-| `skills` | `object` | 技能统计，包含 `tools`、`toolsets`、`agents`、`pipelines`、`commands`、`anthropic_skills` 子对象 |
-| `models` | `object` | 模型配置；生成模型包含 `model_name`、脱敏 `api_url`、canonical `api_mode`（`openai.chat_completions` / `openai.responses` / `anthropic.messages`）、`thinking_enabled`、`thinking_param_enabled`、`thinking_tool_call_compat`、`reasoning_content_replay`、`system_prompt_as_user`、`responses_tool_choice_compat`、`responses_force_stateless_replay`、`prompt_cache_enabled`、`reasoning_enabled`、`reasoning_effort` |
+| `timestamp` | `string` | ISO timestamp |
+| `version` | `string` | Undefined version |
+| `python` | `string` | Python version (e.g., `3.12.4`) |
+| `platform` | `string` | Operating system (e.g., `Linux`) |
+| `uptime_seconds` | `float` | Process uptime (seconds) |
+| `onebot` | `object` | OneBot connection status (`connected`, `running`, `ws_url`, etc.) |
+| `queues` | `object` | Request queue snapshot (`processor_count`, `inflight_count`, `totals` breakdown by priority; lanes include `superadmin`, `group_superadmin`, `private`, `group_mention`, `group_normal`, `background`, and `retry` indicates pending LLM retry requests in each lane) |
+| `message_batcher` | `object` | Message batcher snapshot (`config` includes `enabled`/`window_seconds`/`pre_send_seconds`/`speculative_enabled`/`strategy`/`max_window_seconds`/`max_messages_per_batch`/`group_enabled`/`private_enabled`/`allow_cancel_after_send`/`shutdown`; `pending_buckets` is the current number of buffered buckets; `buckets[]` lists `scope`/`sender_id`/`count`/`elapsed_seconds`/`phase` (`typing`/`speculating`/`finalizing`)/`has_inflight`/`has_speculative_dispatch` for each bucket) |
+| `memory` | `object` | Long-term memory (`count`: number of entries) |
+| `cognitive` | `object` | Cognitive service (`enabled`, `queue`) |
+| `scheduler` | `object` | Automations summary (`available`, `count`, `running`; identical to `automations`) |
+| `automations` | `object` | Automations summary identical to `scheduler` |
+| `api` | `object` | Runtime API configuration (`enabled`, `host`, `port`, `openapi_enabled`) |
+| `skills` | `object` | Skill statistics containing `tools`, `toolsets`, `agents`, `pipelines`, `commands`, and `anthropic_skills` sub-objects |
+| `models` | `object` | Model configurations; generative models include `model_name`, redacted `api_url`, canonical `api_mode` (`openai.chat_completions` / `openai.responses` / `anthropic.messages`), `thinking_enabled`, `thinking_param_enabled`, `thinking_tool_call_compat`, `reasoning_content_replay`, `system_prompt_as_user`, `responses_tool_choice_compat`, `responses_force_stateless_replay`, `prompt_cache_enabled`, `reasoning_enabled`, and `reasoning_effort` |
 
-`skills` 下各分类均提供轻量摘要：`tools` 是当前可调用工具总表，`toolsets` 单独拆出 `skills/toolsets/` 下的工具集工具，`agents` 对应 `skills/agents/`，`pipelines` 对应 `skills/pipelines/`，`commands` 对应 `skills/commands/`，`anthropic_skills` 对应全局 Anthropic Skills。常规注册表子对象结构：
+Each category under `skills` provides a lightweight summary: `tools` is the master table of currently callable tools, `toolsets` breaks out toolset tools under `skills/toolsets/`, `agents` corresponds to `skills/agents/`, `pipelines` corresponds to `skills/pipelines/`, `commands` corresponds to `skills/commands/`, and `anthropic_skills` corresponds to global Anthropic Skills. Standard registry sub-object structure:
 
 ```json
 {
@@ -136,9 +142,9 @@ HEAD /api/v1/onebot/files/{file_id}?token=...
 }
 ```
 
-`toolsets` 额外包含 `categories[]`，用于按工具集类别汇总；`commands` 额外包含 `aliases` 与 `subcommands` 总数；`pipelines` 额外包含 `hot_reload`，用于观察管线热重载 watcher 是否正在运行。
+`toolsets` additionally includes `categories[]` for grouping by toolset category; `commands` additionally includes total counts of `aliases` and `subcommands`; `pipelines` additionally includes `hot_reload` to observe whether the pipeline hot-reload watcher is running.
 
-`models` 子对象结构（URL 经脱敏处理，仅保留 scheme + host；embedding/rerank 仅返回 `model_name` 与 `api_url`）：
+`models` sub-object structure (URLs are redacted to preserve only scheme + host; embedding/rerank models return only `model_name` and `api_url`):
 
 ```json
 {
@@ -160,62 +166,62 @@ HEAD /api/v1/onebot/files/{file_id}?token=...
 }
 ```
 
-说明：`thinking_param_enabled` 默认开启，只控制由 `thinking_enabled` 自动生成的顶层 `thinking`，不影响 effort 或调用方显式覆盖。`reasoning_content_replay` 默认开启；关闭后不会向上游发送明文、summary、签名或加密推理材料。`responses_tool_choice_compat` 与 `responses_force_stateless_replay` 通常保持 `false`，仅在 `openai.responses` 兼容网关不支持官方对象型工具选择或状态续轮时尝试开启。
+Note: `thinking_param_enabled` is enabled by default and only controls the top-level `thinking` parameter automatically generated from `thinking_enabled`; it does not affect effort or explicit caller overrides. `reasoning_content_replay` is enabled by default; when disabled, plaintext, summary, signature, or encrypted reasoning material is not sent upstream. `responses_tool_choice_compat` and `responses_force_stateless_replay` are normally kept `false` and should only be enabled when an `openai.responses`-compatible gateway does not support official object-form `tool_choice` or stateful turn continuation.
 
-#### 外部探针响应字段
+#### External Probe Response Fields
 
-| 字段 | 类型 | 说明 |
+| Field | Type | Description |
 |---|---|---|
-| `ok` | `bool` | 是否所有探针结果都返回 `status=ok` |
-| `timestamp` | `string` | ISO 时间戳 |
-| `results` | `array` | 各端点检测结果列表 |
+| `ok` | `bool` | Whether all probe results returned `status=ok` |
+| `timestamp` | `string` | ISO timestamp |
+| `results` | `array` | List of check results per endpoint |
 
-单个检测结果：
+Individual check result:
 
-| 字段 | 类型 | 说明 |
+| Field | Type | Description |
 |---|---|---|
-| `name` | `string` | 端点名称（如 `chat_model`、`onebot_ws`） |
+| `name` | `string` | Endpoint name (e.g., `chat_model`, `onebot_ws`) |
 | `status` | `string` | `ok` / `error` / `skipped` |
-| `model_name` | `string` | 关联的模型名称（HTTP 端点） |
-| `url` | `string` | 脱敏后的探测 URL（HTTP 端点） |
-| `http_status` | `int` | HTTP 响应状态码（仅 `ok` 时） |
-| `latency_ms` | `float` | 响应延迟（毫秒，仅 `ok` 时） |
-| `error` | `string` | 错误信息（仅 `error` 时） |
-| `reason` | `string` | 跳过原因（仅 `skipped` 时，例如 `empty_url`） |
-| `host` / `port` | `string` / `int` | WebSocket 端点的主机与端口 |
+| `model_name` | `string` | Associated model name (HTTP endpoints) |
+| `url` | `string` | Redacted probe URL (HTTP endpoints) |
+| `http_status` | `int` | HTTP response status code (only when `ok`) |
+| `latency_ms` | `float` | Response latency in milliseconds (only when `ok`) |
+| `error` | `string` | Error message (only when `error`) |
+| `reason` | `string` | Skip reason (only when `skipped`, e.g., `empty_url`) |
+| `host` / `port` | `string` / `int` | Host and port for WebSocket endpoints |
 
-说明：这里的 HTTP 探针是“可达性/连通性探测”。只要拿到 HTTP 响应就会记为 `status=ok`，真实业务状态应结合 `http_status` 一起解读。
-当 Naga 集成未启用时，`naga_model` 会以 `status=skipped`、`reason=naga_integration_disabled` 出现在结果中。
+Note: HTTP probes here are "reachability/connectivity probes." As long as an HTTP response is received, it is recorded as `status=ok`; the actual service health should be interpreted together with `http_status`.
+When Naga integration is disabled, `naga_model` appears in the results with `status=skipped` and `reason=naga_integration_disabled`.
 
-### 长期记忆
+### Long-Term Memory
 
 - `GET /api/v1/memory`
-- 查询参数：
-  - `q`：关键字过滤（可选）
-  - `top_k`：返回条数上限（可选，正整数）
-  - `time_from` / `time_to`：ISO 时间范围过滤（可选）
+- Query parameters:
+  - `q`: Keyword filter (optional)
+  - `top_k`: Maximum number of entries to return (optional, positive integer)
+  - `time_from` / `time_to`: ISO time-range filter (optional)
 
-- `POST /api/v1/memory`：用 `{"fact":"..."}` 创建记忆，成功返回 `201`；重复内容返回已提交记录的 UUID。
-- `PATCH /api/v1/memory/{uuid}`：用 `{"fact":"..."}` 更新记忆，成功返回 `200`。
-- `DELETE /api/v1/memory/{uuid}`：删除记忆，成功返回 `200`；不存在的 UUID 返回 `404`。
+- `POST /api/v1/memory`: Create a memory with `{"fact":"..."}`. Returns `201` on success; duplicate content returns the UUID of the already-committed record.
+- `PATCH /api/v1/memory/{uuid}`: Update a memory with `{"fact":"..."}`. Returns `200` on success.
+- `DELETE /api/v1/memory/{uuid}`: Delete a memory. Returns `200` on success; nonexistent UUID returns `404`.
 
-增删改先串行原子落盘，再发布内存状态；持久化失败返回 `500` 并保留原记录，故障修复后可重试。等待提交锁时取消不会产生修改，实际写入开始后取消会先等待文件与内存提交完成。存储格式保持兼容。
+Create, update, and delete operations serialize and persist atomically to disk first before publishing the in-memory state; persistence failures return `500` and preserve the original record so the caller can retry once the fault is resolved. Cancelling while waiting for the commit lock makes no changes; cancelling after the actual write has begun waits for both the file and in-memory commits to finish. The storage format remains backward-compatible.
 
-时间筛选接受带 `Z`、明确 UTC 偏移或无时区的 ISO 时间。无时区查询与旧记录中的无时区 `created_at` 均按 Bot 所在系统的本地时区解释（采用该日期的时区偏移），转换到 UTC 后比较；带偏移的时间按其实际时刻比较。上下界均包含在结果中；开始晚于结束时自动交换上下界。无效查询时间返回 `400`，无法解析创建时间的记录在启用时间筛选时跳过。响应中的 `created_at` 保留原始存储字符串。
+Time filtering accepts ISO timestamps with `Z`, explicit UTC offsets, or no timezone. Timezone-naive query timestamps and naive `created_at` values in legacy records are both interpreted in the Bot host system's local timezone (using the offset on that date) and converted to UTC before comparison; offset-aware timestamps are compared at their actual instant. Both bounds are inclusive; if start is later than end, the bounds are swapped automatically. Invalid query timestamps return `400`, and records with unparseable creation timestamps are skipped when time filtering is active. `created_at` in responses preserves the original stored string.
 
-### 表情包库
+### Meme Library
 
 - `GET /api/v1/memes`
-  - 查询参数：
-    - `q`：通用查询词或列表关键词过滤（可选）
-    - `query_mode`：`keyword` / `semantic` / `hybrid`
-    - `keyword_query`：单独的关键词查询词（可选）
-    - `semantic_query`：单独的语义查询词（可选）
-    - `top_k`：检索候选数；带查询词时优先用于检索
-    - `enabled`：`true/false`（可选）
-    - `animated`：`true/false`（可选）
-    - `pinned`：`true/false`（可选）
-    - `sort`：`updated_at` / `use_count` / `created_at`
+  - Query parameters:
+    - `q`: General query term or list keyword filter (optional)
+    - `query_mode`: `keyword` / `semantic` / `hybrid`
+    - `keyword_query`: Separate keyword query term (optional)
+    - `semantic_query`: Separate semantic query term (optional)
+    - `top_k`: Number of retrieval candidates; prioritized for retrieval when query terms are provided
+    - `enabled`: `true/false` (optional)
+    - `animated`: `true/false` (optional)
+    - `pinned`: `true/false` (optional)
+    - `sort`: `updated_at` / `use_count` / `created_at`
     - `page` / `page_size`
 - `GET /api/v1/memes/stats`
 - `GET /api/v1/memes/{uid}`
@@ -226,14 +232,14 @@ HEAD /api/v1/onebot/files/{file_id}?token=...
 - `POST /api/v1/memes/{uid}/reanalyze`
 - `POST /api/v1/memes/{uid}/reindex`
 
-说明：
-- 表情包库条目使用统一图片 `uid`，与普通图片 `<attachment uid="..."/>` 语义一致。
-- 入库文本和向量索引只使用纯文本 `description + tags + aliases`，不依赖 OCR。
-- 后台重跑分析使用两阶段 LLM 管线：先判定，再描述。
-- 重分析期间可继续编辑或删除条目；提交结果时会核对编辑修订和记录身份，丢弃过期结果，包括旧任务的“不属于表情包”删除判定。旧分析不会覆盖人工修改、恢复已删除条目或影响同 UID 重新入库的记录。
-- 发送产生的使用次数不使分析失效；分析只更新生成字段并保留最新计数。最终记录与向量写入按内容串行收尾，取消会等待已开始的写入完成。GIF 多帧重分析的临时文件按任务独立清理。
+Notes:
+- Meme library entries use unified image `uid`s, consistent with regular image `<attachment uid="..."/>` semantics.
+- Ingestion text and vector indexing use only plain-text `description + tags + aliases`, without relying on OCR.
+- Background reanalysis uses a two-stage LLM pipeline: classify first, then describe.
+- Entries can still be edited or deleted during reanalysis; before committing results, edit revision and record identity are checked and stale results are discarded, including "not a meme" deletion verdicts from older tasks. Old analyses will never overwrite manual edits, resurrect deleted entries, or affect a newly ingested record with the same UID.
+- Usage counts incremented by sending memes do not invalidate an analysis; the analysis updates only generated fields and preserves the latest count. Final record and vector writes finalize serially per entry, and cancellation waits for any started writes to complete. Temporary files from multi-frame GIF reanalysis are cleaned up independently per task.
 
-### 自动化
+### Automations
 
 - `GET /api/v1/automations/catalog`
 - `POST /api/v1/automations/validate`
@@ -243,7 +249,7 @@ HEAD /api/v1/onebot/files/{file_id}?token=...
 - `PATCH /api/v1/automations/{task_id}`
 - `DELETE /api/v1/automations/{task_id}`
 
-`GET /api/v1/automations` 返回：
+`GET /api/v1/automations` returns:
 
 ```json
 {
@@ -269,7 +275,7 @@ HEAD /api/v1/onebot/files/{file_id}?token=...
 }
 ```
 
-创建短命令或全图均可；`PATCH` 只提交需要修改的字段，也可用 `patch_nodes` 改单个节点。短命令示例：
+Either shorthand creation or a full graph may be submitted; `PATCH` submits only the fields to modify, or can use `patch_nodes` to update individual nodes. Shorthand example:
 
 ```json
 {
@@ -282,85 +288,85 @@ HEAD /api/v1/onebot/files/{file_id}?token=...
 }
 ```
 
-- 新建 ID 只允许字母、数字、`_`、`.`、`:`、`-`，最长 96 字符。
-- `POST /api/v1/automations/validate` 校验全图但不保存，返回 `{ "ok": true, "issues": [{ "path": "start.channels", "message": "..." }] }`。校验覆盖五段 cron、补零 `HH:MM`、ISO datetime、clock 窗口、正整数 `max_executions`、节点 ID / 运行必填项、分支 option/case 出边和 start 可达性；创建、更新及重新启用使用相同规则，非法配置返回 400，不会创建 APScheduler job。显式提交 `nodes: []` 会作为空图拒绝，不会扩展为默认短命令。
-- catalog 额外返回 `node_type_meta`、`tools` / `toolsets` / `agents` 名称列表，供画布节点盘与检查器下拉使用。
-- 工具与 `llm.*` 节点支持 `store_output`（默认 true）和 `output_var`；开启后下游可用 `{{名称}}` 读取该节点输出。
-- `llm.blank` / `llm.agent` / `llm.main` 支持 `extract_vars`（`[{ "name", "description" }]`），注入 `extract_<名称>` 工具供模型写入额外变量。`branch.llm` 不支持。
-- `consume_ai_loop=false` 时事件工作流后台执行，不拦截也不等待主 AI。
-- 普通消息工作流可使用 `trigger.message_id` / `message_ids` / `attachments` / `message_content` / `reply_context` / `queue_lane` / `batch_scope` / `batched_count` / `current_input_is_batched`；它们表示进入 MessageBatcher 前的当前单条消息。
-- `PATCH {"enabled": false}` 会移除时间 job 并令 `next_run_time=null`；重新启用时先校验再恢复 job。
-- PATCH 可用 `max_executions: null` / `cooldown_seconds: null` 清除已有限制；显式提交 `address` 会在完整 payload 或 `merge` 合并后丢弃旧 `target_id` / `target_type`，再由规范地址重新计算兼容字段；提交 `address: null` 可清空目标。
-- 任务可带 `ui`（节点坐标、缩放、平移），运行时忽略该字段。
-- `address` 推荐规范投递地址：`qq:<QQ号>`、`group:<群号>` 或 `wechat:<逻辑QQ号>`。
-- 所有 `/api/v1/automations*` 路由都遵循 Runtime API 的 `X-Undefined-API-Key` 鉴权。
-- 旧 `scheduled_tasks.json` 只在启动且尚无 `automations.json` 时一次性转为新格式；不删除旧文件、不双写。
+- New IDs allow only letters, digits, `_`, `.`, `:`, and `-`, up to 96 characters.
+- `POST /api/v1/automations/validate` validates the full graph without saving, returning `{ "ok": true, "issues": [{ "path": "start.channels", "message": "..." }] }`. Validation covers 5-field cron expressions, zero-padded `HH:MM`, ISO datetimes, clock windows, positive integer `max_executions`, node IDs / runtime required fields, branch option/case outgoing edges, and reachability from `start`. Creation, updates, and re-enabling use the same rules; invalid configurations return `400` and do not create an APScheduler job. Explicitly submitting `nodes: []` is rejected as an empty graph and is not expanded into the default shorthand.
+- `catalog` additionally returns `node_type_meta` and lists of `tools` / `toolsets` / `agents` names for canvas node palettes and inspector dropdowns.
+- Tool and `llm.*` nodes support `store_output` (default `true`) and `output_var`; when enabled, downstream nodes can read that node's output via `{{name}}`.
+- `llm.blank` / `llm.agent` / `llm.main` support `extract_vars` (`[{ "name", "description" }]`), injecting an `extract_<name>` tool for the model to write extra variables. `branch.llm` does not support this.
+- When `consume_ai_loop=false`, event workflows execute in the background without blocking or waiting for the main AI.
+- Normal message workflows can use `trigger.message_id` / `message_ids` / `attachments` / `message_content` / `reply_context` / `queue_lane` / `batch_scope` / `batched_count` / `current_input_is_batched`; these represent the single current message prior to entering `MessageBatcher`.
+- `PATCH {"enabled": false}` removes the scheduled job and sets `next_run_time=null`; re-enabling validates first before restoring the job.
+- `PATCH` can use `max_executions: null` / `cooldown_seconds: null` to clear existing limits; explicitly submitting `address` discards old `target_id` / `target_type` after full-payload or `merge` merging and recomputes compatibility fields from the canonical address; submitting `address: null` clears the target.
+- Tasks may include `ui` (node coordinates, zoom, pan), which is ignored at runtime.
+- Canonical delivery addresses are recommended for `address`: `qq:<QQ_ID>`, `group:<GROUP_ID>`, or `wechat:<LOGICAL_QQ_ID>`.
+- All `/api/v1/automations*` routes use Runtime API `X-Undefined-API-Key` authentication.
+- Legacy `scheduled_tasks.json` is converted once to the new format only on startup when `automations.json` does not yet exist; the old file is neither deleted nor dual-written.
 
-### chiliarch 原生渠道
+### chiliarch Native Channel
 
-- `GET /api/v1/chiliarch/status`：本地渠道状态、普通用户身份、运行容量和活动会话数。
-- 沿用 `X-Undefined-API-Key` Runtime 鉴权；不返回配对凭证或私有 state 内容。
-- `mailbox_ready` 表示本地收件箱就绪，`transport_attempt` 表示当前尝试的传输，均不保证平台网络在线。
-- `supports_task_workdir` 始终为 `false`。渠道自身不依赖 `api.enabled`，本接口需要 Runtime API 开启。
+- `GET /api/v1/chiliarch/status`: Local channel status, regular user identity, runtime capacity, and active session count.
+- Uses standard `X-Undefined-API-Key` Runtime authentication; does not return pairing credentials or private state contents.
+- `mailbox_ready` indicates the local mailbox is ready, and `transport_attempt` indicates the currently attempted transport; neither guarantees platform network connectivity.
+- `supports_task_workdir` is always `false`. The channel itself does not depend on `api.enabled`, whereas this endpoint requires Runtime API to be enabled.
 
-安装、配对及原生工具见 [chiliarch 接入](chiliarch.md)。
+For installation, pairing, and native tools, see [chiliarch Integration](chiliarch.md).
 
-### 微信 ClawBot / iLink
+### WeChat ClawBot / iLink
 
-- `GET /api/v1/weixin`：服务、帐号连接状态和媒体能力。
-- `POST /api/v1/weixin/login`：创建二维码登录会话。Body 为 `{"alias":"primary","qq_id":12345678}`；管理员身份首次提交返回 `409`、警告与 `confirmation_token`，第二次提交同一参数及 token 后继续。
-- `GET /api/v1/weixin/login/{session_id}`：查询扫码、验证码、确认或过期状态。
-- `GET /api/v1/weixin/login/{session_id}/qr.png`：二维码 PNG，响应禁止缓存。
-- `POST /api/v1/weixin/login/{session_id}/refresh`：刷新二维码。
-- `POST /api/v1/weixin/login/{session_id}/verify`：提交 `{"code":"123456"}`。
-- `DELETE /api/v1/weixin/login/{session_id}`：取消未完成的登录会话。
-- `PATCH /api/v1/weixin/accounts/{alias}`：提交 `{"enabled":false}` 启停帐号，或提交 `{"qq_id":12345678}` 改绑逻辑身份；高权限改绑同样要求二次确认。
-- `DELETE /api/v1/weixin/accounts/{alias}`：停止帐号并删除本地绑定凭据。
-- `GET /api/v1/weixin/pending` / `DELETE /api/v1/weixin/pending/{record_id}`：查看或忽略未知来源隔离记录。
-- `GET /api/v1/weixin/audit?limit=100`：读取最近帐号管理审计。
+- `GET /api/v1/weixin`: Service status, account connection states, and media capabilities.
+- `POST /api/v1/weixin/login`: Create a QR code login session. Body is `{"alias":"primary","qq_id":12345678}`; first submission with an administrator identity returns `409`, a warning, and a `confirmation_token`, and resubmitting the same parameters together with the token proceeds.
+- `GET /api/v1/weixin/login/{session_id}`: Poll scan, verification code, confirmation, or expiration status.
+- `GET /api/v1/weixin/login/{session_id}/qr.png`: QR code PNG with no-cache response headers.
+- `POST /api/v1/weixin/login/{session_id}/refresh`: Refresh the QR code.
+- `POST /api/v1/weixin/login/{session_id}/verify`: Submit `{"code":"123456"}`.
+- `DELETE /api/v1/weixin/login/{session_id}`: Cancel an incomplete login session.
+- `PATCH /api/v1/weixin/accounts/{alias}`: Submit `{"enabled":false}` to enable/disable an account, or `{"qq_id":12345678}` to rebind its logical identity; rebinding to a high-privilege identity likewise requires secondary confirmation.
+- `DELETE /api/v1/weixin/accounts/{alias}`: Stop the account and delete local binding credentials.
+- `GET /api/v1/weixin/pending` / `DELETE /api/v1/weixin/pending/{record_id}`: View or dismiss unknown-source quarantine records.
+- `GET /api/v1/weixin/audit?limit=100`: Read recent account management audit entries.
 
-公开响应不会返回 iLink token、account ID、peer ID 或二维码原始载荷。所有端点都遵循 Runtime API Key 鉴权；WebUI 使用 Management 代理。身份映射、安全边界和媒体限制见 [微信 iLink 接入](wechat-ilink.md)。
+Public responses never return the iLink token, account ID, peer ID, or raw QR code payload. All endpoints follow Runtime API Key authentication; the WebUI uses the Management proxy. For identity mapping, security boundaries, and media limits, see [WeChat iLink Integration](wechat-ilink.md).
 
-### 认知记忆检索 / 侧写
+### Cognitive Memory Search / Profiles
 
 - `GET /api/v1/cognitive/events?q=...`
-  - 额外支持：`target_user_id`、`target_group_id`、`sender_id`、`request_type`、`top_k`、`time_from`、`time_to`
+  - Additional supported parameters: `target_user_id`, `target_group_id`, `sender_id`, `request_type`, `top_k`, `time_from`, `time_to`
 - `GET /api/v1/cognitive/profiles?q=...`
-  - 额外支持：`entity_type`、`top_k`
+  - Additional supported parameters: `entity_type`, `top_k`
 - `GET /api/v1/cognitive/profile/{entity_type}/{entity_id}`
 
-说明：这些接口仅在 `cognitive.enabled = true` 时可用，否则返回错误。
+Note: These endpoints are only available when `cognitive.enabled = true`; otherwise an error is returned.
 
-### 斜杠命令元数据
+### Slash Command Metadata
 
 - `GET /api/v1/commands`
 - `GET /api/v1/commands/{command_name}`
 
-查询参数：
+Query parameters:
 
-- `scope`：`webui` / `private` / `group`，默认 `webui`。`webui` 会按 WebChat 虚拟私聊的实际执行路径过滤：身份仍是 `system#42`，权限主体使用配置中的 `superadmin_qq`。
-- `q`：按命令名、别名、描述、用法和子命令过滤（可选）。
-- `include_hidden`：是否包含 `show_in_help=false` 的命令，默认 `false`。
-- `include_unavailable`：是否返回当前 scope / 权限下不可用的命令，并在 `unavailable_reason` 标明原因，默认 `false`。
-- `sender_id` / `user_id` / `group_id`：当 `scope=private` 或 `scope=group` 时可指定用于权限和可见性策略判断的身份。
+- `scope`: `webui` / `private` / `group`, defaults to `webui`. `webui` filters according to the actual execution path of WebChat virtual private chat: the identity remains `system#42`, while the permission subject uses `superadmin_qq` from the configuration.
+- `q`: Filter by command name, alias, description, usage, and subcommands (optional).
+- `include_hidden`: Whether to include commands with `show_in_help=false`, defaults to `false`.
+- `include_unavailable`: Whether to return commands unavailable under the current scope/permission, annotating the reason in `unavailable_reason`; defaults to `false`.
+- `sender_id` / `user_id` / `group_id`: When `scope=private` or `scope=group`, optionally specifies the identity used for permission and visibility policy evaluation.
 
-响应包含 `commands[]`。命令项提供 `name`、`trigger`、`description`、`usage`、`example`、`permission`、`allow_in_private`、`aliases`、`alias_triggers`、`subcommands[]`、`inference`、`available` 和 `unavailable_reason`；子命令项提供 `name`、`trigger`、`description`、`args`、`usage`、`permission`、`allow_in_private`、`available` 和 `unavailable_reason`。WebUI 的 `/` 补全面板使用 `GET /api/v1/commands?scope=webui`，因此展示结果与 WebChat 实际命令分发保持一致。
+The response contains `commands[]`. Command entries provide `name`, `trigger`, `description`, `usage`, `example`, `permission`, `allow_in_private`, `aliases`, `alias_triggers`, `subcommands[]`, `inference`, `available`, and `unavailable_reason`; subcommand entries provide `name`, `trigger`, `description`, `args`, `usage`, `permission`, `allow_in_private`, `available`, and `unavailable_reason`. The WebUI `/` autocomplete palette uses `GET /api/v1/commands?scope=webui`, ensuring displayed entries match actual WebChat command dispatch.
 
-### WebUI AI Chat 导览
+### WebUI AI Chat Guide
 
-- [WebUI AI Chat（特殊私聊）](#webui-ai-chat特殊私聊)
+- [WebUI AI Chat (Special Private Chat)](#webui-ai-chat-special-private-chat)
 - [Event types](#event-types)
 - [WebUI AI Chat Conversations](#webui-ai-chat-conversations)
-- [WebUI AI Chat 历史记录](#webui-ai-chat-历史记录)
+- [WebUI AI Chat History](#webui-ai-chat-history)
 - [WebUI AI Chat Jobs](#webui-ai-chat-jobs)
 - [Schemas / Appendix](#schemas--appendix)
 
-Undefined Chat 使用同一组 Runtime Chat 端点作为权威合同。客户端可以直接访问 Runtime API，并由 Tauri 负责 API Key 注入、安全存储、SSE 订阅、JSON fallback、上传下载和 HTML 预览隔离；不能把本地草稿或前端缓存视为会话/历史真源。
+Undefined Chat uses the exact same set of Runtime Chat endpoints as its authoritative contract. Clients can access the Runtime API directly, with Tauri handling API Key injection, secure storage, SSE subscription, JSON fallback, uploads/downloads, and HTML preview isolation; local drafts or frontend caches must never be treated as the source of truth for conversations or history.
 
-### WebUI AI Chat（特殊私聊）
+### WebUI AI Chat (Special Private Chat)
 
 - `POST /api/v1/chat`
-- Body：
+- Body:
 
 ```json
 {
@@ -370,60 +376,60 @@ Undefined Chat 使用同一组 Runtime Chat 端点作为权威合同。客户端
 }
 ```
 
-- `stream = false` 返回同步 JSON，但后端同样会创建 WebChat job 并等待其完成；同一会话运行中或收尾落盘时再次发送会返回 `409`，不同会话可以并发运行。
-- 当 `stream = true` 时，Runtime 会创建 WebChat job 并通过旧接口返回 SSE；WebUI 默认使用 job 查询接口续接事件。
-- `conversation_id` 可选；不传时使用兼容默认会话 `legacy-system-42`，传入不存在的会话 ID 时返回 `404`。
+- `stream = false` returns synchronous JSON, but the backend still creates a WebChat job and waits for its completion; sending again while the same conversation is running or finalizing history to disk returns `409`, while different conversations can run concurrently.
+- When `stream = true`, Runtime creates a WebChat job and streams SSE over the legacy endpoint; the WebUI uses the job query endpoints by default to resume events.
+- `conversation_id` is optional; when omitted, the compatibility default conversation `legacy-system-42` is used, and passing a nonexistent conversation ID returns `404`.
 #### Event types
 
-- `meta`：会话元信息。
-- `stage`：顶层 AI 当前处理阶段，用于 WebUI 在 `AI` 标签后实时显示状态和总已用时；payload 形如 `{"job_id":"...","stage":"waiting_model","elapsed_ms":1234,"detail":"..."}`。
-- `agent_stage`：某个 Agent 内部当前阶段，payload 包含 `webchat_call_id`、`stage`、`stage_elapsed_ms`、`elapsed_ms`、`agent_name`。运行中查询可能返回 `transient=true` 的当前快照；这类快照不写入历史。
-- `tool_start` / `tool_end`：工具开始与结束。
-- `agent_start` / `agent_end`：Agent 调用开始与结束。
-- `requires_action`：预留给未来 Human-in-the-loop 授权、补充参数或确认动作；payload 会做敏感字段遮蔽，并保留在 job events 与 history `webchat.events` 中。
-- `message`：AI/命令最终输出片段。
-- `done`：最终汇总（与非流式 JSON 结构一致）。
-- `error`：任务失败或取消。
+- `meta`: Session metadata.
+- `stage`: Current top-level AI processing stage, used by the WebUI to display real-time status and total elapsed time next to the `AI` badge; payload has the form `{"job_id":"...","stage":"waiting_model","elapsed_ms":1234,"detail":"..."}`.
+- `agent_stage`: Current internal stage of a specific Agent; payload includes `webchat_call_id`, `stage`, `stage_elapsed_ms`, `elapsed_ms`, and `agent_name`. In-flight queries may return a current snapshot with `transient=true`; such snapshots are not written to history.
+- `tool_start` / `tool_end`: Tool execution start and end.
+- `agent_start` / `agent_end`: Agent invocation start and end.
+- `requires_action`: Reserved for future Human-in-the-loop authorization, parameter supplementation, or confirmation actions; sensitive fields in the payload are masked, and the payload is preserved in job events and history `webchat.events`.
+- `message`: Final AI/command output segment.
+- `done`: Final summary (identical in structure to the non-streaming JSON response).
+- `error`: Job failure or cancellation.
 
 #### Lifecycle / Display Conventions
 
-- WebChat 不发布模型 token 级文本增量，也不发布工具参数增量；正文以 `message` 事件展示，工具只按生命周期事件展示。
-- `stage`、`agent_stage`、`webchat.calls`、`webchat.timeline`、`current_tool_calls` 和 `duration_ms` 是 display-only 展示元数据，不作为 AI-context 注入后续对话。
-- 工具结束事件 payload 会尽量带 `duration_ms`。运行中的 job 快照会在 `current_tool_calls` 返回仍在执行的工具 / Agent 及其后端计算的 `duration_ms`。
-- Job 快照的 `current_timeline` 包含截至 `last_seq` 的完整展示时间线（正文、已结束和运行中的调用及 Agent 内嵌时间线），客户端接受快照后从该序号续接事件。只有 SSE/JSON 增量事件重放缓冲保留最近 1000 条，完整展示快照与历史不会因此截掉早期正文。
-- WebUI 每 0.5 秒查询一次；查询间隙只用本地时间临时递增显示，下一次查询后以 Runtime 返回值校准。
-- 并发工具按实际完成时间发布结束事件，LLM tool message 回填仍保持模型要求的原始顺序。
-- 工具 / Agent 事件 payload 由后端补齐调用链字段：`webchat_call_id`、`parent_webchat_call_id`、`depth`、`agent_path`。
-- 工具 / Agent 事件 payload 由后端补齐 `status`，取值通常为 `running`、`done`、`error`、`cancelled`。如果 job 失败或取消时仍有未闭合调用，历史 metadata 会在统一落盘阶段补齐失败 / 取消终态。
-- WebUI 展开工具 / Agent 调用块时，会按输入 / 输出分区展示由 Runtime 生成的 `arguments_preview` 和 `result_preview`。预览会递归遮蔽常见敏感字段并按长度截断；预览不是权限边界，工具实现仍应避免把完整凭证写入结果正文。
-- 工具事件 payload 可能带 `ui_hint`：`webchat_private_send` 表示同一 WebChat 私聊回复已通过 `message` 事件展示；`webchat_end` 表示 `end` 成功结束，工具块可隐藏重复的成功结果。
+- WebChat does not emit model token-level text deltas or tool argument deltas; message body text is displayed via `message` events, and tools are displayed strictly via lifecycle events.
+- `stage`, `agent_stage`, `webchat.calls`, `webchat.timeline`, `current_tool_calls`, and `duration_ms` are display-only metadata and are not injected as AI-context into subsequent turns.
+- Tool end event payloads include `duration_ms` whenever available. In-flight job snapshots return still-running tools / Agents and their backend-computed `duration_ms` in `current_tool_calls`.
+- A job snapshot's `current_timeline` contains the complete display timeline up to `last_seq` (message bodies, completed and running calls, and embedded Agent timelines); after accepting the snapshot, the client resumes events from that sequence number. Only the SSE/JSON incremental event replay buffer is capped at the latest 1,000 items—full display snapshots and history do not truncate earlier content because of it.
+- The WebUI polls every 0.5 seconds; between polls, local time is temporarily incremented for display and recalibrated against the Runtime value on the next poll.
+- Concurrent tools emit end events in order of actual completion, while LLM tool message backfilling preserves the original order required by the model.
+- Tool / Agent event payloads are enriched by the backend with call-chain fields: `webchat_call_id`, `parent_webchat_call_id`, `depth`, and `agent_path`.
+- Tool / Agent event payloads are enriched by the backend with `status`, typically `running`, `done`, `error`, or `cancelled`. If any calls remain unclosed when a job fails or is cancelled, history metadata fills in their failed/cancelled terminal state during unified persistence.
+- When expanding a tool / Agent call block in the WebUI, `arguments_preview` and `result_preview` generated by Runtime are displayed in separate Input / Output sections. Previews recursively mask common sensitive fields and truncate by length; previews are not a security boundary, so tool implementations should still avoid writing full credentials into result text.
+- Tool event payloads may carry `ui_hint`: `webchat_private_send` indicates that the same WebChat private reply has already been displayed via a `message` event; `webchat_end` indicates `end` succeeded so the tool block can hide duplicate success output.
 
-行为约定：
+Behavioral conventions:
 
-- AI 视角固定虚拟私聊身份：`system`（`id = 42`）。多对话只隔离 WebChat 历史文件和前端列表，不改变 `RequestContext`、`sender_id`、`user_id`、权限或 AI 看到的用户身份。
-- 权限视角：`superadmin`。
-- 如果输入以 `/` 开头，按私聊命令分发执行（遵循命令 `allow_in_private` 开放策略）。
-- WebChat 会话持久化在 `data/webchat/conversations/<conversation_id>.json`，一个会话一个 JSON 文件。删除会话会删除对应 JSON；不会写入单个全局 conversations JSON。
-- 会话创建、改名、清空、旧历史迁移、标题状态及生成标题均在持久写入成功后更新可见缓存；写盘失败保留上次成功状态。删除失败也保留会话与标题任务，便于重试。持久操作开始后取消请求，会等文件和缓存提交收敛后再释放会话锁。
-- 首次加载会自动把旧版 `data/history/private_42.json` 或运行中的旧历史管理器记录迁移到 `legacy-system-42`，并写入 `data/webchat/legacy_private_42_migrated.json` 迁移标记。迁移写盘失败不写完成标记，可在存储恢复后重试。只要标记存在就不会重复迁移；即使删除迁移出的会话，也不会再次从旧文件恢复。
+- Fixed virtual private chat identity from the AI's perspective: `system` (`id = 42`). Multiple conversations only isolate WebChat history files and frontend lists; they do not alter `RequestContext`, `sender_id`, `user_id`, permissions, or the user identity seen by the AI.
+- Permission perspective: `superadmin`.
+- If the input starts with `/`, it is dispatched as a private chat command (subject to each command's `allow_in_private` availability policy).
+- WebChat conversations are persisted in `data/webchat/conversations/<conversation_id>.json`, one JSON file per conversation. Deleting a conversation deletes its corresponding JSON file; no single global conversations JSON is written.
+- Conversation creation, renaming, clearing, legacy history migration, title state, and title generation update the visible cache only after persistent writes succeed; disk write failures preserve the last successful state. Failed deletions also preserve the conversation and title task so they can be retried. Cancelling a request after a persistent operation has started waits for file and cache commits to converge before releasing the conversation lock.
+- On first load, legacy `data/history/private_42.json` or in-memory records from the legacy history manager are automatically migrated to `legacy-system-42`, and a migration marker is written to `data/webchat/legacy_private_42_migrated.json`. If migration fails to write to disk, the completion marker is not written so it can be retried after storage recovers. As long as the marker exists, migration will not run again; even if the migrated conversation is deleted, it will not be restored from the legacy file again.
 
 ### WebUI AI Chat Conversations
 
-- `GET /api/v1/chat/conversations`：列出 WebChat 会话，响应包含 `conversations`、`active_job`、`default_conversation_id` 和 `virtual_user_id`。
-- `POST /api/v1/chat/conversations`：新建会话，Body 可选 `{"title":"..."}`。不传标题时先使用临时标题。
-- `PATCH /api/v1/chat/conversations/{conversation_id}`：重命名会话，Body 为 `{"title":"..."}`。手动标题会标记为 `manual`，后续不会被自动标题覆盖。
-- `DELETE /api/v1/chat/conversations/{conversation_id}`：删除会话 JSON。与新任务接受共用串行边界；若目标会话存在运行中或收尾落盘的 WebChat job，返回 `409`，删除后的会话创建新任务返回 `404`。
+- `GET /api/v1/chat/conversations`: List WebChat conversations; response includes `conversations`, `active_job`, `default_conversation_id`, and `virtual_user_id`.
+- `POST /api/v1/chat/conversations`: Create a new conversation with optional body `{"title":"..."}`. When no title is provided, a temporary title is used initially.
+- `PATCH /api/v1/chat/conversations/{conversation_id}`: Rename a conversation with body `{"title":"..."}`. Manual titles are marked as `manual` and will not be overwritten by automatic title generation later.
+- `DELETE /api/v1/chat/conversations/{conversation_id}`: Delete the conversation JSON. Shares a serialization boundary with accepting new jobs; returns `409` if the target conversation has a WebChat job running or finalizing history to disk, and creating a new job for a deleted conversation returns `404`.
 
-会话标题由后端维护。第一条用户消息写入后会先用首问前若干字符作为临时标题；当该会话同时具备首问和首答时，后端会调标题生成模型用“首问 + 首答”生成正式标题。标题生成带状态和内容哈希校验，避免并发回复、手动重命名或历史变化时把旧标题写回新内容。
+Conversation titles are maintained by the backend. After the first user message is written, the first several characters of the initial prompt are used as a temporary title; once the conversation has both its first question and first answer, the backend invokes the title-generation model with "first question + first answer" to produce a formal title. Title generation includes state and content-hash checks to prevent stale titles from overwriting newer content during concurrent replies, manual renames, or history changes.
 
-### WebUI AI Chat 历史记录
+### WebUI AI Chat History
 
 - `GET /api/v1/chat/history?conversation_id=<id>&limit=50&before=<cursor>`
-- 用于分页读取指定 WebChat 会话的虚拟私聊 `system#42` 历史记录。默认返回最新一页，响应包含 `conversation_id/items/has_more/next_before/total`；客户端继续加载更早历史时把上次返回的 `next_before` 作为 `before` 传回。不传 `conversation_id` 时兼容读取默认会话。
-- 对于由 WebChat job 产生的回复，Bot 历史项可能包含 `webchat` 展示元数据。完整示例见下方折叠块，字段 schema 见 [Schemas / Appendix](#schemas--appendix)。
+- Paginates the virtual private chat `system#42` history for the specified WebChat conversation. Returns the latest page by default, with `conversation_id/items/has_more/next_before/total` in the response; to load older history, pass the previously returned `next_before` back as `before`. When `conversation_id` is omitted, the default compatibility conversation is read.
+- For replies produced by a WebChat job, the Bot history item may include `webchat` display metadata. See the collapsible block below for a full example and [Schemas / Appendix](#schemas--appendix) for field schemas.
 
 <details>
-<summary>展开完整 history 示例</summary>
+<summary>Expand full history example</summary>
 
 ```json
 {
@@ -533,22 +539,22 @@ Undefined Chat 使用同一组 Runtime Chat 端点作为权威合同。客户端
 
 </details>
 
-`webchat.timeline` 是后端生成的权威历史展示序列，按 `seq` 混排顶层工具 / Agent 调用节点与正文消息，前端刷新后优先按它忠实渲染同一 AI 气泡。`webchat.calls` 是后端由生命周期事件汇总出的调用树，包含每个工具 / Agent 的输入预览、输出预览、状态、耗时、`children` 和节点内 `timeline`；节点内 `timeline` 用于恢复 Agent 内部“子工具 / 子 Agent / 正文”的真实时序，Agent 阶段只恢复为摘要行状态。`webchat.events` 保留原始生命周期 / 正文事件，供兼容旧历史与诊断使用，不作为 AI 后续对话上下文注入。若一次 job 没有正文但有工具事件，历史 API 仍会返回该 Bot 项，`content` 为空字符串。
+`webchat.timeline` is the authoritative display sequence generated by the backend, interleaving top-level tool / Agent call nodes and message segments by `seq`; after a page refresh, the frontend prioritizes it to faithfully render the same AI bubble. `webchat.calls` is the call tree aggregated by the backend from lifecycle events, containing each tool / Agent's input preview, output preview, status, duration, `children`, and intra-node `timeline`; intra-node `timeline` restores the true chronological order of "sub-tools / sub-Agents / message text" inside an Agent, while Agent stages are restored only as summary status lines. `webchat.events` preserves the raw lifecycle / message events for legacy history compatibility and diagnostics, and is never injected as AI conversation context for later turns. If a job produces no message text but has tool events, the history API still returns that Bot item with `content` set to an empty string.
 - `DELETE /api/v1/chat/history?conversation_id=<id>`
-- 仅清空指定 WebChat 会话的 `system#42` 聊天历史，不删除长期记忆、认知记忆、profile 或其他 WebChat 会话。
-- 如果目标会话存在运行中或正在收尾落盘的 WebChat job，返回 `409`，避免旧任务继续写回已清空的历史。
+- Clears only the `system#42` chat history of the specified WebChat conversation without deleting long-term memory, cognitive memory, profiles, or other WebChat conversations.
+- Returns `409` if the target conversation has a WebChat job running or finalizing history to disk, preventing old jobs from writing back into cleared history.
 
 ### WebUI AI Chat Jobs
 
-- `POST /api/v1/chat/jobs`：创建后台 job。兼容旧 Body `{"message":"...","conversation_id":"..."}`，也支持结构化 Body `{"message":{"text":"...","attachment_ids":["..."],"references":[{"message_id":"...","quote":"..."}]},"conversation_id":"..."}`；`conversation_id` 可选。取消后重试最后一条纯文本用户消息时，可传 `reuse_previous_user_message: true`，Runtime 会要求最后一条可见用户历史与本次文本完全一致，并跳过重复写入用户历史。
-- WebChat job 在同一会话内 single-flight；如果目标会话已有 job 正在运行或收尾落盘，创建新 job 返回 `409`。不同会话可以并发运行。兼容的非流式 `POST /api/v1/chat` 也走同一套会话级 job 锁，只是等待完成后返回同步结果。
-- Runtime 开始停止后，新的 job 和同步／SSE 聊天请求返回 `503`；此前已进入创建阶段的历史写入会先收敛，再取消并收尾其任务。结构化消息的历史预写失败时会撤销未启动的 job，缓存与磁盘均不追加失败消息，存储恢复后可以正常重试。若取消发生在历史原子写入已提交之后，该条用户历史会保留，但不会遗留未启动的 active job。
-- 附件先通过 `POST /api/v1/chat/attachments` 以 multipart 上传并由 Runtime 返回附件 metadata；发送消息时只传 Runtime 生成的 `attachment_ids`。客户端不应把本地文件内容、下载 URL 或临时缓存路径拼入 `message.text`。
-- 引用内容通过结构化 `references` 提交。Runtime 负责把引用写入历史 metadata，并按需要生成 AI 可见上下文；客户端不把引用块拼接进最终历史作为真源。
-- `GET /api/v1/chat/jobs/active?conversation_id=<id>`：返回兼容字段 `job` 和 active `jobs[]`。不传时 `jobs[]` 包含所有运行中 WebChat job，`job` 为最新 active job；传入 `conversation_id` 时只返回目标会话的 active job。
-- `GET /api/v1/chat/jobs/{job_id}`：查询 job 状态、最后事件序号和已汇总输出。
-- `GET /api/v1/chat/jobs/{job_id}/events?after=<seq>&conversation_id=<id>`：查询 `seq` 之后的增量事件，默认返回 JSON。`conversation_id` 可选；传入时必须与 job 所属会话一致，否则返回 `404`，用于刷新、断线或换客户端后避免跨会话误续接。
-- `GET /api/v1/chat/jobs/{job_id}/events?after=<seq>&format=json` 或请求头 `Accept: application/json`：显式查询 JSON。响应包含：
+- `POST /api/v1/chat/jobs`: Create a background job. Supports both the legacy body `{"message":"...","conversation_id":"..."}` and the structured body `{"message":{"text":"...","attachment_ids":["..."],"references":[{"message_id":"...","quote":"..."}]},"conversation_id":"..."}`; `conversation_id` is optional. When retrying the last plain-text user message after cancellation, `reuse_previous_user_message: true` can be passed; Runtime requires the last visible user history entry to match the current text identically and skips writing a duplicate user history entry.
+- WebChat jobs are single-flight per conversation; creating a new job while the target conversation already has a job running or finalizing history to disk returns `409`. Different conversations can run concurrently. The compatible non-streaming `POST /api/v1/chat` uses the same per-conversation job lock and simply waits for completion to return a synchronous result.
+- Once Runtime begins shutting down, new job and sync/SSE chat requests return `503`; any history writes that had already entered the creation phase converge first before those jobs are cancelled and finalized. If pre-writing history for a structured message fails, the unstarted job is rolled back with nothing appended to cache or disk, allowing a normal retry once storage recovers. If cancellation occurs after the atomic history write has already committed, that user history entry is preserved without leaving behind an unstarted active job.
+- Attachments are uploaded first via `POST /api/v1/chat/attachments` using multipart, with Runtime returning attachment metadata; when sending a message, pass only the Runtime-generated `attachment_ids`. Clients must not concatenate local file contents, download URLs, or temporary cache paths into `message.text`.
+- Quoted content is submitted via structured `references`. Runtime writes references into history metadata and generates AI-visible context as needed; clients must not concatenate quote blocks into the final history as the source of truth.
+- `GET /api/v1/chat/jobs/active?conversation_id=<id>`: Returns the compatibility field `job` and active `jobs[]`. When omitted, `jobs[]` includes all running WebChat jobs and `job` is the latest active job; when `conversation_id` is provided, only the active job for the target conversation is returned.
+- `GET /api/v1/chat/jobs/{job_id}`: Query job status, last event sequence number, and aggregated output.
+- `GET /api/v1/chat/jobs/{job_id}/events?after=<seq>&conversation_id=<id>`: Query incremental events after `seq`; returns JSON by default. `conversation_id` is optional; when provided, it must match the conversation owning the job, otherwise `404` is returned to prevent accidental cross-conversation resumption after refresh, disconnect, or switching clients.
+- `GET /api/v1/chat/jobs/{job_id}/events?after=<seq>&format=json` or request header `Accept: application/json`: Explicit JSON query. Response includes:
 
 ```json
 {
@@ -602,15 +608,15 @@ Undefined Chat 使用同一组 Runtime Chat 端点作为权威合同。客户端
 }
 ```
 
-`events` 只包含 `after` 之后的持久事件以及当前运行阶段快照。快照使用当前 `last_seq`，便于刷新或断线后以 `job_id + seq` 轮询续接，但不会推进序号或重复写入历史。
+`events` contains only persistent events after `after` plus the current running stage snapshot. Snapshots reuse the current `last_seq` so clients can resume polling by `job_id + seq` after a refresh or disconnect, without advancing the sequence number or writing duplicates into history.
 
-`done`、`error` 或 `cancelled` 终态事件可能早于历史落盘与任务收尾完成。客户端应继续查询 job，直到快照的 `history_finalized = true`，再重载历史、释放会话发送锁；该字段只有在历史已完成且任务已解除会话占用时才为 `true`，与 Runtime 接受下一任务的门槛一致。详情接口与 JSON 事件接口使用相同的完成信号。
+Terminal events `done`, `error`, or `cancelled` may be published before history persistence and job finalization finish. Clients should continue polling the job until the snapshot reports `history_finalized = true`, and only then reload history and release the conversation send lock; this field becomes `true` only once history is complete and the job has released its lock on the conversation, matching the threshold at which Runtime accepts the next job. Both the detail endpoint and the JSON events endpoint use the same completion signal.
 
-Runtime 在同一个 job 条件锁内维护事件、顶层阶段、Agent 阶段和耗时快照，因此 JSON 查询和兼容 SSE 都应看到一致的 job 状态。
-- `GET /api/v1/chat/jobs/{job_id}/events?after=<seq>` 加请求头 `Accept: text/event-stream`：兼容 SSE 订阅；SSE 帧包含 `id: <seq>`，长时间无事件时会发送 keep-alive 注释帧。
-- `POST /api/v1/chat/jobs/{job_id}/cancel`：取消运行中的 job。
+Runtime maintains events, top-level stages, Agent stages, and duration snapshots under the same job condition lock, so JSON queries and compatible SSE streams always observe a consistent job state.
+- `GET /api/v1/chat/jobs/{job_id}/events?after=<seq>` with request header `Accept: text/event-stream`: Compatible SSE subscription; SSE frames include `id: <seq>`, and keep-alive comment frames are sent during prolonged periods without events.
+- `POST /api/v1/chat/jobs/{job_id}/cancel`: Cancel a running job.
 
-Runtime API 进程重启后不会恢复未完成 job；已落盘的聊天历史仍可通过 history 接口读取。
+Unfinished jobs are not recovered after a Runtime API process restart; already-persisted chat history remains readable via the history endpoint.
 
 ### Schemas / Appendix
 
@@ -676,17 +682,17 @@ Runtime API 进程重启后不会恢复未完成 job；已落盘的聊天历史�
 }
 ```
 
-### 工具调用 API
+### Tool Invocation API
 
-需要在配置中显式开启 `tool_invoke_enabled = true`。未开启时所有工具调用端点返回 `403`。
+Requires `tool_invoke_enabled = true` to be explicitly enabled in configuration. When disabled, all tool invocation endpoints return `403`.
 
-#### 列出可用工具
+#### List Available Tools
 
 - `GET /api/v1/tools`
 
-返回经 `expose` / `allowlist` / `denylist` 三层过滤后的可用工具列表，每个条目为 OpenAI function calling 格式的 schema。
+Returns the list of available tools after three-layer filtering via `expose` / `allowlist` / `denylist`, with each item formatted as an OpenAI function calling schema.
 
-响应示例：
+Example response:
 
 ```json
 {
@@ -704,11 +710,11 @@ Runtime API 进程重启后不会恢复未完成 job；已落盘的聊天历史�
 }
 ```
 
-#### 调用指定工具
+#### Invoke a Specific Tool
 
 - `POST /api/v1/tools/invoke`
 
-请求体：
+Request body:
 
 ```json
 {
@@ -728,31 +734,31 @@ Runtime API 进程重启后不会恢复未完成 job；已落盘的聊天历史�
 }
 ```
 
-| 字段 | 必填 | 说明 |
-|------|------|------|
-| `tool_name` | 是 | 工具全名（须在已过滤的可用列表中） |
-| `args` | 是 | 工具参数（JSON 对象） |
-| `context` | 否 | 请求上下文，不传时使用 `request_type="api"` 的虚拟上下文 |
-| `callback` | 否 | 回调配置，启用后异步执行并将结果 POST 到 webhook URL |
+| Field | Required | Description |
+|-------|----------|-------------|
+| `tool_name` | Yes | Full tool name (must be in the filtered available list) |
+| `args` | Yes | Tool arguments (JSON object) |
+| `context` | No | Request context; defaults to a virtual context with `request_type="api"` when omitted |
+| `callback` | No | Callback configuration; when enabled, executes asynchronously and POSTs the result to the webhook URL |
 
-`context` 子字段：
+`context` subfields:
 
-| 子字段 | 类型 | 说明 |
-|--------|------|------|
-| `request_type` | `string` | 请求来源类型，默认 `"api"`；也可传 `"group"` 或 `"private"` 模拟群聊/私聊上下文 |
-| `group_id` | `int` | 群号（`request_type="group"` 时使用） |
-| `user_id` | `int` | 用户 QQ 号（工具根据此值查询历史/侧写等） |
-| `sender_id` | `int` | 发送者 QQ 号（用于权限判断） |
+| Subfield | Type | Description |
+|----------|------|-------------|
+| `request_type` | `string` | Request source type, defaults to `"api"`; may also be `"group"` or `"private"` to simulate group/private chat context |
+| `group_id` | `int` | Group ID (used when `request_type="group"`) |
+| `user_id` | `int` | User QQ ID (used by tools to query history/profiles, etc.) |
+| `sender_id` | `int` | Sender QQ ID (used for permission checks) |
 
-`callback` 子字段：
+`callback` subfields:
 
-| 子字段 | 类型 | 必填 | 说明 |
-|--------|------|------|------|
-| `enabled` | `bool` | 是 | 是否启用回调 |
-| `url` | `string` | 是（当 enabled=true） | webhook URL（支持 HTTP 和 HTTPS） |
-| `headers` | `object` | 否 | 自定义回调请求头（键值对） |
+| Subfield | Type | Required | Description |
+|----------|------|----------|-------------|
+| `enabled` | `bool` | Yes | Whether callback is enabled |
+| `url` | `string` | Yes (when `enabled=true`) | Webhook URL (supports HTTP and HTTPS) |
+| `headers` | `object` | No | Custom callback request headers (key-value pairs) |
 
-**同步响应**（无回调）：
+**Synchronous response** (without callback):
 
 ```json
 {
@@ -764,7 +770,7 @@ Runtime API 进程重启后不会恢复未完成 job；已落盘的聊天历史�
 }
 ```
 
-**异步响应**（启用回调）：
+**Asynchronous response** (with callback enabled):
 
 ```json
 {
@@ -775,7 +781,7 @@ Runtime API 进程重启后不会恢复未完成 job；已落盘的聊天历史�
 }
 ```
 
-回调 POST 到 webhook URL 的 body：
+Body POSTed by callback to the webhook URL:
 
 ```json
 {
@@ -788,7 +794,7 @@ Runtime API 进程重启后不会恢复未完成 job；已落盘的聊天历史�
 }
 ```
 
-**错误响应**（工具执行失败或超时）：
+**Error response** (tool execution failure or timeout):
 
 ```json
 {
@@ -800,36 +806,36 @@ Runtime API 进程重启后不会恢复未完成 job；已落盘的聊天历史�
 }
 ```
 
-#### 错误状态码
+#### Error Status Codes
 
-| 状态码 | 含义 |
-|--------|------|
-| `400` | 请求体格式错误（缺少 `tool_name`、`args` 非对象、回调 URL 不合法等） |
-| `401` | 鉴权失败（`X-Undefined-API-Key` 缺失或不匹配） |
-| `403` | 工具调用 API 未启用（`tool_invoke_enabled = false`） |
-| `404` | 指定的工具不在可用列表中（被 `denylist` / `expose` 过滤掉） |
+| Status Code | Meaning |
+|-------------|---------|
+| `400` | Malformed request body (missing `tool_name`, `args` is not an object, invalid callback URL, etc.) |
+| `401` | Authentication failed (missing or mismatched `X-Undefined-API-Key`) |
+| `403` | Tool invocation API is disabled (`tool_invoke_enabled = false`) |
+| `404` | Specified tool is not in the available list (filtered out by `denylist` / `expose`) |
 
-#### 工具过滤逻辑
+#### Tool Filtering Logic
 
-过滤优先级：`denylist` > `allowlist` > `expose`。
+Filtering precedence: `denylist` > `allowlist` > `expose`.
 
-- `denylist` 非空时，先排除匹配项。
-- `allowlist` 非空时，仅保留匹配项（忽略 `expose`）。
-- 否则按 `expose` 范围过滤：
-  - `tools`：仅基础工具（名称不含 `.`）
-  - `toolsets`：仅工具集工具（名称含 `.` 且非 `mcp.` 前缀）
-  - `tools+toolsets`：基础工具 + 工具集（默认）
-  - `agents`：仅 Agent
-  - `all`：全部（不含 anthropic_skills）
+- When `denylist` is non-empty, matching entries are excluded first.
+- When `allowlist` is non-empty, only matching entries are kept (`expose` is ignored).
+- Otherwise, filter by `expose` scope:
+  - `tools`: Base tools only (names without `.`)
+  - `toolsets`: Toolset tools only (names containing `.` and not prefixed with `mcp.`)
+  - `tools+toolsets`: Base tools + toolsets (default)
+  - `agents`: Agents only
+  - `all`: All tools (excluding `anthropic_skills`)
 
-#### 回调 URL 要求
+#### Callback URL Requirements
 
-- 支持 HTTP 和 HTTPS（scheme 必须为 `http://` 或 `https://`，不接受 `ftp://` 等其他协议）。
-- 直接使用私网/回环/链路本地 IP 字面量会被拒绝（如 `127.0.0.1`、`10.x`、`192.168.x`、`::1`）；域名形式可通过校验。
-- 回调超时由 `tool_invoke_callback_timeout` 独立控制。
-- 回调失败不影响工具调用的执行结果，仅记录日志 `[ToolInvoke] 回调失败`。
+- Supports HTTP and HTTPS (the scheme must be `http://` or `https://`; other protocols such as `ftp://` are rejected).
+- Direct private/loopback/link-local IP literals are rejected (e.g., `127.0.0.1`, `10.x`, `192.168.x`, `::1`); domain names pass validation.
+- Callback timeout is controlled independently by `tool_invoke_callback_timeout`.
+- Callback failures do not affect the execution result of the tool invocation; only a log entry `[ToolInvoke] 回调失败` is recorded.
 
-## 5. cURL 示例
+## 5. cURL Examples
 
 ```bash
 API="http://127.0.0.1:8788"
@@ -860,25 +866,25 @@ curl -N -H "X-Undefined-API-Key: $KEY" \
   -H "Accept: text/event-stream" \
   "$API/api/v1/chat/jobs/$JOB_ID/events?after=0"
 
-# 列出可用工具（需 tool_invoke_enabled = true）
+# List available tools (requires tool_invoke_enabled = true)
 curl -H "X-Undefined-API-Key: $KEY" "$API/api/v1/tools"
 
-# 同步调用工具
+# Invoke tool synchronously
 curl -X POST -H "X-Undefined-API-Key: $KEY" \
   -H "Content-Type: application/json" \
   -d '{"tool_name":"get_current_time","args":{"format":"iso"}}' \
   "$API/api/v1/tools/invoke"
 
-# 带回调的异步调用
+# Asynchronous invocation with callback
 curl -X POST -H "X-Undefined-API-Key: $KEY" \
   -H "Content-Type: application/json" \
   -d '{"tool_name":"get_current_time","args":{},"callback":{"enabled":true,"url":"https://webhook.site/xxx"}}' \
   "$API/api/v1/tools/invoke"
 ```
 
-## 6. WebUI 代理调用（推荐）
+## 6. WebUI Proxy Calls (Recommended)
 
-WebUI 不直接在前端暴露 `auth_key`，而是通过后端代理访问主进程 Runtime API：
+The WebUI does not expose `auth_key` directly to the frontend; instead, it proxies requests through the backend to the main process Runtime API:
 
 - `GET /api/runtime/probes/internal`
 - `GET /api/runtime/probes/external`
@@ -911,122 +917,122 @@ WebUI 不直接在前端暴露 `auth_key`，而是通过后端代理访问主进
 - `GET /api/runtime/chat/jobs/{job_id}`
 - `GET /api/runtime/chat/jobs/{job_id}/events`
 - `POST /api/runtime/chat/jobs/{job_id}/cancel`
-- `POST /api/runtime/chat/files`（旧 WebUI 浏览器文件缓存兼容路径，新客户端使用 `chat/attachments`）
+- `POST /api/runtime/chat/files` (legacy WebUI browser file-cache compatibility path; new clients should use `chat/attachments`)
 - `GET /api/runtime/openapi`
 - `GET /api/runtime/tools`
 - `POST /api/runtime/tools/invoke`
 
-### Auth / Header 注入
+### Auth / Header Injection
 
-WebUI 后端会先校验 WebUI 登录态，再自动从 `config.toml` 读取 `[api].auth_key` 并注入 `X-Undefined-API-Key`，前端只持有 WebUI 登录态，不直接暴露 Runtime API 密钥。
+The WebUI backend first verifies the WebUI login session, then automatically reads `[api].auth_key` from `config.toml` and injects `X-Undefined-API-Key`. The frontend holds only the WebUI login session and is never directly exposed to the Runtime API key.
 
 ### Command Proxy
 
-`/api/runtime/commands` 代理斜杠命令 REST 资源。
+`/api/runtime/commands` proxies the slash-command REST resource.
 
-- WebChat 输入框的 `/` 补全默认请求 `scope=webui`。
-- `q`、`include_hidden`、`include_unavailable` 等查询参数原样透传。
+- The WebChat input box `/` autocomplete defaults to requesting `scope=webui`.
+- Query parameters such as `q`, `include_hidden`, and `include_unavailable` are passed through verbatim.
 
 ### Conversation Handling
 
-`/api/runtime/chat/conversations` 代理 WebChat 多对话管理。
+`/api/runtime/chat/conversations` proxies WebChat multi-conversation management.
 
-- `GET/POST/PATCH/DELETE /api/runtime/chat/conversations...` 管理会话 JSON。
-- `/api/runtime/chat`、`/api/runtime/chat/history`、`/api/runtime/chat/jobs` 和 `/api/runtime/chat/jobs/active` 会透传 `conversation_id`。
-- 不传 `conversation_id` 时使用 Runtime 默认兼容会话。
-- 删除会话或清空历史时，目标会话运行中或收尾落盘中的 WebChat job 会导致 `409`。
+- `GET/POST/PATCH/DELETE /api/runtime/chat/conversations...` manages conversation JSON files.
+- `/api/runtime/chat`, `/api/runtime/chat/history`, `/api/runtime/chat/jobs`, and `/api/runtime/chat/jobs/active` pass `conversation_id` through.
+- When `conversation_id` is omitted, the Runtime default compatibility conversation is used.
+- When deleting a conversation or clearing history, an in-flight or finalizing WebChat job on the target conversation causes `409`.
 
 ### File Uploads
 
-Undefined Chat 原生客户端直接使用 Runtime 附件端点；WebUI 代理层应优先透传这些端点：
+Undefined Chat native clients use the Runtime attachment endpoints directly; the WebUI proxy layer should prioritize passing through these endpoints:
 
 - `GET /api/runtime/chat/attachments/capabilities`
 - `POST /api/runtime/chat/attachments`
 - `GET /api/runtime/chat/attachments/{attachment_id}`
 - `GET /api/runtime/chat/attachments/{attachment_id}/preview`
 
-上传使用 `multipart/form-data`，字段名为 `file`。Runtime 返回 `attachment.id`、`name`、`size`、`media_type`、`kind`、`download_url` 和可选 `preview_url`；发送消息时把这些 id 放进结构化 `message.attachment_ids`。引用内容放进结构化 `message.references`，由 Runtime 写入历史 metadata。
+Uploads use `multipart/form-data` with field name `file`. Runtime returns `attachment.id`, `name`, `size`, `media_type`, `kind`, `download_url`, and optional `preview_url`; when sending a message, place these IDs in structured `message.attachment_ids`. Quoted content is placed in structured `message.references`, which Runtime writes into history metadata.
 
-WebUI 浏览器端渲染 UID 附件图片时应使用代理路径 `/api/runtime/chat/attachments/{attachment_id}/preview`，不要把 Runtime 返回的 `/api/v1/chat/attachments/...` 直接放进 `<img>`。普通 Markdown 外链图片仍按安全 URL 白名单直接渲染为可点击预览图片。
+When rendering UID attachment images in the WebUI browser, use the proxy path `/api/runtime/chat/attachments/{attachment_id}/preview` rather than placing the `/api/v1/chat/attachments/...` path returned by Runtime directly into `<img>`. Regular external Markdown images are still rendered directly as clickable preview images according to the safe URL allowlist.
 
 ### Event / Query Behavior
 
-`/api/runtime/chat/jobs/{job_id}/events` 代理 WebChat job 事件续接。
+`/api/runtime/chat/jobs/{job_id}/events` proxies WebChat job event resumption.
 
-- 默认返回 JSON 增量查询。
-- `Accept: text/event-stream` 时透传 Runtime SSE 和 keep-alive。
-- `conversation_id` 传入时必须与 job 所属会话一致。
-- `after` 用于按 seq 增量续接。
-- 聊天代理超时按当前聊天模型队列预算计算。
+- Defaults to returning incremental JSON queries.
+- Passes through Runtime SSE and keep-alive when `Accept: text/event-stream` is set.
+- When `conversation_id` is provided, it must match the conversation owning the job.
+- `after` is used for incremental resumption by `seq`.
+- The chat proxy timeout is calculated from the current chat model queue budget.
 
-## 7. 故障排查
+## 7. Troubleshooting
 
-- 返回 `401 Unauthorized`：
-  - `auth_key` 错误或请求头缺失。
-- 返回 `503 Runtime API disabled`：
-  - `[api].enabled = false`。
-- WebUI 显示 `Runtime API unreachable`：
-  - 主进程未启动或监听地址/端口配置不一致。
-- `openapi.json` 返回 `404`：
-  - `[api].openapi_enabled = false`。
-- `/api/v1/tools` 或 `/api/v1/tools/invoke` 返回 `403`：
-  - `[api].tool_invoke_enabled = false`，需在配置中显式设为 `true`。
-- `/api/v1/tools/invoke` 返回 `404`（Tool not available）：
-  - 工具被 `denylist` 排除，或不在 `allowlist` / `expose` 范围内。
-  - 使用 `GET /api/v1/tools` 查看当前实际可用的工具列表。
-- 回调请求失败（日志 `[ToolInvoke] 回调失败`）：
-  - 检查回调 URL 是否可达、证书是否有效。
-  - 可通过 `tool_invoke_callback_timeout` 调整超时。
+- Returns `401 Unauthorized`:
+  - `auth_key` is incorrect or the request header is missing.
+- Returns `503 Runtime API disabled`:
+  - `[api].enabled = false`.
+- WebUI shows `Runtime API unreachable`:
+  - The main process has not been started, or the listening address/port configuration does not match.
+- `openapi.json` returns `404`:
+  - `[api].openapi_enabled = false`.
+- `/api/v1/tools` or `/api/v1/tools/invoke` returns `403`:
+  - `[api].tool_invoke_enabled = false`; it must be explicitly set to `true` in configuration.
+- `/api/v1/tools/invoke` returns `404` (`Tool not available`):
+  - The tool is excluded by `denylist` or falls outside `allowlist` / `expose`.
+  - Use `GET /api/v1/tools` to inspect the list of tools currently available.
+- Callback request fails (logged as `[ToolInvoke] 回调失败`):
+  - Check whether the callback URL is reachable and its TLS certificate is valid.
+  - Adjust the timeout via `tool_invoke_callback_timeout`.
 
-## 8. Naga 集成端点
+## 8. Naga Integration Endpoints
 
-Naga 集成端点仅在以下条件同时满足时注册：
+Naga integration endpoints are registered only when all of the following conditions are met simultaneously:
 
 - `[api].enabled = true`
 - `[features].nagaagent_mode_enabled = true`
 - `[naga].enabled = true`
 
-这些端点**不走主 API Key 中间件**，统一使用 `Authorization: Bearer {config.[naga].api_key}` 鉴权。
+These endpoints **bypass the main API Key middleware** and uniformly authenticate using `Authorization: Bearer {config.[naga].api_key}`.
 
-### 当前端点
+### Current Endpoints
 
-| 路径 | 作用 |
-|------|------|
-| `POST /api/v1/naga/bind/callback` | Naga 异步确认某个 `bind_uuid` 的绑定结果 |
-| `POST /api/v1/naga/messages/send` | Naga 验签后向“绑定 QQ + 绑定群”发送消息 |
-| `POST /api/v1/naga/unbind` | Naga 主动吊销已有绑定 |
+| Path | Purpose |
+|------|---------|
+| `POST /api/v1/naga/bind/callback` | Naga asynchronously confirms the binding result for a `bind_uuid` |
+| `POST /api/v1/naga/messages/send` | Naga sends a message to the "bound QQ + bound group" after signature verification |
+| `POST /api/v1/naga/unbind` | Naga actively revokes an existing binding |
 
-### 协议说明
+### Protocol Notes
 
-- 绑定流程使用 `bind_uuid` 驱动，而不是早期的 scoped token。
-- 发送流程使用 `bind_uuid + naga_id + delivery_signature` 三元组验签。
-- 发送流程支持调用方提供 `uuid` 作为幂等键；相同键的重复请求会直接复用首个结果。
-- 投递成功后，使用次数等统计的持久化失败只记录日志，仍返回实际投递结果并保留 `uuid` 幂等结果；同键重试不会再次发送。统计信息在该次持久化失败后可能暂时未落盘。
-- 已确认的投递结果会先提交幂等状态，再保存使用统计；收尾期间取消请求会等待这段提交和投递租约释放后再传播取消，同键重试仍复用已确认结果。该保护区不包含审核或实际发送，不会把未确认的投递转换为成功。
-- 请求异常退出后的 `uuid` 失败清理由首个请求负责，清理期间取消也会等待进行中状态释放；重复请求的失败或取消只结束自身等待，不取消共享结果、不清理其他请求拥有的状态。
-- `target.qq_id` / `target.group_id` 必须显式提供，并且必须等于已绑定目标。
-- `target.mode` 支持 `private` / `group` / `both`。
-- `message.format` 支持 `text` / `markdown` / `html`。
-- 发送前会进行一次审核；命中风险时返回 `403`，审核模型异常/超时时 fail-open，并在响应中返回 `moderation.status=error_allowed`。
-- 若 `config.[naga].moderation_enabled = false`，则直接跳过审核，并返回 `moderation.status=skipped_disabled`。
-- `markdown` / `html` 会优先尝试渲染成图片；渲染失败时会回退为文本发送，并在响应中返回 `render_fallback=true`。
-- 当 `mode=both` 时，只要私聊或群聊至少有一个成功，接口仍返回 `200`，由 `sent_private` / `sent_group` 指示实际投递结果。
-- 成功响应会额外返回 `partial_success` 与 `delivery_status`：完全成功时为 `false` / `full_success`，部分成功时为 `true` / `partial_success`。
+- The binding flow is driven by `bind_uuid` rather than the earlier scoped token.
+- The send flow verifies signatures using the triple `bind_uuid + naga_id + delivery_signature`.
+- The send flow supports a caller-supplied `uuid` as an idempotency key; duplicate requests with the same key directly reuse the first result.
+- After successful delivery, failures persisting usage counts or other statistics are only logged; the actual delivery result is still returned and the `uuid` idempotent result is preserved so retries with the same key will not re-send. Statistics may remain temporarily unpersisted after that persistence failure.
+- Confirmed delivery results commit idempotency state first before saving usage statistics; cancelling a request during finalization waits for this commit and delivery lease release before propagating cancellation, so retries with the same key still reuse the confirmed result. This protected section does not cover moderation or actual sending and never turns an unconfirmed delivery into a success.
+- Failure cleanup of `uuid` after an abnormal request exit is the responsibility of the first request, and cancellation during cleanup also waits for in-progress state release; failure or cancellation of a duplicate request ends only its own wait without cancelling the shared result or cleaning up state owned by another request.
+- `target.qq_id` / `target.group_id` must be explicitly provided and must equal the bound targets.
+- `target.mode` supports `private` / `group` / `both`.
+- `message.format` supports `text` / `markdown` / `html`.
+- Content moderation runs once before sending; if risk is detected, `403` is returned; if the moderation model errors or times out, it fails open and returns `moderation.status=error_allowed` in the response.
+- If `config.[naga].moderation_enabled = false`, moderation is skipped directly and `moderation.status=skipped_disabled` is returned.
+- `markdown` / `html` messages attempt to render as images first; if rendering fails, they fall back to plain text delivery and return `render_fallback=true` in the response.
+- When `mode=both`, as long as at least one of private or group delivery succeeds, the endpoint still returns `200`, with `sent_private` / `sent_group` indicating the actual delivery outcomes.
+- Successful responses additionally return `partial_success` and `delivery_status`: `false` / `full_success` on full success, and `true` / `partial_success` on partial success.
 
-### 典型错误码
+### Typical Error Codes
 
-| 状态码 | 含义 |
-|--------|------|
-| `400` | 请求体格式错误、缺少必填字段 |
-| `401` | `Authorization` 缺失或共享密钥错误 |
-| `403` | `bind_uuid` / `delivery_signature` / target 不匹配，群不在白名单，或审核拦截 |
-| `404` | `bind/callback` 所需的 pending 不存在 |
-| `409` | 状态冲突，例如绑定代际不一致、请求已被其他结果终结 |
-| `502` | 目标投递全部失败 |
-| `503` | Naga 集成未就绪 |
+| Status Code | Meaning |
+|-------------|---------|
+| `400` | Malformed request body or missing required fields |
+| `401` | Missing `Authorization` or incorrect shared key |
+| `403` | `bind_uuid` / `delivery_signature` / target mismatch, group not on allowlist, or blocked by moderation |
+| `404` | Pending record required by `bind/callback` does not exist |
+| `409` | State conflict, e.g., binding generation mismatch or request already finalized with another result |
+| `502` | Delivery to all targets failed |
+| `503` | Naga integration not ready |
 
-### 进一步阅读
+### Further Reading
 
-完整请求体、响应体和双向调用约定见：
+For complete request bodies, response bodies, and bidirectional invocation conventions, see:
 
-- [docs/naga_integration_contract.md](/data0/Undefined/docs/naga_integration_contract.md)
+- [docs/naga_integration_contract.md](naga_integration_contract.md)

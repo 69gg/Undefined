@@ -1,47 +1,53 @@
+<p align="center">
+  <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="README.zh-CN.md">简体中文</a></sub>
+</p>
+
 # Undefined Chat
 
-Undefined Chat 是 `apps/undefined-chat/` 下的 Tauri v2 + React 19 原生聊天客户端。它直接连接 Runtime API；会话、历史、任务、附件和事件以 Runtime 为真源，本地只保存连接配置、API Key 状态、草稿和 UI 游标。
+Undefined Chat is the native Tauri v2 + React 19 chat client under `apps/undefined-chat/`. It connects directly to the Runtime API; sessions, history, tasks, attachments, and events use the Runtime as the source of truth, while local storage keeps only connection settings, API Key state, drafts, and UI cursors.
 
-完整产品说明见 [docs/undefined-chat.md](../../docs/undefined-chat.md)。
+For full product documentation, see [docs/undefined-chat.md](../../docs/undefined-chat.md).
 
-## 当前能力
+## Current Capabilities
 
-- 会话管理：创建、删除、重命名、切换会话。当前没有置顶字段/API。
-- 消息历史：初始加载、cursor-based 加载更早消息、滚动锚点保持和长历史窗口化渲染。同一会话的重载与分页共用请求顺序保护；发送新消息、完成任务刷新或删除会话后，迟到的旧响应不会覆盖正文、游标或加载状态。
-- 消息渲染：Markdown、表格、任务列表、引用块、代码高亮、代码块复制；未知语言或高亮失败时保留为纯文本代码，代码中的 HTML 不会插入正文。正文 HTML 经 sanitize 内联渲染，HTML 代码块可在独立预览窗口中运行。
-- 附件：系统文件选择器、上传状态队列、Tauri 流式上传、下载和预览。当前显示上传中/成功/失败状态，不显示百分比进度。
-- 保存连接配置会把尚未完成的附件上传转为失败状态，恢复连接后可移除并重新选择文件；旧上传结果不能恢复已移除条目。同一 Runtime 已上传成功的附件保留，切换 Runtime 清理旧附件。
-- 图片：正文 `<attachment uid/>` 内联图、附件缩略图、blob 缓存、全屏查看、缩放、旋转和可滚动查看区域。LRU 目标缓存 60 张；挂载中的图片和已打开的大图持有 blob 引用，超过目标时只淘汰无人使用的项，关闭或卸载消费者后再释放多余缓存。
-- 命令：斜杠命令、子命令提示、方向键导航、Tab/Enter 补全；空态反馈（加载中/无匹配/不可用）；窗口聚焦按 TTL 刷新命令列表。
-- 引用：引用 bot 消息、划词引用选中文本、发送引用、引用芯片跳转当前已加载源消息；源消息不在当前页时会自动加载一页更早历史，仍未命中需手动继续加载更早历史。
-- 工具调用块：层级展示、状态、运行中实时计时、阶段明细（stage detail）、与 WebUI 一致的输入/输出预览（JSON/Python 风格结构化、Markdown 输出、附件图片预览）；历史回放支持 timeline/calls/events 多级回退。
-- 自动滚动：智能跟随底部，可在设置面板开关，偏好持久化到 localStorage。
-- 重命名只更新目标会话标题，保留当前会话、输入草稿与移动端面板；请求期间切换会话也不会被迟到响应切回。
-- 事件：SSE 优先，断开时 JSON fallback（指数退避重连，活跃任务持续重试）；完整任务快照恢复消息与已结束调用，并按快照游标续接，旧 Runtime 的正文前缀也会保留。
-- 恢复连接时，已从 active 列表消失的本地任务会补刷所属会话的权威历史，包括非当前会话；仍在历史落盘的终态任务继续保留发送锁，已删除会话不再请求。刷新期间刚获发送确认的新任务不会被较早取得的空列表删除，也会继续订阅事件。
-- SSE 订阅按任务去重在途启动；恢复或结束任务后，迟到的旧订阅会被关闭，旧启动失败不会覆盖当前订阅或启动额外轮询。
-- 快捷键：Ctrl/Cmd+N 新会话，Ctrl/Cmd+K 聚焦输入并打开命令模式，Ctrl/Cmd+/ 切换侧栏，Ctrl/Cmd+, 打开设置，Escape 关闭当前弹层/抽屉。
-- i18n：中英双语运行时切换，提供语言切换 UI，并按系统语言自动检测默认语言。
+- Session management: create, delete, rename, and switch sessions. There is currently no pinning field/API.
+- Message history: initial loading, cursor-based loading of earlier messages, scroll anchor preservation, and windowed rendering for long histories. Reloading and pagination within the same session share request-order protection; after sending a new message, completing a task refresh, or deleting a session, late old responses will not overwrite message bodies, cursors, or loading states.
+- Message rendering: Markdown, tables, task lists, blockquotes, syntax highlighting, and code block copying; unknown languages or highlighting failures fall back to plain-text code, and HTML inside code is never injected into the message body. Body HTML is rendered inline after sanitization, and HTML code blocks can run in a separate preview window.
+- Attachments: system file picker, upload status queue, Tauri streaming upload, download, and preview. Currently displays uploading/success/failed states rather than percentage progress.
+- Saving connection settings marks in-progress attachment uploads as failed, allowing removal and re-selection after reconnecting; stale upload results cannot restore removed entries. Successfully uploaded attachments for the same Runtime are preserved, while switching Runtime clears old attachments.
+- Images: inline `<attachment uid/>` images in message bodies, attachment thumbnails, blob cache, fullscreen viewer, zoom, rotation, and scrollable viewport. The LRU cache targets 60 images; mounted images and opened fullscreen images hold blob references, so when exceeding the target only unused entries are evicted, releasing remaining cache after consumers close or unmount.
+- Commands: slash commands, subcommand hints, arrow-key navigation, Tab/Enter completion; empty-state feedback (loading / no match / unavailable); TTL-based command list refresh on window focus.
+- Quotes: quote bot messages, quote selected text, send quotes, and jump from quote chips to currently loaded source messages; if the source message is not on the current page, one page of older history is automatically loaded, and further misses require manually loading earlier history.
+- Tool call blocks: hierarchical display, status, live running timer, stage details, and input/output previews aligned with WebUI (JSON/Python-style structured output, Markdown output, attachment image preview); history replay supports multi-level fallback across timeline/calls/events.
+- Auto-scroll: smart bottom-following toggleable in the settings panel, with preference persisted to `localStorage`.
+- Renaming updates only the target session title while preserving the current session, input draft, and mobile drawer; switching sessions mid-request will not be reverted by a late response.
+- Events: SSE-first with JSON fallback on disconnect (exponential backoff reconnect, continuous retry for active tasks); full task snapshots restore messages and completed calls and resume from the snapshot cursor, while preserving body prefixes from older Runtimes.
+- On reconnect, local tasks that have disappeared from the active list refresh authoritative history for their respective sessions, including non-current sessions; terminal tasks still flushing to history retain the send lock, while deleted sessions are no longer queried. Newly confirmed tasks sent during refresh are not deleted by an earlier empty list and continue subscribing to events.
+- SSE subscriptions deduplicate in-flight startups per task; after resuming or finishing a task, late old subscriptions are closed, and old startup failures do not overwrite the active subscription or start extra polling.
+- Keyboard shortcuts: `Ctrl/Cmd+N` new session, `Ctrl/Cmd+K` focus input and open command mode, `Ctrl/Cmd+/` toggle sidebar, `Ctrl/Cmd+,` open settings, `Escape` close current modal/drawer.
+- i18n: runtime Chinese/English switching with a language-switcher UI and automatic default language detection from the system locale.
 
-## 平台状态
+## Platform Status
 
-桌面端：
+Desktop:
 
-- HTML 渲染对齐 WebUI 基线：正文 HTML 经 sanitize 内联渲染；HTML 代码块在独立预览窗口/Activity 中打开，预览窗口内允许运行脚本，同时保留 `connect-src 'none'`、导航守卫、IPC 隔离、临时 file URL、1 MB 限制和临时文件清理等安全边界。
-- API Key 优先保存在系统凭据管理器/Stronghold。macOS 使用 Keychain，Windows 使用系统凭据存储，Linux 依赖 Secret Service；不可用时必须显式确认不安全文件降级。
-- Tauri fs/http 插件仅由 Rust commands 内部使用；前端 JS 没有直接读取本地文件或发起带密钥请求的权限。
+- HTML rendering aligns with the WebUI baseline: body HTML is sanitized and rendered inline; HTML code blocks open in a separate preview window/Activity where scripts are allowed while maintaining `connect-src 'none'`, navigation guards, IPC isolation, temporary `file` URLs, a 1 MB limit, and temporary file cleanup.
+- API Keys are stored preferably in the system credential manager / Stronghold. macOS uses Keychain, Windows uses the system credential store, and Linux relies on Secret Service; falling back to an insecure local file requires explicit user confirmation when unavailable.
+- The Tauri `fs`/`http` plugins are used exclusively inside Rust commands; frontend JS has no permission to directly read local files or send requests carrying the API key.
 
-Android：
+Android:
 
-- 文件选择器返回的 `content://` URI 通过 Tauri fs plugin 打开，上传链路仍需要真机/模拟器 smoke 覆盖。
-- 生命周期监听使用 Tauri `tauri://suspended` / `tauri://resumed` 事件；恢复前台时重新 bootstrap，接受 Runtime 的完整任务时间线与对应游标后恢复订阅；快照内已有事件不会重复追加。卸载或重新注册时会清理尚在异步注册中的监听，已排队的旧恢复回调不会再发起请求。
-- Android 通过生成工程注入的 `SecretPlugin` 使用 Android Keystore + AES-GCM 保存 API Key：密钥在 AndroidKeyStore 中生成且不可导出，加密后的密文存放在 `MODE_PRIVATE` 的 SharedPreferences 中。Android 生成插件已接入并有脚本/Rust 测试覆盖，真实设备仍需 smoke 验证；只有平台安全存储不可用且用户显式确认时，才允许不安全文件降级。
+- `content://` URIs returned by the file picker are opened via the Tauri `fs` plugin; the upload pipeline still needs real-device/emulator smoke coverage.
+- Lifecycle listening uses Tauri `tauri://suspended` / `tauri://resumed` events; returning to the foreground re-runs bootstrap, accepts the Runtime's full task timeline and corresponding cursor, and resumes subscriptions; events already present in the snapshot are not appended twice. Unmounting or re-registering cleans up listeners still awaiting async registration, and queued stale resume callbacks will not issue new requests.
+- Android stores the API Key using Android Keystore + AES-GCM via `SecretPlugin` injected into the generated project: the key is generated inside `AndroidKeyStore` as non-exportable, and the encrypted ciphertext is saved in `MODE_PRIVATE` `SharedPreferences`. The injected Android plugin is wired up with script/Rust test coverage, though real-device smoke verification is still needed; falling back to an insecure file is permitted only when platform secure storage is unavailable and the user explicitly confirms.
 
-iOS：
+iOS:
 
-- 仅 `keyring` 库的 `apple-native` backend 在代码层兼容 Keychain，未纳入构建/发布（无 iOS 工程/CI/真机路径），不是受支持的发布平台（见 [docs/build.md](../../docs/build.md) “Release 不含 iOS”）。
+- Only the `keyring` crate's `apple-native` backend has code-level Keychain compatibility; it is not included in builds/releases (no iOS project, CI, or device path) and is not a supported release platform (see [docs/build.md](../../docs/build.md) "Release excludes iOS").
 
-## 快速开始
+## Quick Start
 
 ```bash
 npm ci
@@ -49,17 +55,17 @@ npm run check
 npm run tauri:dev
 ```
 
-`npm run check` 当前包含 Biome、TypeScript、unit/jsdom integration tests、独立 Node production build 回归、cargo fmt、cargo check 和 cargo test。
+`npm run check` currently includes Biome, TypeScript, unit/jsdom integration tests, an isolated Node production build regression check, `cargo fmt`, `cargo check`, and `cargo test`.
 
-`npm run build` 将应用、React、其余依赖与代码高亮模块分别打包。highlight.js 的全部语言定义按文件名区间拆成四组，仍同步注册并保留自动检测；分包控制单个 chunk 的体积并细化缓存粒度，全部语言支持保持一致。总下载体积基本不变，独立 gzip 压缩会因减少字典复用而增加压缩体积。`npm run test:build` 在临时目录构建，检查默认 500 kB 限制、chunk 导入图，并执行生产高亮模块，核对完整语言列表、各语言高亮和自动检测结果。
+`npm run build` bundles the app, React, remaining dependencies, and syntax highlighting modules separately. All `highlight.js` language definitions are split into four groups by filename range, still registered synchronously with auto-detection preserved; chunk splitting bounds individual chunk sizes and refines cache granularity while keeping full language support intact. Total download size remains roughly unchanged, though separate gzip streams slightly increase compressed size due to reduced dictionary sharing. `npm run test:build` builds in a temporary directory, checks the default 500 kB chunk limit and chunk import graph, and executes the production highlighting module to verify the full language list, per-language highlighting, and auto-detection results.
 
-Biome 固定为 **2.5.10**，与 Console 和根目录 WebUI 配置保持一致；使用 `npm ci` 安装锁定版本。App 的 `biome.json` 使用独立嵌套配置（`root: false`），不继承 WebUI 格式规则，并显式启用 React 的 `noArrayIndexKey` 检查，避免依赖自动检测造成漏检；升级约定见 [构建文档](../../docs/build.md#6-git-hook-集成)。
+Biome is pinned to **2.5.10**, matching Console and the root WebUI configuration; use `npm ci` to install the locked version. The app's `biome.json` uses an independent nested configuration (`root: false`) without inheriting WebUI formatting rules and explicitly enables React's `noArrayIndexKey` rule rather than relying on auto-detection; see [build documentation](../../docs/build.md#6-git-hook-integration) for upgrade conventions.
 
-Runtime 默认连接 `http://127.0.0.1:8788`，受保护请求由 Tauri Rust command 注入 `X-Undefined-API-Key`。React 侧不直接持有 API Key。
+The Runtime connects to `http://127.0.0.1:8788` by default, and protected requests have `X-Undefined-API-Key` injected by Tauri Rust commands. React never holds the API Key directly.
 
-## Android smoke checklist
+## Android Smoke Checklist
 
-桌面检查通过后再运行：
+Run after desktop checks pass:
 
 ```bash
 npm run tauri:android:init
@@ -67,13 +73,13 @@ npm run tauri:android:prepare:check
 npm run tauri:android:debug -- --apk
 ```
 
-`tauri:android:init` 会在 Tauri 生成 Android 工程后运行仓库脚本，注入 HTML preview 专用的 `HtmlPreviewActivity` 和 Android Keystore 安全存储用的 `SecretPlugin`。`src-tauri/gen/` 是生成目录，不需要提交。
+`tauri:android:init` runs a repository script after Tauri generates the Android project, injecting `HtmlPreviewActivity` for HTML preview and `SecretPlugin` for Android Keystore secure storage. `src-tauri/gen/` is a generated directory and should not be committed.
 
-真机或模拟器至少验证：
+On a real device or emulator, verify at least:
 
-- 主界面渲染、移动端会话抽屉、软键盘弹出时输入区和命令面板不被遮挡。
-- Runtime LAN 连接、`/health`、发送消息、SSE/JSON fallback。
-- 后台运行中 job，回到前台后历史和 active jobs 能恢复。
-- 系统相册、Downloads、云盘 provider 返回的 `content://` 文件可以上传。
-- HTML 预览 Activity 打开、关闭后不会残留可见窗口或暴露外部导航。
-- 安全存储状态；Android 应能保存、重启后读取并删除 API Key。
+- Main UI rendering, mobile session drawer, and that the input box and command palette are not obscured when the soft keyboard opens.
+- Runtime LAN connectivity, `/health`, sending messages, and SSE/JSON fallback.
+- A job running in the background restores history and active jobs after returning to the foreground.
+- `content://` files returned from the system gallery, Downloads, and cloud drive providers can be uploaded.
+- Opening and closing the HTML preview Activity leaves no leftover visible window and exposes no external navigation.
+- Secure storage status; Android should be able to save, read after restart, and delete the API Key.

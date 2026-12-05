@@ -1,18 +1,24 @@
-# callable.json 配置指南
+<p align="center">
+  <a href="callable.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="callable.zh-CN.md">简体中文</a></sub>
+</p>
 
-通过在技能目录下放置 `callable.json`，可以将工具或 Agent 按白名单暴露给其他 Agent 调用，实现跨 Agent 协作与工具复用。
+# `callable.json` Configuration Guide
 
-## 支持的位置
+By placing a `callable.json` file inside a skill directory, you can expose tools or Agents to other Agents via an allowlist, enabling cross-Agent collaboration and tool reuse.
 
-| 位置 | 效果 |
+## Supported Locations
+
+| Location | Effect |
 |------|------|
-| `skills/agents/{agent_name}/callable.json` | 让该 Agent 可被其他 Agent 以 `call_{agent_name}` 工具调用 |
-| `skills/tools/{tool_name}/callable.json` | 让该主工具按白名单暴露给 Agent |
-| `skills/toolsets/{category}/{tool_name}/callable.json` | 让该工具集工具按白名单暴露给 Agent，注册名为 `{category}.{tool_name}` |
+| `skills/agents/{agent_name}/callable.json` | Allows other Agents to invoke this Agent via the `call_{agent_name}` tool |
+| `skills/tools/{tool_name}/callable.json` | Exposes this main tool to Agents based on the allowlist |
+| `skills/toolsets/{category}/{tool_name}/callable.json` | Exposes this toolset tool to Agents based on the allowlist, registered as `{category}.{tool_name}` |
 
-不存在 `callable.json` 时，工具/Agent 仅主 AI 可见（默认行为）。
+When `callable.json` does not exist, the tool/Agent is visible only to the main AI (default behavior).
 
-## 配置格式
+## Configuration Format
 
 ```json
 {
@@ -21,14 +27,14 @@
 }
 ```
 
-| 字段 | 类型 | 说明 |
+| Field | Type | Description |
 |------|------|------|
-| `enabled` | boolean | 是否启用 |
-| `allowed_callers` | array | 允许调用的 Agent 名称列表；`["*"]` 表示所有 Agent；`[]` 表示禁止所有 |
+| `enabled` | boolean | Whether sharing is enabled |
+| `allowed_callers` | array | List of Agent names allowed to call this target; `["*"]` allows all Agents; `[]` denies all |
 
-## Agent 互调用
+## Inter-Agent Calls
 
-让 Agent 可被其他 Agent 调用：
+Make an Agent callable by other Agents:
 
 ```
 skills/agents/web_agent/callable.json
@@ -41,9 +47,9 @@ skills/agents/web_agent/callable.json
 }
 ```
 
-注册后，其他 Agent 会获得 `call_web_agent` 工具，参数定义与 `web_agent` 的 `config.json` 一致。
+Once registered, other Agents receive a `call_web_agent` tool whose parameter schema matches `web_agent`'s `config.json`.
 
-限制只有特定 Agent 可调用：
+Restrict calls to specific Agents only:
 
 ```json
 {
@@ -52,23 +58,23 @@ skills/agents/web_agent/callable.json
 }
 ```
 
-### 工具命名
+### Tool Naming
 
-`{agent_name}` → 注册为 `call_{agent_name}`
+`{agent_name}` → registered as `call_{agent_name}`
 
-### 调用流程
+### Call Flow
 
 ```
-调用方 Agent → call_{target} → 权限检查 → ai_client.agent_registry.execute_agent() → 返回结果
+Caller Agent → call_{target} → Permission Check → ai_client.agent_registry.execute_agent() → Return Result
 ```
 
-- **自调用保护**：Agent 不会将自己注册为可调用工具
-- **上下文隔离**：每次调用有独立上下文，历史记录按 Agent 分组保存
-- **迭代限制**：受 `max_iterations`（默认 1000）约束，防止无限递归
+- **Self-call protection**: An Agent does not register itself as a callable tool
+- **Context isolation**: Each call runs in an isolated context, with conversation history saved per Agent
+- **Iteration limit**: Constrained by `max_iterations` (default `1000`) to prevent infinite recursion
 
-## 主工具共享（tools/）
+## Sharing Main Tools (`tools/`)
 
-让 `skills/tools/` 下的工具对 Agent 可见，避免在每个 Agent 下重复复制工具目录：
+Make tools under `skills/tools/` visible to Agents without duplicating tool directories under each Agent:
 
 ```
 skills/tools/send_message/callable.json
@@ -81,19 +87,19 @@ skills/tools/send_message/callable.json
 }
 ```
 
-- 若 Agent 本地 `tools/` 下存在同名工具，本地优先，共享工具被跳过
+- If a tool with the same name exists in the Agent's local `tools/` directory, the local tool takes precedence and the shared tool is skipped.
 
-## 工具集共享（toolsets/）
+## Sharing Toolsets (`toolsets/`)
 
-让 `skills/toolsets/` 下的工具对 Agent 可见。
+Make tools under `skills/toolsets/` visible to Agents.
 
-**单个工具**：在工具目录下放 `callable.json`：
+**Single tool**: Place `callable.json` inside the tool directory:
 
 ```
 skills/toolsets/render/render_html/callable.json
 ```
 
-**整个分类**：在分类目录下放 `callable.json`（上级覆盖下级，目录内所有工具均生效）：
+**Entire category**: Place `callable.json` inside the category directory (parent overrides child, applying to all tools in the directory):
 
 ```
 skills/toolsets/render/callable.json
@@ -106,21 +112,21 @@ skills/toolsets/render/callable.json
 }
 ```
 
-注册名为 `{category}.{tool_name}`（如 `render.render_html`）。若分类级和工具级同时存在，分类级优先。
+Registered under the name `{category}.{tool_name}` (e.g., `render.render_html`). If both category-level and tool-level configs exist, the category-level config takes precedence.
 
-- 若 Agent 本地 `tools/` 下存在同名工具，本地优先
+- If a tool with the same name exists in the Agent's local `tools/` directory, the local tool takes precedence.
 
-## 访问控制
+## Access Control
 
-权限检查在运行时进行：
+Permission checks are performed at runtime:
 
-1. 系统从 `context["agent_name"]` 获取调用方名称
-2. 检查是否在目标的 `allowed_callers` 中
-3. 不在列表中则返回权限错误，并记录警告日志
+1. The system retrieves the caller name from `context["agent_name"]`
+2. It checks whether the caller is in the target's `allowed_callers`
+3. If not in the list, it returns a permission error and logs a warning
 
-主 AI（非 Agent 上下文）始终可见所有工具，不受 `allowed_callers` 限制。
+The main AI (non-Agent context) always sees all tools and is not restricted by `allowed_callers`.
 
-## 日志
+## Logs
 
 ```
 [AgentToolRegistry] 注册可调用 agent: call_web_agent，允许调用方: 所有 agent
@@ -129,10 +135,10 @@ skills/toolsets/render/callable.json
 [AgentCall] web_agent 尝试调用 info_agent，但未被授权
 ```
 
-## 实现位置
+## Implementation Locations
 
 - `src/Undefined/skills/agents/agent_tool_registry.py` — `AgentToolRegistry`
-  - `_scan_callable_agents()`：扫描可调用 Agent
-  - `_scan_callable_main_tools()`：扫描可共享的 tools/ 和 toolsets/
-  - `_create_agent_call_handler()`：Agent 调用 handler（含权限检查）
-  - `_create_main_tool_proxy_handler()`：工具代理 handler（含权限检查）
+  - `_scan_callable_agents()`: Scans callable Agents
+  - `_scan_callable_main_tools()`: Scans shareable `tools/` and `toolsets/`
+  - `_create_agent_call_handler()`: Agent invocation handler (with permission checks)
+  - `_create_main_tool_proxy_handler()`: Tool proxy handler (with permission checks)

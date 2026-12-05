@@ -1,17 +1,23 @@
-# Undefined 主包
+<p align="center">
+  <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="README.zh-CN.md">简体中文</a></sub>
+</p>
 
-本目录包含机器人核心实现与运行时模块。
+# Undefined Main Package
 
-核心模块：
-- `ai/`：模型请求、提示词构建、工具调度、多模态与总结能力
-- `arxiv/`：arXiv 论文解析、元信息获取、PDF 下载与发送（自动触发 + AI 工具）
-- `bilibili/`：B 站视频解析、下载与发送（自动触发 + AI 工具）
-- `github/`：GitHub public 仓库链接/ID 解析、API 获取与图片卡片发送（自动触发）
-- `memes/`：全局表情包库、多模态解析管线与异步存储
-- `services/`：安全、命令、队列与协调服务
-- `skills/`：工具与智能体插件系统
-- `utils/`：通用工具与跨平台支持
-- `webui/`：WebUI 服务端
+This directory contains the core bot implementation and runtime modules.
 
-入口文件：
-- `main.py`：程序启动入口
+Core modules:
+- `ai/`: Model requests, prompt building, tool dispatching, multimodal capabilities, and summarization
+- `arxiv/`: arXiv paper parsing, metadata retrieval, PDF download, and sending (auto-triggered + AI tools)
+- `bilibili/`: Bilibili video parsing, download, and sending (auto-triggered + AI tools)
+- `github/`: GitHub public repository link/ID parsing, API retrieval, and image card sending (auto-triggered)
+- `memes/`: Global meme library, multimodal parsing pipeline, and async storage
+- `services/`: Security, command, queue, and coordination services
+- `skills/`: Tools and agent plugin system
+- `utils/`: General utilities and cross-platform support
+- `webui/`: WebUI server
+
+Entry file:
+- `main.py`: Program startup entry point

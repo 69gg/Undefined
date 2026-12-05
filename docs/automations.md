@@ -1,104 +1,110 @@
-# 自动化工作流（Automations）
+<p align="center">
+  <a href="automations.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="automations.zh-CN.md">简体中文</a></sub>
+</p>
 
-自动化让你用一张可视化流程图描述「**满足什么条件时，机器人自动做什么**」：消息命中关键词或 @、有人拍一拍、成员进退群、到达设定时间，都会按图中节点依次执行工具调用、模板加工、LLM 生成与条件分支，还能直接接管本轮 AI 回复。
+# Automations
 
-每张图由三部分组成：
+Automations let you describe "**when a condition is met, what the bot should automatically do**" using a visual flowchart: when a message matches keywords or an `@` mention, someone sends a poke, a member joins or leaves a group, or a scheduled time arrives, the workflow executes tool calls, template processing, LLM generation, and conditional branches step by step according to the graph nodes, and can also directly take over the current AI reply.
 
-- **触发器（start）**：什么时候运行；
-- **节点**：每一步做什么（调用工具、整理文本、生成内容、判断分支、循环）；
-- **连线（edges）**：节点之间的先后顺序。
+Each graph consists of three parts:
 
-能力边界：自动化不提供 HTTP 请求节点、代码执行节点、人工审批和独立子工作流文件；需要更复杂的外部调用时，请封装成工具后在工作流里使用。
+- **Trigger (`start`)**: when the workflow runs;
+- **Nodes**: what each step does (invoke a tool, format text, generate content, evaluate branches, loop);
+- **Edges (`edges`)**: the execution order between nodes.
 
-## 典型用途
+Capability boundaries: Automations do not provide HTTP request nodes, arbitrary code execution nodes, manual approval steps, or separate sub-workflow files; when you need more complex external calls, encapsulate them as tools and invoke them inside the workflow.
 
-| 场景 | 推荐做法 |
+## Typical Use Cases
+
+| Scenario | Recommended Approach |
 |---|---|
-| 定时提醒 / 每日播报 | `cron` / `daily` 触发 + 一个 LLM 或模板节点 |
-| 关键词 / @ 应答 | `message` 触发，配置 `mentions` 与文本匹配，需要时开启「接管本轮 AI 回复」 |
-| 入群欢迎 / 退群提示 | `member_join` / `member_leave` 触发，`{{trigger.nickname}}` 直接可用 |
-| 拍一拍彩蛋 | `poke` 触发 |
-| 多步骤任务链 | 多个节点串成一条线，中间用变量传递结果 |
+| Scheduled reminders / daily briefings | `cron` / `daily` trigger + an LLM or template node |
+| Keyword / `@` auto-replies | `message` trigger with `mentions` and text matching configured; enable "Take over current AI reply" when needed |
+| Group welcome / farewell notices | `member_join` / `member_leave` trigger, with `{{trigger.nickname}}` ready to use |
+| Poke Easter eggs | `poke` trigger |
+| Multi-step task chains | Multiple nodes chained sequentially, passing results via variables |
 
-## 三种创建方式
+## Three Ways to Create
 
-1. **对话创建**：直接告诉 AI 要什么，例如「每天早上八点半给我发一条待办提醒」，AI 会调用 `automation.create` 帮你建好。
-2. **WebUI 画布编辑器**：在「自动化」页新建或编辑，从节点盘添加节点、点选出点和目标完成连线，在右侧检查器填写参数。详见 [WebUI 指南](webui-guide.md)。
-3. **API 调用**：通过 Runtime API 的 `/api/v1/automations` 系列端点增删改查，字段说明见 [OpenAPI 说明](openapi.md)。
+1. **Conversational creation**: Tell the AI directly what you want—for example, "Send me a to-do reminder every morning at 8:30"—and the AI will call `automation.create` to set it up.
+2. **WebUI canvas editor**: Create or edit workflows on the "Automations" page by dragging/adding nodes from the palette, clicking source ports and targets to draw edges, and filling in parameters in the right-side inspector. See the [WebUI Guide](webui-guide.md).
+3. **API calls**: Create, read, update, and delete via the `/api/v1/automations` endpoints of the Runtime API; see [OpenAPI Reference](openapi.md) for field details.
 
-管理入口统一为六个工具 / API 动作：`automation.list` / `get` / `create` / `update` / `delete` / `set_enabled`。除了画完整流程图（提交 `nodes` + `edges`），简单场景还可以用「短命令」写法——只声明触发条件加一个动作（一段 prompt、一个工具或一个 Agent）。
+Management entrypoints are unified around six tools / API actions: `automation.list` / `get` / `create` / `update` / `delete` / `set_enabled`. Besides submitting a full flowchart (`nodes` + `edges`), simple scenarios can use the "short command" form—declaring just a trigger condition plus one action (a prompt, a tool, or an Agent).
 
-## 触发器（start）
+## Triggers (`start`)
 
-每张图有且只有一个 `start` 节点。消息类触发必须选择生效场景 `channels`（可多选）：`group`（QQ 群聊）、`private`（QQ 私聊）、`wechat`（微信私聊），并可用 `group_ids` / `user_ids` 进一步收窄。时间类触发不看场景，发送目标由任务的 `address` 决定（如 `qq:<QQ号>`、`group:<群号>`、`wechat:<逻辑QQ号>`）。
+Each graph has exactly one `start` node. Message-based triggers must specify active `channels` (multi-select): `group` (QQ group chat), `private` (QQ private chat), and `wechat` (WeChat private chat), and can further narrow targets with `group_ids` / `user_ids`. Time-based triggers ignore `channels`; their target destination is determined by the task's `address` (such as `qq:<QQ_ID>`, `group:<GROUP_ID>`, `wechat:<LOGICAL_QQ_ID>`).
 
-| kind | 含义 | 备注 |
+| kind | Meaning | Notes |
 |---|---|---|
-| `message` | 群聊 / 私聊 / 微信消息 | 需选 `channels` |
-| `poke` | 拍一拍 | 仅群聊、QQ 私聊 |
-| `member_join` / `member_leave` | 入群 / 退群 | 仅群聊 |
-| `cron` | 五段 crontab 定时 | 如 `0 9 * * *` |
-| `daily` | 每天固定时刻 | 补零的 `HH:MM`（`00:00`–`23:59`） |
-| `at` | 单次定时 | ISO-8601 日期时间，时区可选 |
-| `interval` | 固定间隔循环 | 正整数秒 |
+| `message` | Group / private / WeChat message | Requires `channels` |
+| `poke` | Poke | Group chat and QQ private chat only |
+| `member_join` / `member_leave` | Member join / leave | Group chat only |
+| `cron` | 5-field crontab schedule | e.g., `0 9 * * *` |
+| `daily` | Fixed time every day | Zero-padded `HH:MM` (`00:00`–`23:59`) |
+| `at` | One-shot schedule | ISO-8601 datetime, optional timezone |
+| `interval` | Fixed-interval loop | Positive integer seconds |
 
-时间格式在保存时即校验，非法配置会直接报错，不会出现「保存成功却从不执行」的情况。
-消息触发器和 `branch.if` 的 `clock.after` / `clock.before` 同样必须是有效的 `HH:MM`；无效窗口不会被当成“未配置”。任务级 `max_executions` 只能是正整数或 `null`（清除限制）。
+Time formats are validated on save; invalid configurations fail immediately instead of "saving successfully and never executing."
+`clock.after` / `clock.before` in message triggers and `branch.if` must also be valid `HH:MM` values; invalid windows are never treated as "unconfigured." Task-level `max_executions` may only be a positive integer or `null` (to clear the limit).
 
-### @ 匹配规则（仅 message）
+### `@` Matching Rules (`message` only)
 
-消息里的 at 在匹配前形如 `[@10001]` 或 `[@10001(昵称)]`：
+Before matching, `@` mentions in a message look like `[@10001]` or `[@10001(nickname)]`:
 
-- `mentions: ["10001"]` 表示这条工作流要求出现 @10001，并把这一枚 @ 从文本中剥掉；`"*"` 表示消费任意一枚尚未被消费的 @；可写多条依次消费。
-- 只有写入且匹配到的 @ 才会被剥除，其余 @ 原样保留在文本里。
-- 不写 `mentions` 就不设 @ 条件，整段原文参与匹配。
-- `pass_text` 决定下游拿到的 `{{trigger.text}}` 是原始全文（`original`）还是剥完 @ 的文本（`stripped`）；写了 `mentions` 时默认 `stripped`。
-- 文本匹配支持 contains / keyword / regex 三种方式（`text_match` + `text`）。
-- regex 匹配有引擎级超时；表达式回溯超时会按“不匹配”处理，不会阻塞事件循环。
+- `mentions: ["10001"]` means the workflow requires `@10001` to appear and strips that mention from the text; `"*"` consumes any single not-yet-consumed `@`; multiple entries can be listed and consumed in order.
+- Only `@` mentions that are listed and matched are stripped; all other `@` mentions remain intact in the text.
+- Omitting `mentions` imposes no `@` condition, and the full original text is matched.
+- `pass_text` determines whether downstream nodes receive `{{trigger.text}}` as the original full text (`original`) or the mention-stripped text (`stripped`); defaults to `stripped` when `mentions` is specified.
+- Text matching supports `contains` / `keyword` / `regex` modes (`text_match` + `text`).
+- `regex` matching enforces an engine-level timeout; if backtracking times out, it is treated as non-matching without blocking the event loop.
 
-### 是否接管本轮 AI 回复
+### Taking Over the Current AI Reply
 
-默认情况下，命中工作流的消息仍会照常交给主 AI 回复，工作流只在后台运行。如果希望这条消息完全交给工作流处理、避免重复回复，请在 start 中显式开启「接管本轮 AI 回复」（`consume_ai_loop=true`）。WebUI 新建的任务默认既不拦截主 AI，也不自动发送最终值。
+By default, messages matching a workflow are still passed to the main AI for reply as usual, while the workflow runs in the background. If you want the message handled exclusively by the workflow to avoid duplicate replies, explicitly enable "Take over current AI reply" (`consume_ai_loop=true`) in `start`. Tasks newly created in the WebUI default to neither intercepting the main AI nor automatically sending the final value.
 
-两点硬性前提：对应消息处理开关必须打开（群聊 / 私聊各自的 `should_process_*`、拍一拍的 `process_poke_message`），否则事件不会进入自动化匹配；机器人自己的消息也不会触发自动化。群消息、拍一拍和成员进退群通知都先经过群白名单 / 黑名单访问控制，未获准的群不会启动工作流或查询成员昵称。另外自动化逐条处理消息，发生在同 sender 消息合并之前，详见 [消息合并](message-batching.md)。
+Two hard prerequisites: the corresponding message-processing toggles must be enabled (`should_process_*` for group/private chats, `process_poke_message` for pokes), otherwise events never enter automation matching; messages sent by the bot itself also never trigger automations. Group messages, pokes, and member join/leave notices all pass through group allowlist/blocklist access control first—unauthorized groups will not launch workflows or query member nicknames. Additionally, automations process messages one by one, before same-sender message batching; see [Message Batching](message-batching.md).
 
-## 节点类型
+## Node Types
 
-| 类型 | 作用 |
+| Type | Purpose |
 |---|---|
-| `tool` | 调用一个工具或 Agent，参数支持 `{{ }}` 变量 |
-| `template` | 用模板整理文本，不消耗模型 |
-| `llm.blank` | 自由 LLM：从工具 / 工具集 / Agent 中挑一份白名单供其调用 |
-| `llm.agent` | 交给某个现成 Agent 处理 |
-| `llm.main` | 走主 AI 完整流程（原「自我督办」模式） |
-| `branch.if` | if / else if 条件分支，else 出边必填 |
-| `branch.llm` | 由模型在若干选项中单选，选中项决定走向 |
-| `loop.times` / `loop.each` | 循环执行一组子节点，次数受配置的循环上限约束（默认 25，可调大），可用 `{{index}}` / `{{item}}` |
+| `tool` | Invokes a tool or Agent; arguments support `{{ }}` variables |
+| `template` | Formats text with a template without consuming LLM calls |
+| `llm.blank` | Freeform LLM: picks an allowlist of tools / toolsets / Agents for it to call |
+| `llm.agent` | Delegates processing to an existing Agent |
+| `llm.main` | Runs the full main AI pipeline (formerly "self-supervision" mode) |
+| `branch.if` | `if / else if` conditional branching; an `else` outgoing edge is required |
+| `branch.llm` | Lets the model choose one option from several candidates; the selected option determines the branch |
+| `loop.times` / `loop.each` | Loops over a group of child nodes, bounded by the configured loop cap (default 25, configurable higher), with `{{index}}` / `{{item}}` available |
 
-`loop.times.count` 必须为非负整数：`0` 跳过循环体并继续出口路径，省略时使用配置的循环上限。负数、布尔值、字符串和其他非整数类型会在创建、更新或启用时被拒绝；实际执行次数仍受 `max_iterations` 与配置上限约束。
+`loop.times.count` must be a non-negative integer: `0` skips the loop body and continues along the exit path, and omitting it uses the configured loop limit. Negative numbers, booleans, strings, and other non-integer types are rejected during creation, update, or enabling; the actual iteration count remains bounded by `max_iterations` and the configured limit.
 
-直接加载的旧存档若含 `count: null`，运行时按省略次数处理，使用配置的循环上限；这项兼容不放宽新任务的写入校验，也不会把显式的 `0` 改成默认次数。
+Legacy archives loaded directly with `count: null` are treated at runtime as omitted, using the configured loop limit; this compatibility does not relax write validation for new tasks, nor does it turn an explicit `0` into the default count.
 
-工具节点的 `args` 是 JSON 对象；WebUI 检查器按 JSON 值编辑每个参数，因此数字、布尔值、数组、对象、`null` 与字符串会保留原类型（字符串可写成 JSON 字符串，无法解析为 JSON 的输入也按字符串保存）。`llm.blank.tools` 中的名称先按注册表名称精确匹配，包括 `send_message` 这类裸兼容别名；仅当精确名称不存在时，短名称才按 basename 做唯一无歧义解析。带命名空间的完整名称不会退化为 basename 匹配。
+A tool node's `args` is a JSON object; the WebUI inspector edits each argument as a JSON value, so numbers, booleans, arrays, objects, `null`, and strings preserve their original types (strings can be entered as JSON strings, and inputs that cannot be parsed as JSON are saved as strings). Names in `llm.blank.tools` are first matched exactly against registry names, including bare compatibility aliases such as `send_message`; only when no exact match exists is a short name resolved unambiguously by basename. Full namespaced names never fall back to basename matching.
 
-执行规则一句话版：有依赖就等待——普通并行汇合会等所有有效上游完成；条件分支只激活选中路径，未选路径会传播为“跳过”，所以互斥 case 可以直接或在下游安全汇合。无依赖的节点一旦就绪就立即并行执行。循环的 `index` / `item` 是每个循环、每次迭代的局部上下文，嵌套或并行循环不会互相覆盖。循环结束仅回写本轮新增或更新的输出，不会用进入循环时的旧快照覆盖并行分支已经发布的结果。LLM 与模板节点默认只产出内容不发消息，勾选 `emit` 后才会发送（消息触发发到当前会话，时间触发发到任务地址）。任一节点失败则整图停止；只有从旧定时任务迁移出的图保留“工具失败后继续”的历史兼容行为。
+Execution semantics in one sentence: wait when there are dependencies—normal parallel joins wait for all valid upstream nodes to finish; conditional branches activate only the chosen path and propagate "skipped" along unselected paths, so mutually exclusive cases can merge safely either directly or downstream. Nodes with no pending dependencies execute in parallel immediately once ready. Loop `index` / `item` values live in a per-loop, per-iteration local context, so nested or parallel loops never overwrite one another. When a loop finishes, it writes back only outputs added or updated during that loop, never overwriting results already published by parallel branches with a pre-loop snapshot. LLM and template nodes produce output without sending messages by default, and only send when `emit` is checked (message triggers send to the current session; time triggers send to the task `address`). Any node failure stops the entire graph; only graphs migrated from legacy scheduled tasks retain the historical compatibility behavior of continuing after tool failure.
 
-## 变量系统
+## Variable System
 
-- 上游输出默认可用 `{{节点id}}` 引用。
-- 节点 ID 必须是字母或下划线开头的标识符，不能包含点号，也不能使用运行时保留字。
-- 工具与 LLM 节点可勾选「存储为变量」（`store_output` + `output_var`），下游用 `{{名称}}` 读取；名称不能占用保留字 `trigger` / `nodes` / `index` / `item` / `vars` / `start` / `else`。
-- 三种 LLM 节点还支持变量提取（`extract_vars`）：声明若干「名称 + 说明」，运行时会注入对应的 `extract_<名称>` 工具，由模型在回答时调用写入。
-- 所有触发器都提供 `{{trigger.*}}`：`channel`、`sender_id`、`nickname`、`group_id`、`address`、`time` 等；普通消息额外附带当前消息的 `message_id`、`attachments`、`message_content`、`reply_context`。入退群事件的 `{{trigger.nickname}}` 会解析为新成员的群名片 / QQ 昵称。
+- Upstream outputs can be referenced by default via `{{node_id}}`.
+- Node IDs must be identifiers starting with a letter or underscore, cannot contain dots, and cannot use runtime reserved words.
+- Tool and LLM nodes can check "Store as variable" (`store_output` + `output_var`) so downstream nodes can read `{{name}}`; names cannot use reserved words `trigger` / `nodes` / `index` / `item` / `vars` / `start` / `else`.
+- All three LLM node types also support variable extraction (`extract_vars`): declare "name + description" pairs, and at runtime corresponding `extract_<name>` tools are injected for the model to call and populate while answering.
+- Every trigger provides `{{trigger.*}}`: `channel`, `sender_id`, `nickname`, `group_id`, `address`, `time`, etc.; regular messages additionally provide `message_id`, `attachments`, `message_content`, and `reply_context` for the current message. For join/leave events, `{{trigger.nickname}}` resolves to the new member's group card / QQ nickname.
 
-## 从旧定时任务升级
+## Upgrading from Legacy Scheduled Tasks
 
-启动时若还没有 `data/automations.json` 但存在旧的 `scheduled_tasks.json`，会自动把旧任务转换为流程图格式写入新文件；旧文件保留不动，之后也不再双写。旧 `/api/v1/schedules` 接口与 `scheduler.*` 工具已下线，统一使用 `/api/v1/automations` 与 `automation.*`。
+At startup, if `data/automations.json` does not yet exist while a legacy `scheduled_tasks.json` is present, legacy tasks are automatically converted into the flowchart format and written to the new file; the legacy file is left untouched and dual-writing is no longer performed afterward. The old `/api/v1/schedules` endpoints and `scheduler.*` tools have been retired in favor of `/api/v1/automations` and `automation.*`.
 
-任务编辑、删除与运行结果的保存共用串行写入锁，每次写入冻结完整快照并原子替换文件。并发保存不会让旧快照覆盖后续删除或新增；等待保存锁或写入期间收到取消时，已发生的内存变更仍会完成持久化，再释放锁并传播取消。调用方在进入保存流程前已经修改共享任务字典，因此等待保存锁也必须受取消保护；仅保护最终写盘会让取消后的内存与磁盘分叉，已删除任务可能在重启后恢复。代价是关闭时需要等待前序写入收敛。
+Task edits, deletions, and run-result saves share a serial write lock, freezing a full snapshot and atomically replacing the file on each write. Concurrent saves cannot let a stale snapshot overwrite a subsequent deletion or addition; if cancellation arrives while waiting for the save lock or during a write, in-memory changes that have already occurred still finish persisting before releasing the lock and propagating cancellation. Because callers already mutate the shared task dictionary before entering the save path, waiting for the save lock must also be protected from cancellation; protecting only the final disk flush would cause memory and disk to diverge after cancellation, potentially resurrecting deleted tasks on restart. The trade-off is that shutdown must wait for pending writes to settle.
 
-## 配置与限制
+## Configuration and Limits
 
-`[automations]` 配置节控制总开关、最大节点数（30）、全局并发（16，支持热更新）、节点 / 整图超时（600s / 1200s）、循环上限（默认 25，无内置硬顶）等，完整字段见 [配置说明](configuration.md)。事件类工作流默认不设冷却时间。
+The `[automations]` configuration section controls the master switch, maximum node count (`30`), global concurrency (`16`, hot-reloadable), per-node / whole-graph timeouts (`600s` / `1200s`), loop cap (default `25`, no built-in hard ceiling), and more; see [Configuration Guide](configuration.md) for all fields. Event-driven workflows have no cooldown by default.
 
-停用的任务会立即取消下次执行计划，重新启用前会先做一次完整校验；校验不过的历史任务不会被删除或改写，但必须修正到合法后才能再次启用或保存编辑。
+Disabling a task immediately cancels its next scheduled run, and re-enabling it performs a full validation first; legacy tasks that fail validation are neither deleted nor rewritten, but must be fixed to be valid before they can be re-enabled or saved after editing.

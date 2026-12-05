@@ -1,143 +1,148 @@
+<p align="center">
+  <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="README.zh-CN.md">简体中文</a></sub>
+</p>
+
 # scripts/
 
-运维与维护脚本集合。
+Collection of operations and maintenance scripts.
 
-> 容器化部署入口不是脚本，而是包内命令 `uv run deploy`（实现位于
-> `src/Undefined/deploy/`），见 [容器化一键部署](../docs/docker-deploy.md)。
+> The containerized deployment entrypoint is not a script here, but the package command `uv run deploy` (implemented in `src/Undefined/deploy/`). See [Containerized One-Shot Deployment](../docs/docker-deploy.md).
 
-## 脚本列表
+## Script List
 
-### [`build_native_apps.py`](build_native_apps.py) — 本地原生 App 构建
+### [`build_native_apps.py`](build_native_apps.py) — Local Native App Build
 
-统一编排本机可构建的 Console / Chat 原生产物。脚本不会自动安装系统依赖、Android SDK 包或 Rust target；`check` 子命令只报告缺口并给出修复提示。
+Orchestrates building native Console / Chat artifacts locally on the host machine. The script does not automatically install system dependencies, Android SDK packages, or Rust targets; the `check` subcommand only reports gaps and prints remediation hints.
 
 ```bash
-# 查看将要执行的本地构建矩阵
+# Inspect the local build matrix that would run
 uv run python scripts/build_native_apps.py list --product all --targets all --android-abi all
 
-# 检查 Android arm64 debug APK 构建环境
+# Check the Android arm64 debug APK build environment
 uv run python scripts/build_native_apps.py check --targets android --android-abi arm64-v8a
 
-# 构建 Chat arm64 debug APK
+# Build the Chat arm64 debug APK
 uv run python scripts/build_native_apps.py build --product chat --targets android --android-abi arm64-v8a
 
-# 构建 Console + Chat 的 Linux deb
+# Build Linux deb packages for Console + Chat
 uv run python scripts/build_native_apps.py build --product all --targets desktop --desktop-bundles deb
 ```
 
-常用参数：
+Common flags:
 
-- `--product chat|console|all`：选择 App，默认 `chat`。
-- `--targets android|desktop|all`：选择本机目标，默认 `android`。
-- `--android-abi arm64-v8a|armeabi-v7a|x86|x86_64|all`：选择 Android ABI，默认 `arm64-v8a`。
-- `--desktop-bundles deb|appimage|all`：Linux 桌面包类型，默认 `deb`。
-- `--android-init auto|always|skip`：Android 生成工程初始化策略，默认 `auto`。
-- `--output-dir PATH`：产物收集目录，默认 `dist/native/<short-sha>/`。
-- `--dry-run`：只打印命令，不执行。
-- `--no-install-deps`：不在缺少 `node_modules/.bin/tauri` 时自动执行 `npm ci`。
+- `--product chat|console|all`: Select app(s); defaults to `chat`.
+- `--targets android|desktop|all`: Select host target(s); defaults to `android`.
+- `--android-abi arm64-v8a|armeabi-v7a|x86|x86_64|all`: Select Android ABI(s); defaults to `arm64-v8a`.
+- `--desktop-bundles deb|appimage|all`: Linux desktop bundle type; defaults to `deb`.
+- `--android-init auto|always|skip`: Initialization policy for generated Android project; defaults to `auto`.
+- `--output-dir PATH`: Output collection directory; defaults to `dist/native/<short-sha>/`.
+- `--dry-run`: Print commands only without executing.
+- `--no-install-deps`: Do not automatically run `npm ci` when `node_modules/.bin/tauri` is missing.
 
-### [`sync_config_template.py`](sync_config_template.py) — 同步配置模板与注释
+### [`sync_config_template.py`](sync_config_template.py) — Sync Config Template & Comments
 
-保留当前 `config.toml` 已有配置值，同时把 `config.toml.example` 中新增的配置项、默认空表和双语注释同步回来。
+Preserves existing values in `config.toml` while syncing newly added configuration keys, default empty tables, and bilingual comments from `config.toml.example`.
 
 ```bash
-# 直接用 Python 运行
+# Run directly with Python
 python scripts/sync_config_template.py
 
-# 若希望复用项目虚拟环境，也可这样运行
+# Or run using the project virtual environment
 uv run python scripts/sync_config_template.py
 
-# 仅预览，不落盘
+# Preview only without writing to disk
 python scripts/sync_config_template.py --dry-run
 
-# 输出同步后的完整内容
+# Print the full synchronized output
 python scripts/sync_config_template.py --stdout
 ```
 
-**适用场景**：
-- 项目升级后想把新增配置项补齐到现有 `config.toml`
-- 想恢复 `config.toml.example` 中的最新双语注释
-- 不想手工比对新旧配置文件
+**Use cases**:
+- Backfilling new configuration keys into an existing `config.toml` after a project upgrade
+- Restoring the latest bilingual comments from `config.toml.example`
+- Avoiding manual diffs between old and new config files
 
-### [`reembed_cognitive.py`](reembed_cognitive.py) — 认知记忆向量库重嵌入
+### [`reembed_cognitive.py`](reembed_cognitive.py) — Re-embed Cognitive Memory Vector Store
 
-当更换嵌入模型（维度变化或模型升级）时，对 ChromaDB 中的 `cognitive_events` 和 `cognitive_profiles` 进行全量重嵌入。
+Re-embeds all entries in ChromaDB's `cognitive_events` and `cognitive_profiles` when switching embedding models (dimension changes or model upgrades).
 
-**原理**：ChromaDB 存储了完整的原文本（`documents`），脚本读取所有记录，用新模型重新计算向量后 upsert 覆写，metadata 保持不变。
+**How it works**: ChromaDB stores the full original text (`documents`); the script reads every record, recomputes vectors using the new model, and upserts them while keeping metadata intact.
 
-脚本不重新读取侧写 Markdown，也不用于历史侧写恢复。恢复版本或从当前 Markdown 更新检索正文与向量，请使用下方的 `restore_profile.py restore` / `sync`。
+The script does not re-read profile Markdown files and is not for restoring historical profile revisions. To restore a revision or sync retrieval text and vectors from current Markdown, use `restore_profile.py restore` / `sync` below.
 
-**维度变化**：collection 在首次写入时定维，异维 upsert 会直接报 `InvalidArgumentError`。脚本把新向量写入临时 collection，全部写完并校验记录数后才删除旧库、把临时库换名为正式库。实际运行会清理未完成的临时库，或在正式库缺失时恢复临时库。
+**Dimension changes**: A collection fixes its vector dimension on first write, so upserting vectors of a different dimension raises `InvalidArgumentError`. The script writes new vectors into a temporary collection, deletes the old collection only after all writes finish and record counts match, and renames the temporary collection to the production name. Actual runs clean up incomplete temporary collections or recover a temporary collection if the production one is missing.
 
-`--dry-run` 先复制向量库到系统临时目录，仅在副本上打开 Chroma 客户端，源向量库的数据和文件均不修改。它不会创建缺失的 collection、删除残留临时库或把临时库换名；若只有临时库，会读取其中的记录预览恢复后的重嵌入。预览仍会调用嵌入 API 计算向量，并可能记录 token 用量；需要足够临时磁盘空间保存完整副本。运行前停止机器人及其他写入该库的进程，保证复制和正式迁移读取一致的数据。
+`--dry-run` copies the vector store to a system temp directory first and opens the Chroma client only on the copy, leaving source vector store data and files untouched. It does not create missing collections, delete leftover temporary collections, or rename temporary collections; if only a temporary collection exists, it reads its records to preview post-recovery re-embedding. Previewing still calls the embedding API to compute vectors and may record token usage; sufficient temporary disk space is required for a full copy. Stop the bot and any other processes writing to the store beforehand so copies and actual migrations read consistent data.
 
-**前置条件**：先在 `config.toml` 中将 `[models.embedding]` 更新为新模型配置。
+**Prerequisite**: Update `[models.embedding]` in `config.toml` to the new model configuration first.
 
 ```bash
-# 全量重嵌入（事件 + 侧写）
+# Re-embed everything (events + profiles)
 uv run python scripts/reembed_cognitive.py
 
-# 仅重嵌入事件
+# Re-embed events only
 uv run python scripts/reembed_cognitive.py --events-only
 
-# 仅重嵌入侧写
+# Re-embed profiles only
 uv run python scripts/reembed_cognitive.py --profiles-only
 
-# 自定义批大小（默认 32，降低可减小 API 压力）
+# Custom batch size (default 32; lower to reduce API pressure)
 uv run python scripts/reembed_cognitive.py --batch-size 16
 
-# 模拟运行（不修改源 ChromaDB，用于验证配置和统计数量）
+# Dry run (does not modify source ChromaDB; verifies config and counts)
 uv run python scripts/reembed_cognitive.py --dry-run
 
-# 详细日志
+# Verbose logging
 uv run python scripts/reembed_cognitive.py -v
 ```
 
-**注意**：
-- 运行期间不要同时启动机器人，避免 ChromaDB 写入冲突
-- 大量记录时注意 API 限速，可通过 `--batch-size` 降低并发
-- 建议先用 `--dry-run` 确认记录数量和配置正确性
+**Notes**:
+- Do not run the bot at the same time to avoid ChromaDB write conflicts
+- Watch API rate limits on large datasets; reduce concurrency via `--batch-size`
+- Run `--dry-run` first to verify record counts and configuration correctness
 
-### [`restore_profile.py`](restore_profile.py) — 认知记忆侧写历史版本恢复
+### [`restore_profile.py`](restore_profile.py) — Restore Cognitive Memory Profile Revisions
 
-侧写每次写入前会把旧内容存成历史快照（`cognitive.profile.revision_keep`，默认 5 份）。本脚本提供历史版本的列出、查看与恢复入口。
+Before each profile write, the previous content is saved as a historical snapshot (`cognitive.profile.revision_keep`, default 5). This script provides commands to list, inspect, and restore historical revisions.
 
 ```bash
-# 列出某用户/群聊的历史版本
+# List historical revisions for a user or group
 uv run python scripts/restore_profile.py list --entity-type user --entity-id 123456
 
-# 查看某个历史版本内容
+# Inspect the contents of a specific revision
 uv run python scripts/restore_profile.py show --entity-type user --entity-id 123456 --revision 20260101000000000000.md
 
-# 停止机器人及其他写入进程后恢复，并同步该实体的检索正文与向量
+# Stop the bot and other writers, then restore and sync retrieval text & vector for that entity
 uv run python scripts/restore_profile.py restore --entity-type user --entity-id 123456 --revision 20260101000000000000.md
 
-# 仅预览，不写盘
+# Preview only without writing to disk
 uv run python scripts/restore_profile.py restore --entity-type user --entity-id 123456 --revision 20260101000000000000.md --dry-run
 
-# 补同步当前 Markdown（例如恢复成功但向量写入失败后重试）
+# Re-sync from current Markdown (e.g., retry after restore succeeded but vector write failed)
 uv run python scripts/restore_profile.py sync --entity-type user --entity-id 123456 --dry-run
 uv run python scripts/restore_profile.py sync --entity-type user --entity-id 123456
 ```
 
-`restore` 默认恢复 Markdown、把当前内容另存为历史快照，并使用当前 cognitive 嵌入配置更新 `cognitive_profiles` 中该实体的检索正文与向量。`sync` 只从当前 Markdown 补同步检索，不创建快照。模型请求失败时文件保持原状；向量写入失败时命令报错，已恢复文件保留，可修复错误后重跑 `sync`，无需依赖可能已被清理的旧快照。文件与向量库没有跨存储事务，实际恢复/同步前需停止机器人和其他写入进程，成功后再启动。
+By default, `restore` restores the Markdown file, saves the current content as a historical snapshot, and updates the entity's retrieval text and vector in `cognitive_profiles` using the current cognitive embedding config. `sync` updates retrieval from the current Markdown only without creating a snapshot. If the model request fails, files remain untouched; if the vector write fails, the command errors while keeping the restored file so you can fix the issue and re-run `sync` without relying on a potentially pruned snapshot. Because files and the vector store do not share cross-store transactions, stop the bot and other writer processes before running `restore` / `sync`, then restart afterward.
 
-`--dry-run` 展示文件内容、检索正文与路径，不打开 Chroma、不调用模型、不写盘。目录默认来自 TOML 配置的 `cognitive.profile.path` 与 `cognitive.vector_store.path`；操作独立副本时同时传入 `--profiles-path` 和 `--db-path`。实际恢复/同步会调用嵌入 API，可能记录 token 用量。若新模型维度不同于现有库，先完成全库重嵌入再恢复/同步单个侧写。
+`--dry-run` prints file contents, retrieval text, and paths without opening Chroma, calling the model, or writing to disk. Directories default to `cognitive.profile.path` and `cognitive.vector_store.path` from TOML config; pass both `--profiles-path` and `--db-path` when operating on standalone copies. Actual `restore` / `sync` calls the embedding API and may record token usage. If the new model's vector dimension differs from the existing store, re-embed the full store before restoring/syncing an individual profile.
 
-### release_notes.py — 发布版本校验与 Release notes 生成
+### `release_notes.py` — Release Version Validation & Release Notes Generation
 
-Release workflow 使用这个脚本在构建前校验版本一致性，并在发布阶段从 `CHANGELOG.md` 最新版本条目生成 GitHub Release 说明。Release notes 会先写入 changelog 自动提取内容，再用 `---` 分隔并追加 `Detailed Changes`，按上一个 tag 到当前 tag 的 commit 主题分类列出 features、bug fixes 和 maintenance/others。
-`src/Undefined/__init__.py` 中的 `__version__` 既支持普通赋值，也支持 `__version__: str = "..."` 这种带类型注解的写法。
+The release workflow uses this script to validate version consistency before building and to generate GitHub Release notes from the latest version entry in `CHANGELOG.md`. Release notes begin with the content extracted from the changelog, followed by `---` and a `Detailed Changes` section grouping commit subjects from the previous tag to the current tag into features, bug fixes, and maintenance/others.
+`__version__` in `src/Undefined/__init__.py` supports both plain assignments and type-annotated assignments such as `__version__: str = "..."`.
 
 ```bash
-# 校验 tag、构建版本和 CHANGELOG 最新版本一致
+# Verify that tag, build versions, and the latest CHANGELOG entry match
 uv run python scripts/release_notes.py validate --tag v3.4.0
 
-# 从 CHANGELOG 最新条目生成 Release notes，并追加 Detailed Changes
+# Generate Release notes from the latest CHANGELOG entry and append Detailed Changes
 python3 scripts/release_notes.py notes --tag v3.4.0 --output release_notes.md
 ```
 
-**校验范围**：
+**Validation scope**:
 
 - `pyproject.toml`
 - `src/Undefined/__init__.py`
@@ -145,17 +150,17 @@ python3 scripts/release_notes.py notes --tag v3.4.0 --output release_notes.md
 - `apps/undefined-console/package-lock.json`
 - `apps/undefined-console/src-tauri/Cargo.toml`
 - `apps/undefined-console/src-tauri/tauri.conf.json`
-- `apps/undefined-console/src-tauri/Cargo.lock` 根包版本
+- `apps/undefined-console/src-tauri/Cargo.lock` root package version
 - `apps/undefined-chat/package.json`
 - `apps/undefined-chat/package-lock.json`
 - `apps/undefined-chat/src-tauri/Cargo.toml`
 - `apps/undefined-chat/src-tauri/tauri.conf.json`
-- `apps/undefined-chat/src-tauri/Cargo.lock` 根包版本
-- `CHANGELOG.md` 最新版本条目
+- `apps/undefined-chat/src-tauri/Cargo.lock` root package version
+- Latest version entry in `CHANGELOG.md`
 
-### bump_version.py — 同步项目版本号
+### `bump_version.py` — Synchronize Project Version Numbers
 
-统一以 `pyproject.toml` 的主版本为源，更新 Python 包、Console 和 Chat 的版本文件。
+Using `pyproject.toml` as the canonical version source, updates version files across the Python package, Console, and Chat.
 
 ```bash
 uv run python scripts/bump_version.py 3.6.0
@@ -163,7 +168,7 @@ uv run python scripts/bump_version.py 3.6.0 --dry-run
 uv run python scripts/bump_version.py 3.6.0 --commit
 ```
 
-同步范围：
+Sync scope:
 
 - `pyproject.toml`
 - `src/Undefined/__init__.py`
@@ -178,17 +183,17 @@ uv run python scripts/bump_version.py 3.6.0 --commit
 - `apps/undefined-chat/src-tauri/tauri.conf.json`
 - `apps/undefined-chat/src-tauri/Cargo.lock`
 
-非 dry-run 时脚本还会执行 `uv sync`，并分别在 Console / Chat 下执行 `npm install --package-lock-only` 与 `cargo update --workspace`，保证 lock 文件和 manifest 不漂移。
-每次运行都会逐一核对所有版本文件，即使 `pyproject.toml` 已是目标版本也会补齐其余目标；非 dry-run 时仍完整执行锁文件同步。若写文件或同步依赖中途失败，修复原因后重跑同一个版本即可继续，不会因主版本已更新而跳过。锁同步实际修改的 `uv.lock`、`package-lock.json` 和 `Cargo.lock` 也会列入本次变更清单。`--commit` 会核对并暂存上述完整的版本管理目标与 `uv.lock`，包括上次失败前已写入的目标，即使本次没有文件写入差异也会检查；只有这些目标存在待提交差异时才创建提交，已暂存的无关文件保持暂存状态，不纳入版本提交。`--dry-run` 只预览版本文件差异，不写盘、执行依赖同步或运行 Git。
-脚本更新 JSON manifest 时只替换顶层 `version` 字段，保留现有格式，避免 Tauri 配置与 Biome 格式化规则漂移。
+When not in dry-run mode, the script also runs `uv sync`, plus `npm install --package-lock-only` and `cargo update --workspace` in both Console and Chat to keep lock files and manifests aligned.
+Each invocation verifies every version file individually, updating any remaining targets even if `pyproject.toml` is already at the target version; in non-dry-run mode, lock-file synchronization still runs in full. If writing files or syncing dependencies fails partway through, fix the cause and re-run with the same version to resume—it will not skip because the primary version was already updated. Any `uv.lock`, `package-lock.json`, and `Cargo.lock` files modified by lock sync are also included in the change list. `--commit` checks and stages the complete set of managed version targets above plus `uv.lock`, including targets already written before a previous failure, even when this run produced no file-write diff; a commit is created only when those targets have pending changes to commit, while unrelated already-staged files stay staged and are excluded from the version commit. `--dry-run` previews version file diffs only without writing to disk, syncing dependencies, or running Git.
+When updating JSON manifests, the script replaces only the top-level `version` field while preserving existing formatting so Tauri configs do not drift from Biome formatting rules.
 
-### prepare_tauri_android.py — 生成后 Android 修补
+### `prepare_tauri_android.py` — Post-Init Android Patching
 
-Tauri 的 `src-tauri/gen/` 是生成目录，不提交到仓库。Undefined Chat 需要移动端 HTML 预览使用独立 Android Activity，并需要 Android Keystore 安全存储插件，因此 Chat 的 `npm run tauri:android:init` 会在生成后运行：
+Tauri's `src-tauri/gen/` is a generated directory and is not committed to the repository. Undefined Chat requires a separate Android Activity for mobile HTML preview and an Android Keystore secure storage plugin, so Chat's `npm run tauri:android:init` runs afterward:
 
 ```bash
 python3 ../../scripts/prepare_tauri_android.py .
 python3 ../../scripts/prepare_tauri_android.py . --check
 ```
 
-脚本只对 `apps/undefined-chat` 生效，会向生成的 Android app 注入 `HtmlPreviewActivity.kt`、`SecretPlugin.kt`，并在 `AndroidManifest.xml` 中声明预览 Activity 的 `android:exported="false"`。Console 保持 no-op。
+The script applies only to `apps/undefined-chat`, injecting `HtmlPreviewActivity.kt` and `SecretPlugin.kt` into the generated Android app and declaring `android:exported="false"` for the preview Activity in `AndroidManifest.xml`. For Console, it remains a no-op.

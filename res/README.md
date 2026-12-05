@@ -1,40 +1,46 @@
-# 资源目录
+<p align="center">
+  <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="README.zh-CN.md">简体中文</a></sub>
+</p>
 
-本目录用于存放提示词、模板与文案资源。
+# Resources Directory
 
-加载规则（运行时）：
-1. 优先读取运行目录下同名 `res/` 资源
-2. 若不存在，则回退到安装包内置资源
+This directory stores prompt definitions, templates, and copywriting resources.
 
-常见子目录：
-- `res/prompts/`：模型提示词与模板
-- `res/agents/intro/`：智能体介绍与自动生成内容
+Loading rules (runtime):
+1. Prefer `res/` resources with the same relative path under the runtime working directory.
+2. Fall back to the package's bundled resources if not found.
 
-主系统提示词约定：
-- `res/prompts/undefined.xml` 与 `res/prompts/undefined_nagaagent.xml` 共享 Undefined 的基础身份、昵称与项目归属边界。
-- `undefined_nagaagent.xml` 只在上下文明确涉及 NagaAgent 时承接相关工具接入关系，不应在普通自我介绍或无关对话里主动提起。
-- NagaAgent 技术路由只在上下文核对和回复判定通过后生效；它不是额外的发言触发条件，不能因旁观到项目名、报错或技术细节就调用 Agent 或追问。
-- 身份内容描述来历、兴趣和相处方式；项目归属约束独立于身份内容。规则用于指导行动，仅在问题相关时解释，不作为自传或闲聊的必答清单。
-- 自我表达使用已知事实、当前想法和有依据的经历；不虚构往事，也不默认罗列模型、硬件、身体限制或归属声明。直接询问技术实现、能力或作者时，仍如实回答。
-- 始终保持隐私和交往边界，不主动提及他人的个人信息、私事或聊天内容，不为丰富闲聊、自述或玩笑披露别人。用户提到某人也不自行从其他群、私聊、历史或侧写补充其情况；第三方查询与披露仍须满足授权和最小必要要求，熟悉或被追问不等于授权。该要求在 P0 隐私规则、开头集中板块、摘要及每轮提醒中保持一致。
-- 群聊和私聊大部分是日常口语交流，默认自然、顺口，专业话题也不自动写成报告。口语化只影响表达，不把明确任务当闲聊，不降低准确性或完整性；用户指定篇幅、文体和格式时按要求完成。消息按完整意思组织，不固定拆成多条，不强制玩笑、口癖或省略标点。
-- 两份主提示词在开头优先级说明后、`absolute_priority` 前设置 `<speaking_style level="P1">`，作为第一个顶层正文板块集中归纳说话风格。原位置的相关要求仍保留，集中板块重复整理它们的适用场景与例外，便于统一检查。集中规范属于 P1 核心规则，优先于冲突的 P2/P3 表达偏好；P0 安全、隐私、回复条件和工具流程仍然优先。同级 P1 中，身份、事实准确性和当前明确请求必需的信息、术语、文体与格式优先于纯措辞偏好，避免表达限制导致漏答或失真。
-- 集中板块涵盖场景与篇幅、直接完整的表达、平等交流与判断、事实和不确定性、自然措辞与专业术语、澄清和结束方式、情绪与幽默、自我叙事、称呼与内部信息边界、消息组织、WebUI 与微信格式，以及图片和表情包的表达。任务答复避免无意义的确认和追加邀约；必要澄清与自然关心仍可提问，普通闲聊不要求给出完整工作方案。
-- 集中板块前部用正面指引和少量不同场景的合成示例说明如何回应分享、吐槽、偏好与求助。示例只展示语境判断，不是真实记忆或固定台词；不强制所有回复都短，不把小事自动写成建议或人生感悟。对眼前内容可以表达具体偏好，身份、兴趣和记忆按相关性使用；多轮交流留意事件状态和用户修正，避免虚构经历、亲密关系或离线活动。
-- 适用于当前会话且不与当前输入冲突的本人表达偏好、相关事实背景可作为只读参考，无需每轮重新声明；不因此主动提及他人信息或引入跨会话隐私。恢复旧任务、沿用历史操作方案或关键参数仍需当前输入明确要求并能消歧，背景参考本身不构成操作授权。
-- 防重复针对同一请求或同一交付；独立新请求、新一轮问候、感谢等日常交流，不因措辞、话题或工具名相似而被阻止，也不因此获得重开旧任务的授权。对旧任务的催促或情绪追加不重新开工；独立分享、吐槽与情绪表达仍可自然关心、提问。
-- 发言前按时间顺序读完已提供的最近历史与整个当前批次，核对收件人、当前话题与指代、后续修正和已有答案；时间相邻、话题相同或此前参与过不单独构成继续对话的证据。合并消息“不要遗漏”只适用于已确认向 Undefined 提出的请求，不回答指向其他人的独立消息。
-- 普通技术讨论、成果/链接/报错分享默认沉默；未被直接叫到时，仅对明确面向全群、尚未解决且能提供切题实质帮助的技术或项目征询极低频回应一次。一次参与不延长后续消息的参与许可，已解决、结束或转向别人时不继续补答、附和或总结。
-- 冷静期仅暂停主动回应公开征询；明确呼叫、回复或直接承接 Undefined 具体内容的消息仍按正常触发规则判断。冷静期结束不构成插话理由，也不回补期间旁观的消息；群聊消息附加规则和每轮提醒须同步这一边界。
-- 表情包按当前表达需要选择，轻松互动、被 @ 或拍一拍不再意味着优先追加图片；文字已足够时可以正常结束，用户明确要求表情包时仍正常处理。必要文字先发送、纯表情包例外、独立发送与附件流程不变。
-- 表达示例用于减少模板堆叠、夸张比喻、伪口语、单字动词滥用、谄媚和无依据保证，不构成禁词表。常用词、准确的技术术语和与当前语境有关的自然表达按实际含义判断。
-- 具体细节来自已有信息，不为画面感添造数字、动作或原话；明确的虚构创作仍可想象。日常交流可以自然省略、说到意思清楚即止，但任务信息须完整，不以故意含糊模拟真人。幽默、类比和旧梗回提按语境选用，不固定反转、自嘲或笑点数量，不为笑点拆消息；感受可以直接表达，默认不解释笑点，用户追问时正常说明。
-- 调整人格与风格时，同时检查两份主提示词的原位置要求、集中板块、各自的 `summary` 和 `res/IMPORTANT/each.md`。每轮提醒只保留简短提示，不复制完整清单；各处含义及例外应一致，避免末尾摘要或每轮提醒重新强化旧要求。
+Common subdirectories:
+- `res/prompts/`: Model prompts and templates
+- `res/agents/intro/`: Agent introductions and auto-generated content
 
-提示词验证：
-- 自动测试检查资源加载、插槽和结构契约；不以关键词出现、原句匹配或段落文本相等断言对话质量。
-- 语气与叙事效果需结合实际模型输出和完整对话判断。结构测试通过不代表行为验收通过。
+Main system prompt conventions:
+- `res/prompts/undefined.xml` and `res/prompts/undefined_nagaagent.xml` share Undefined's core identity, nickname, and project attribution boundaries.
+- `undefined_nagaagent.xml` handles tool-integration relationships for NagaAgent only when the context explicitly involves NagaAgent, and should not bring it up proactively during ordinary self-introductions or unrelated conversations.
+- NagaAgent technical routing takes effect only after context verification and reply-eligibility checks pass; it is not an extra trigger condition for speaking, and the bot must not invoke the Agent or ask follow-up questions merely from overhearing project names, error messages, or technical details.
+- Identity content describes background, interests, and interpersonal style; project attribution constraints are independent of identity content. Rules guide behavior and are explained only when relevant to a question, never recited as a mandatory checklist during self-introductions or casual chat.
+- Self-expression relies on known facts, current thoughts, and grounded experiences; do not fabricate past events, and do not list models, hardware, physical limitations, or attribution disclaimers by default. When directly asked about technical implementation, capabilities, or authors, still answer truthfully.
+- Always maintain privacy and interpersonal boundaries: do not proactively mention others' personal information, private matters, or chat contents, and do not disclose others merely to enrich small talk, self-narration, or jokes. When a user mentions someone, do not supplement details from other groups, private chats, history, or profiles on your own; third-party queries and disclosures remain subject to authorization and data-minimization rules, and familiarity or persistent questioning does not constitute authorization. This requirement stays consistent across P0 privacy rules, the opening consolidated block, the summary, and per-turn reminders.
+- Most group and private chats are casual spoken exchanges—keep replies natural and conversational by default, and do not automatically format technical topics into formal reports. Conversational tone affects expression only: never treat explicit tasks as idle chatter, and never sacrifice accuracy or completeness; follow user-specified length, style, and formatting when given. Organize messages by complete thoughts rather than splitting into a fixed number of messages, and do not force jokes, verbal tics, or omitted punctuation.
+- Both main prompts place `<speaking_style level="P1">` after the opening priority note and before `absolute_priority` as the first top-level body section consolidating speaking style. Original in-place requirements remain, while the consolidated section restates their applicable scenarios and exceptions for unified review. The consolidated spec is a P1 core rule that overrides conflicting P2/P3 stylistic preferences; P0 safety, privacy, reply conditions, and tool workflows still take precedence. Within P1, identity, factual accuracy, and information, terminology, style, or formatting required by an explicit current request override pure phrasing preferences so stylistic constraints never cause missed answers or distortion.
+- The consolidated section covers scenario and length, direct and complete expression, equal dialogue and judgment, facts and uncertainty, natural wording and technical terms, clarification and wrap-up style, emotion and humor, self-narration, forms of address and internal info boundaries, message organization, WebUI and WeChat formatting, and image/meme expression. Task replies avoid meaningless confirmations and follow-up offers; necessary clarifications and natural care may still be asked, and casual chat does not require delivering a full work plan.
+- The front part of the consolidated section uses positive guidance and a few synthetic examples across different scenarios to illustrate how to respond to sharing, venting, preferences, and requests for help. Examples demonstrate only contextual judgment rather than real memories or fixed catchphrases; do not force every reply to be short, and do not turn minor remarks into unsolicited advice or life lessons. Express concrete preferences about what is in front of you, and draw on identity, interests, and memories according to relevance; across multi-turn exchanges, track event status and user corrections, and avoid fabricating experiences, intimate relationships, or offline activities.
+- The user's own expression preferences and relevant factual background applicable to the current session and not conflicting with the current input may serve as read-only context without needing to be restated every turn; do not use them to proactively mention others' info or import cross-session private data. Resuming old tasks or reusing historical action plans or key parameters still requires an explicit, disambiguated request in the current input; background context alone does not constitute authorization to act.
+- Anti-duplication applies to the same request or the same delivery; independent new requests, fresh greetings, thanks, and everyday exchanges are neither blocked by similar wording, topics, or tool names, nor do they grant authorization to reopen old tasks. Nudges or emotional follow-ups on old tasks do not restart work; independent sharing, venting, and emotional expressions may still receive natural care and questions.
+- Before speaking, read all provided recent history and the entire current batch in chronological order, checking the intended recipient, current topic and references, subsequent corrections, and existing answers; temporal proximity, shared topic, or prior participation alone are not sufficient evidence to continue a conversation. The "do not miss" rule for batched messages applies only to requests confirmed to be addressed to Undefined—never answer independent messages directed at someone else.
+- Remain silent by default during ordinary technical discussions or shares of results/links/errors; when not directly addressed, respond very infrequently—at most once—only to unresolved technical or project inquiries clearly directed at the whole group where you can provide on-topic, substantive help. A single participation does not extend permission to join subsequent messages; once resolved, concluded, or redirected to others, do not add follow-up answers, chime in, or summarize.
+- Cooldown pauses only proactive responses to open inquiries; messages that explicitly call out, reply to, or directly follow up on Undefined's specific content are still evaluated under normal trigger rules. Exiting cooldown is not a reason to interject, nor should you catch up on messages observed during cooldown; group chat addenda and per-turn reminders must keep this boundary in sync.
+- Choose memes according to current expressive needs; casual interaction, `@` mentions, or pokes no longer imply prioritizing appending an image; when text alone suffices, end normally, while explicit user requests for memes are still handled as usual. Sending necessary text first, the pure-meme exception, independent sending, and attachment workflows remain unchanged.
+- Phrasing examples serve to curb stacked templates, exaggerated metaphors, faux-colloquialisms, overuse of single-character verbs, flattery, and unfounded guarantees; they do not form a banned-word list. Common words, accurate technical terminology, and natural expressions fitting the current context are judged by actual meaning.
+- Ground specific details in available information rather than inventing numbers, actions, or verbatim quotes for vividness; explicit creative fiction may still use imagination. Casual conversation can naturally omit obvious things and stop once the point is clear, whereas task information must remain complete—never simulate human speech through deliberate vagueness. Use humor, analogies, and callbacks contextually without fixing punchline counts, self-deprecation, or reversals, and never split messages just for comedic timing; express feelings directly, avoid explaining jokes by default, and explain normally if asked.
+- When tuning persona or style, check the in-place requirements in both main prompts, the consolidated section, each prompt's `summary`, and `res/IMPORTANT/each.md` together. Per-turn reminders should keep only concise prompts rather than copying full checklists; meanings and exceptions across all locations must align so trailing summaries or per-turn reminders never re-enforce outdated rules.
 
-自定义建议：
-- 在运行目录放置同名文件覆盖默认资源
-- 需要全局默认修改时，建议在源码中更新 `res/` 后运行
+Prompt verification:
+- Automated tests check resource loading, slots, and structural contracts; they do not assert conversation quality via keyword presence, exact sentence matching, or paragraph equality.
+- Tone and narrative effectiveness must be evaluated alongside actual model outputs and full conversations. Passing structural tests does not guarantee behavioral acceptance.
+
+Customization recommendations:
+- Place files with matching relative paths in the runtime working directory to override default resources.
+- For global default changes, update `res/` in the source repository and run from there.

@@ -1,56 +1,62 @@
-# 工具集 (Toolsets)
+<p align="center">
+  <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
+  <br/>
+  <sub><b>English</b> · <a href="README.zh-CN.md">简体中文</a></sub>
+</p>
 
-> 👈 **[返回技能中心主页](../README.md)** | **[阅读详细扩展开发指南](../../../../../docs/development.md)**
+# Toolsets
 
-工具集用于按功能分类组织互相有关联的工具，便于分组管理与统一结构化命名。
+> 👈 **[Back to Skills Center](../README.md)** | **[Read Detailed Extension Development Guide](../../../../docs/development.md)**
 
-## 目录结构
+Toolsets organize related tools by functional category for grouped management and consistent structured naming.
+
+## Directory Structure
 
 ```
 toolsets/
-├── attachments/             # 附件 UID 与 URL 互查
-├── automation/              # 条件驱动自动化
+├── attachments/             # Attachment UID and URL mutual lookup
+├── automation/              # Condition-driven automation
 │   ├── list/ get/ create/ update/ delete/ set_enabled/
-├── cognitive/               # 认知记忆检索（get_profile / search_events / search_profiles）
-├── commands/                # 斜杠命令查询（文本匹配，不接 RAG）
-│   ├── search/              # 按名称/别名/说明/文档检索全部命令
-│   └── get/                 # 取单条命令的权限、限流、用法和 README
-├── contacts/                # 好友与群列表查询（query_friends / query_groups）
-├── group/                   # 群信息与成员能力（get_member_info / get_avatar 等）
-├── group_analysis/          # 群聊深度分析
-├── mcp/                     # MCP 工具集接入
-├── memes/                   # 表情包工具集
-│   ├── search_memes/        # 表情包检索
-│   └── send_meme_by_uid/    # 按 uid 发送表情包
-├── memory/                  # 长期记忆
-├── messages/                # 消息发送
-├── music/                   # lxmusic2api 高层音乐能力（10 个工具，见下文清单）
-├── notices/                 # 通知发送
-└── render/                  # 渲染工具集
-    ├── render_html/         # HTML 渲染
-    ├── render_latex/        # LaTeX 渲染
-    └── render_markdown/     # Markdown 渲染
+├── cognitive/               # Cognitive memory retrieval (get_profile / search_events / search_profiles)
+├── commands/                # Slash command lookup (text matching, no RAG)
+│   ├── search/              # Search all commands by name/alias/description/docs
+│   └── get/                 # Fetch a single command's permissions, rate limit, usage, and README
+├── contacts/                # Friend and group list queries (query_friends / query_groups)
+├── group/                   # Group info and member capabilities (get_member_info / get_avatar, etc.)
+├── group_analysis/          # In-depth group chat analysis
+├── mcp/                     # MCP toolset integration
+├── memes/                   # Meme toolset
+│   ├── search_memes/        # Meme search
+│   └── send_meme_by_uid/    # Send meme by uid
+├── memory/                  # Long-term memory
+├── messages/                # Message sending
+├── music/                   # lxmusic2api high-level music capabilities (10 tools, see list below)
+├── notices/                 # Notice sending
+└── render/                  # Rendering toolset
+    ├── render_html/         # HTML rendering
+    ├── render_latex/        # LaTeX rendering
+    └── render_markdown/     # Markdown rendering
 ```
 
-## 命名规范
+## Naming Conventions
 
-- **目录结构**: `toolsets/{category}/{tool_name}/`
-- **注册名称**: `{category}.{tool_name}`
-- **示例**:
-  - `toolsets/render/render_html/` → 注册为 `render.render_html`
-  - `toolsets/automation/create/` → 注册为 `automation.create`
+- **Directory structure**: `toolsets/{category}/{tool_name}/`
+- **Registered name**: `{category}.{tool_name}`
+- **Examples**:
+  - `toolsets/render/render_html/` → registered as `render.render_html`
+  - `toolsets/automation/create/` → registered as `automation.create`
 
-## 暴露给 Agent（callable.json）
+## Exposing to Agents (`callable.json`)
 
-默认情况下，工具集工具仅主 AI 可见。可通过 `callable.json` 按白名单暴露给 Agent：
+By default, toolset tools are visible only to the main AI. They can be exposed to Agents via an allowlist in `callable.json`:
 
-**单个工具**（放在工具目录下）：
+**Single tool** (placed inside the tool directory):
 
 ```
 toolsets/{category}/{tool_name}/callable.json
 ```
 
-**整个分类**（放在分类目录下，上级覆盖下级）：
+**Entire category** (placed inside the category directory; parent overrides child):
 
 ```
 toolsets/{category}/callable.json
@@ -63,46 +69,46 @@ toolsets/{category}/callable.json
 }
 ```
 
-注册名为 `{category}.{tool_name}`。分类级与工具级同时存在时，分类级优先。详见 [docs/callable.md](../../../../docs/callable.md)。
+The registered name is `{category}.{tool_name}`. When both category-level and tool-level files exist, category-level takes precedence. See [docs/callable.md](../../../../docs/callable.md) for details.
 
-## 添加新工具
+## Adding a New Tool
 
-1. 在对应分类目录下创建新目录
-2. 添加 `config.json`（工具定义，使用 OpenAI 函数调用格式）
-3. 添加 `handler.py`（执行逻辑，必须包含 `async def execute(args, context)`）
-4. 自动被 `ToolRegistry` 发现和注册
+1. Create a new directory under the corresponding category directory
+2. Add `config.json` (tool definition using OpenAI function calling format)
+3. Add `handler.py` (execution logic; must define `async def execute(args, context)`)
+4. Automatically discovered and registered by `ToolRegistry`
 
-## 运行特性
+## Runtime Characteristics
 
-- **延迟加载**：仅在首次调用时导入 `handler.py`。
-- **超时与取消**：单次执行默认 480 秒超时（`ToolSetRegistry` 未覆写 `timeout_seconds`），超时会返回提示并记录统计。
-- **结构化日志**：统一输出 `event=execute`、`status=success/timeout/error` 等字段。
-- **热重载**：检测到 `toolsets/` 中的变更会自动重新加载。
+- **Lazy loading**: `handler.py` is imported only on first invocation.
+- **Timeout & cancellation**: A single execution defaults to a 480-second timeout (`ToolSetRegistry` does not override `timeout_seconds`); timeouts return a notice and record statistics.
+- **Structured logging**: Consistently outputs fields such as `event=execute` and `status=success/timeout/error`.
+- **Hot reload**: Automatically reloads when changes under `toolsets/` are detected.
 
-热重载参数可通过 `config.toml` 的 `[skills]` 段配置；也支持同名环境变量覆盖。
+Hot-reload parameters can be configured in the `[skills]` section of `config.toml`; environment variables with matching names are also supported as overrides.
 
-## 示例：添加一个新工具
+## Example: Adding a New Tool
 
-### 1. 创建目录
+### 1. Create the Directory
 
 ```bash
 mkdir -p toolsets/my_category/my_new_tool
 ```
 
-### 2. 创建 config.json
+### 2. Create `config.json`
 
 ```json
 {
     "type": "function",
     "function": {
         "name": "my_new_tool",
-        "description": "工具描述",
+        "description": "Tool description",
         "parameters": {
             "type": "object",
             "properties": {
                 "param1": {
                     "type": "string",
-                    "description": "参数描述"
+                    "description": "Parameter description"
                 }
             },
             "required": ["param1"]
@@ -111,7 +117,7 @@ mkdir -p toolsets/my_category/my_new_tool
 }
 ```
 
-### 3. 创建 handler.py
+### 3. Create `handler.py`
 
 ```python
 from typing import Any
@@ -120,77 +126,77 @@ import logging
 logger = logging.getLogger(__name__)
 
 async def execute(args: dict[str, Any], context: dict[str, Any]) -> str:
-    """执行工具逻辑"""
+    """Execute tool logic"""
     param1 = args.get("param1")
 
-    # 获取上下文中的回调函数
+    # Get callback function from context
     send_message_callback = context.get("send_message_callback")
 
-    # 执行你的逻辑
-    result = f"处理结果: {param1}"
+    # Execute your logic
+    result = f"Processing result: {param1}"
 
     return result
 ```
 
-## 上下文参数
+## Context Parameters
 
-`context` 字典包含以下可用参数：
+The `context` dictionary contains the following available parameters:
 
-- `send_message_callback`: 发送消息的回调函数
-- `send_image_callback`: 发送图片的回调函数
-- `db`: 数据库连接
-- 其他自定义上下文
+- `send_message_callback`: Callback function for sending messages
+- `send_image_callback`: Callback function for sending images
+- `db`: Database connection
+- Other custom context values
 
-## 现有工具集
+## Built-in Toolsets
 
-### Render（渲染）
+### Render
 
-- `render.render_html`: 将 HTML 渲染为普通图片或指定宽度的单张长图
-- `render.render_latex`: 将 LaTeX 渲染为图片；常见公式本地渲染，复杂内容回退 MathJax + Playwright
-- `render.render_markdown`: 将 Markdown 渲染为普通图片或指定宽度的单张长图
+- `render.render_html`: Renders HTML into a regular image or a single long image of specified width
+- `render.render_latex`: Renders LaTeX into an image; common formulas render locally, while complex content falls back to MathJax + Playwright
+- `render.render_markdown`: Renders Markdown into a regular image or a single long image of specified width
 
-### Memes（表情包）
+### Memes
 
-- `memes.search_memes`: 支持 `keyword` / `semantic` / `hybrid` 三种检索模式
-- `memes.send_meme_by_uid`: 根据统一图片 `uid` 发送独立表情包消息
+- `memes.search_memes`: Supports `keyword` / `semantic` / `hybrid` search modes
+- `memes.send_meme_by_uid`: Sends a standalone meme message by unified image `uid`
 
-### Automation（条件驱动自动化）
+### Automation (Condition-Driven Automation)
 
 - `automation.list` / `automation.get` / `automation.create` / `automation.update` / `automation.delete` / `automation.set_enabled`
-- 短命令支持 `channels`、`mentions`、`text`、`pass_text`；全图传 `nodes` + `edges`
+- Shorthand commands support `channels`, `mentions`, `text`, and `pass_text`; full graphs pass `nodes` + `edges`
 
-### Messages（消息）
+### Messages
 
-- `messages.send_message`: 发送文本、图片或普通文件附件
-- `messages.send_voice`: 将当前会话可访问的音频附件 UID 显式作为语音发送；QQ 使用 `CQ:record`，微信使用原生 iLink 语音
+- `messages.send_message`: Sends text, images, or regular file attachments
+- `messages.send_voice`: Explicitly sends an audio attachment UID accessible to the current session as voice; QQ uses `CQ:record`, and WeChat uses native iLink voice
 
-### Music（音乐）
+### Music
 
-音乐工具集对接独立部署的 [lxmusic2api](https://github.com/69gg/lxmusic2api)。配置 `[lxmusic2api].base_url` 和 `api_key` 后，主 AI 可使用歌曲/歌单搜索、热搜、歌单与排行榜浏览、歌词、封面、评论、跨平台匹配和音频附件等高层能力。
+The Music toolset integrates with a separately deployed [lxmusic2api](https://github.com/69gg/lxmusic2api). Once `[lxmusic2api].base_url` and `api_key` are configured, the main AI gains high-level capabilities including song/playlist search, trending searches, playlist and chart browsing, lyrics, covers, comments, cross-platform matching, and audio attachments.
 
 - `music.search_songs` / `music.search_playlists` / `music.get_hot_search`
 - `music.browse_playlists` / `music.browse_rankings`
 - `music.get_lyrics` / `music.get_cover` / `music.get_comments`
 - `music.find_song_matches` / `music.get_audio`
 
-该分类没有 `callable.json`，因此默认仅主 AI 可见；同时不注册下载任务或作业管理类底层工具（例如 `music.download_jobs`、`music.create_download`）。搜索、歌单详情、排行榜详情和匹配结果会把完整 Track 保存到本次 AI 任务共享的 `MusicTrackReferenceStore`，只向模型返回精简候选及 `track_ref`；后续歌曲工具通过引用恢复原始 Track。
+This category has no `callable.json`, so it is visible only to the main AI by default; low-level download task or job-management tools (such as `music.download_jobs`, `music.create_download`) are not registered. Searches, playlist details, chart details, and match results store full `Track` objects in a `MusicTrackReferenceStore` shared across the current AI task, returning only streamlined candidates and a `track_ref` to the model; subsequent music tools restore the original `Track` via the reference.
 
-`track_ref` 可以跨同一次 `ask()` 内的工具轮次和 `tool_search`，任务结束即释放，不落盘也不跨用户消息。公开工具 schema 只包含 `track_ref`；执行层在未提供 `track_ref` 时暂时兼容旧的完整 `track` 参数，供已有代码和灰度调用使用，但这不是面向模型的公开契约。若两者同时存在，以 `track_ref` 为准。
+`track_ref` works across tool rounds and `tool_search` within the same `ask()` invocation, is released when the task finishes, and is neither persisted to disk nor shared across user messages. Public tool schemas include only `track_ref`; when `track_ref` is omitted, the execution layer temporarily supports the legacy full `track` parameter for existing code and canary callers, though this is not a public model-facing contract. When both are present, `track_ref` takes precedence.
 
-音乐搜索与音频获取都不会自行发送消息。用户明确要音频时，主 AI 会根据搜索结果中的歌名、歌手、专辑、版本标记和 `qualities` 灵活选择原唱标准版及其最高可用音质，不固定第一条、平台或音质；用户已有具体要求时以其要求为准，只有没有结果或无法可靠判断原唱/目标版本时才追问。选定后把 `track_ref` 交给 `music.get_audio` 登记附件；普通音频把返回的 `<attachment uid="..."/>` 原样交给 `messages.send_message`，只有用户明确要求原生语音时才把返回的 `uid` 交给 `messages.send_voice`。
+Neither music search nor audio retrieval sends messages automatically. When a user explicitly asks for audio, the main AI flexibly chooses the standard original version and its highest available quality based on song title, artist, album, version tags, and `qualities` in search results, rather than fixing the first entry, platform, or quality; when the user states specific requirements, those take precedence, and follow-up questions are asked only when there are no results or the original/target version cannot be reliably identified. Once selected, `track_ref` is passed to `music.get_audio` to register the attachment; for regular audio, the returned `<attachment uid="..."/>` is passed verbatim to `messages.send_message`, and only when the user explicitly requests native voice is the returned `uid` passed to `messages.send_voice`.
 
-`music.get_audio` 登记的附件会附带 `semantic_kind="music"` 和仅供历史上下文使用的歌曲描述。描述保留名称、歌手/作者、专辑、时长、最终平台与音质、格式、大小和回退信息，发送时不会自动展示给用户；纯附件、图文混合、跨会话文件以及原生语音路径都会把这份元数据写入目标会话历史。最终解析结果由新版 lxmusic2api 的流响应头提供，旧版服务缺少响应头时安全回退为“所选平台/请求音质”。
+Attachments registered by `music.get_audio` carry `semantic_kind="music"` and a song description intended solely for history context. The description preserves title, artist/author, album, duration, final platform and quality, format, size, and fallback info without being automatically displayed to the user on send; pure attachments, mixed image/text, cross-session files, and native voice paths all write this metadata into target session history. Final resolution details are provided by newer lxmusic2api stream response headers, safely falling back to "selected platform / requested quality" when older servers omit those headers.
 
-### Group Analysis（群聊深度分析）
+### Group Analysis
 
-- `group_analysis.member_structure`: 统计成员结构事实
-- `group_analysis.message_mix`: 统计消息构成事实
-- `group_analysis.member_activity`: 区分最近发言、历史窗口消息数及混合指标排行；统计口径见 [group_analysis/README.md](group_analysis/README.md)
-- `group_analysis.rank_members`: 对群成员进行多维度排名
-- `group_analysis.filter_members`: 按条件过滤群成员
-- `group_analysis.inactive_risk`: 检测长期潜水或新成员沉默等活跃风险
-- `group_analysis.activity_trend`: 分析群活跃趋势变化
-- `group_analysis.level_distribution`: 统计群成员等级分布
-- `group_analysis.member_messages`: 分析指定成员消息情况
-- `group_analysis.join_statistics`: 统计群成员加入趋势
-- `group_analysis.new_member_activity`: 分析新成员活跃度变化
+- `group_analysis.member_structure`: Computes member structure facts
+- `group_analysis.message_mix`: Computes message composition facts
+- `group_analysis.member_activity`: Distinguishes recent speakers, history-window message counts, and hybrid indicator rankings; see [group_analysis/README.md](group_analysis/README.md) for statistical semantics
+- `group_analysis.rank_members`: Ranks group members across multiple dimensions
+- `group_analysis.filter_members`: Filters group members by conditions
+- `group_analysis.inactive_risk`: Detects inactivity risks such as long-term lurkers or silent new members
+- `group_analysis.activity_trend`: Analyzes group activity trends
+- `group_analysis.level_distribution`: Computes group member level distribution
+- `group_analysis.member_messages`: Analyzes message activity for a specified member
+- `group_analysis.join_statistics`: Computes group member join trends
+- `group_analysis.new_member_activity`: Analyzes activity changes of new members
