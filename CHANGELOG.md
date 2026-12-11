@@ -1,3 +1,13 @@
+## v3.23.0 自动化工作流出站净化与禁止外发工具原始回执
+
+本版本彻底移除自动化工作流的隐式终态发送机制（`auto_send_final`）并禁止工具节点及控制流节点直接向会话出站，同时拦截工作流内 LLM 与 Agent 达到最大迭代次数产生的内部状态文本，避免 `消息已发送（message_id=...）`、工具执行回执及系统状态日志泄漏到群聊或私聊。
+
+- 移除隐式终态发送：`WorkflowRunner` 删除未 `emit` 时自动发送最后节点输出的 `auto_send_final` 分支；`build_short_automation`、Runtime API 序列化、`automation.create` 工具 Schema、内置预设及 WebUI Start 检查器同步移除该字段与开关，历史存档和旧请求中的 `auto_send_final` 在迁移与接口层静默剥离或忽略。短命令直接指定 `agent` 时默认开启 `emit: true` 以保持原有回复行为。
+- 禁止工具与控制流节点直接出站：新增 `EMITTABLE_NODE_TYPES`（仅 `template`、`llm.blank`、`llm.agent`、`llm.main`），运行时强制跳过 `tool`、`start`、`branch.*` 与 `loop.*` 节点的 `emit`，迁移旧任务时自动清理工具节点遗留的 `emit` 标记；WebUI 工具节点检查器移除「发送到会话」勾选框，仅保留「存储为变量」配置。同时修复 `hotspot_dag` 预设中 `render.render_markdown` 的参数名并改为 `delivery: "send"`，不再将原始返回或附件标签当文本发出。
+- 拦截工作流内部状态文本：新增 `INTERNAL_STATUS_OUTPUTS`，`llm.blank` 达到最大迭代次数时改为记日志并返回已有内容（无内容返回空串），`llm.agent`、`llm.main` 及兼容自我督办入口统一拦截 `达到最大迭代次数` / `达到最大迭代次数，未能完成处理` 等哨兵文本，禁止写入变量或发送到会话。
+
+---
+
 ## v3.22.1 chiliarch 协作消息直通通知
 
 本版本简化 `ChiliarchService` 的消息唤醒判定：只要 chiliarch 渠道收到 `agent.message` 或 `collaboration.message`，不再受 `logical` 原会话类型或已有路由记录限制，均直接通过程序内通知唤醒 Undefined 处理。
