@@ -6,9 +6,23 @@ from copy import deepcopy
 from typing import Any
 
 from Undefined.automations.constants import (
+    EMITTABLE_NODE_TYPES,
     SELF_CALL_TOOL_NAME,
     START_NODE_ID,
 )
+
+
+def _strip_disallowed_outbound_fields(task: dict[str, Any]) -> None:
+    """Remove deprecated auto_send_final and non-emittable node emit flags."""
+    task.pop("auto_send_final", None)
+    nodes = task.get("nodes")
+    if isinstance(nodes, list):
+        for node in nodes:
+            if (
+                isinstance(node, dict)
+                and str(node.get("type") or "") not in EMITTABLE_NODE_TYPES
+            ):
+                node.pop("emit", None)
 
 
 def _legacy_tools(data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -63,8 +77,8 @@ def migrate_legacy_task(data: dict[str, Any]) -> dict[str, Any]:
     if isinstance(nodes, list):
         task.setdefault("enabled", True)
         task.setdefault("consume_ai_loop", False)
-        task.setdefault("auto_send_final", True)
         task.setdefault("edges", [])
+        _strip_disallowed_outbound_fields(task)
         return task
 
     cron = str(task.get("cron") or "").strip()
@@ -130,7 +144,6 @@ def migrate_legacy_task(data: dict[str, Any]) -> dict[str, Any]:
     task["edges"] = edges
     task.setdefault("enabled", True)
     task.setdefault("consume_ai_loop", False)
-    # 旧定时任务由工具自己出站；自我督办节点带 emit=true。
-    task.setdefault("auto_send_final", False)
+    _strip_disallowed_outbound_fields(task)
     task.setdefault("compat_continue_on_tool_error", True)
     return task

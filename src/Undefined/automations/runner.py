@@ -18,6 +18,8 @@ from Undefined.automations.constants import (
     DEFAULT_LOOP_MAX_ITERATIONS,
     DEFAULT_NODE_TIMEOUT_SECONDS,
     DEFAULT_WORKFLOW_TIMEOUT_SECONDS,
+    EMITTABLE_NODE_TYPES,
+    INTERNAL_STATUS_OUTPUTS,
     START_NODE_ID,
 )
 from Undefined.automations.extract import (
@@ -363,37 +365,47 @@ class WorkflowRunner:
             "index": 0,
             "item": "",
         }
-        emitted = False
 
         async def emit_if_needed(node: dict[str, Any], output: str) -> None:
-            nonlocal emitted
-            if bool(node.get("emit")) and output.strip():
-                logger.info(
-                    "[自动化] 节点出站: id=%s node=%s len=%s preview=%s",
+            if not bool(node.get("emit")):
+                return
+            node_type = str(node.get("type") or "")
+            if node_type not in EMITTABLE_NODE_TYPES:
+                logger.debug(
+                    "[自动化] 跳过非出站节点的 emit: id=%s node=%s type=%s",
                     self._task_id(),
                     node.get("id"),
-                    len(output),
-                    preview_text(output),
+                    node_type,
                 )
-                await self.send_message(output)
-                emitted = True
+                return
+            stripped = output.strip()
+            if not stripped:
+                return
+            if stripped in INTERNAL_STATUS_OUTPUTS:
+                logger.warning(
+                    "[自动化] 拦截内部状态文本出站: id=%s node=%s type=%s text=%s",
+                    self._task_id(),
+                    node.get("id"),
+                    node_type,
+                    stripped,
+                )
+                return
+            logger.info(
+                "[自动化] 节点出站: id=%s node=%s len=%s preview=%s",
+                self._task_id(),
+                node.get("id"),
+                len(output),
+                preview_text(output),
+            )
+            await self.send_message(output)
 
         async def wrapped() -> str:
-            last = await self._run_graph(
+            return await self._run_graph(
                 task,
                 variables=variables,
                 emit_if_needed=emit_if_needed,
                 include_bodies=False,
             )
-            if not emitted and bool(task.get("auto_send_final", True)) and last.strip():
-                logger.info(
-                    "[自动化] 自动发送终态: id=%s len=%s preview=%s",
-                    self._task_id(),
-                    len(last),
-                    preview_text(last),
-                )
-                await self.send_message(last)
-            return last
 
         try:
             result = await asyncio.wait_for(
@@ -737,7 +749,17 @@ class WorkflowRunner:
         ctx, sink = self._bind_extract(node)
         result = await self.execute_tool(agent, {"prompt": prompt}, ctx)
         assign_extracted_vars(variables, sink)
-        return _stringify(result)
+        rendered = _stringify(result)
+        if rendered.strip() in INTERNAL_STATUS_OUTPUTS:
+            logger.warning(
+                "[自动化] Agent 返回内部状态文本，已置空: id=%s node=%s agent=%s text=%s",
+                self._task_id(),
+                str(node.get("id") or ""),
+                agent,
+                rendered.strip(),
+            )
+            return ""
+        return rendered
 
     async def _run_main(self, node: dict[str, Any], variables: dict[str, Any]) -> str:
         prompt = self._with_extract_hint(
@@ -882,8 +904,14 @@ class WorkflowRunner:
                         "content": payload,
                     }
                 )
+        logger.warning(
+            "[自动化] llm.blank 达到最大迭代次数: id=%s node=%s max_iterations=%s",
+            self._task_id(),
+            str(node.get("id") or ""),
+            max_iterations,
+        )
         assign_extracted_vars(variables, sink)
-        return last_content or "达到最大迭代次数"
+        return last_content
 
     def _eval_branch_if(self, node: dict[str, Any], variables: dict[str, Any]) -> str:
         source = str(node.get("input") or "{{trigger.text_original}}")

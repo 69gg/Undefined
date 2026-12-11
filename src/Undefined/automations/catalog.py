@@ -184,7 +184,6 @@ def build_catalog(
                 "name": "每日主 AI",
                 "task": {
                     "task_name": "每日主 AI",
-                    "auto_send_final": True,
                     "nodes": [
                         {
                             "id": "start",
@@ -257,7 +256,6 @@ def build_catalog(
                 "task": {
                     "task_name": "热点",
                     "consume_ai_loop": True,
-                    "auto_send_final": True,
                     "nodes": [
                         {
                             "id": "start",
@@ -278,8 +276,7 @@ def build_catalog(
                             "id": "render",
                             "type": "tool",
                             "tool_name": "render.render_markdown",
-                            "args": {"markdown": "{{web}}"},
-                            "emit": True,
+                            "args": {"content": "{{web}}", "delivery": "send"},
                         },
                         {
                             "id": "info",

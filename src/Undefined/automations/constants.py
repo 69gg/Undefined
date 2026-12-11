@@ -45,7 +45,11 @@ NODE_TYPES = frozenset(
     }
 )
 STORE_OUTPUT_NODE_TYPES = frozenset({"tool", "llm.blank", "llm.agent", "llm.main"})
+EMITTABLE_NODE_TYPES = frozenset({"template", "llm.blank", "llm.agent", "llm.main"})
 EXTRACT_VAR_NODE_TYPES = frozenset({"llm.blank", "llm.agent", "llm.main"})
+INTERNAL_STATUS_OUTPUTS = frozenset(
+    {"达到最大迭代次数", "达到最大迭代次数，未能完成处理"}
+)
 EXTRACT_TOOL_PREFIX = "extract_"
 RESERVED_VARIABLE_NAMES = frozenset(
     {"trigger", "nodes", "index", "item", "vars", "start", "else"}

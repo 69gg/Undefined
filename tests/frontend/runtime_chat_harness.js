@@ -2599,11 +2599,15 @@ SCENARIOS.workflow_graph_defaults = async (env) => {
     if (!graph) throw new Error("workflow-graph.js 未导出 WorkflowGraph");
 
     const task = graph.emptyTask();
-    // 默认值必须是「不消费 / 不自动发送」，避免新建工作流意外拦截主 AI
+    // 默认值必须是「不消费 / 不再带 auto_send_final」，避免新建工作流意外拦截主 AI 或把工具回执发出
     const defaults = {
         consumeAiLoop: task.consume_ai_loop,
-        autoSendFinal: task.auto_send_final,
+        hasAutoSendFinal: Object.prototype.hasOwnProperty.call(
+            task,
+            "auto_send_final",
+        ),
     };
+    const toolNode = graph.defaultNode ? graph.defaultNode("tool") : null;
 
     // clone 必须是深拷贝（改副本不得影响原对象）
     const copy = graph.clone(task);
@@ -2618,6 +2622,9 @@ SCENARIOS.workflow_graph_defaults = async (env) => {
     return {
         taskKeys: Object.keys(task).sort(),
         defaults,
+        toolNodeHasEmit: toolNode
+            ? Object.prototype.hasOwnProperty.call(toolNode, "emit")
+            : true,
         cloneIsolation: copy.consume_ai_loop !== task.consume_ai_loop,
         nodeType: node ? String(node.type || "") : "",
         paletteTypes: Array.isArray(graph.PALETTE_TYPES)
@@ -2690,12 +2697,37 @@ SCENARIOS.workflow_inspector_extract_vars = async (env) => {
     }
     const branchHtml = branchRoot.innerHTML || "";
 
+    // start 检查器不应有 auto_send_final，tool 检查器不应有 emit
+    const startTask = graphApi.emptyTask();
+    const toolNode = graphApi.defaultNode("tool");
+    toolNode.id = "tool1";
+    startTask.nodes.push(toolNode);
+    const startGraph = graphApi.createGraph(startTask);
+    const startRoot = env.window.document.createElement("div");
+    env.window.document.body.appendChild(startRoot);
+    const startInspector = inspectorApi.createInspector(
+        startRoot,
+        startGraph,
+        () => ({ tools: ["messages.send_message"], agents: [], toolsets: [] }),
+    );
+    startInspector.render();
+    const startHtml = startRoot.innerHTML || "";
+    startGraph.selectNode("tool1");
+    startInspector.render();
+    const toolHtml = startRoot.innerHTML || "";
+
     return {
         renderedLength: html.length,
         hasExtractAdd: html.includes("data-extract-add"),
         hasExtractRemove: html.includes("data-extract-remove"),
         hasExtractRemoveWithVar: htmlWithVar.includes("data-extract-remove"),
         hasCaseJson: branchHtml.includes("data-case-json"),
+        llmHasEmit: html.includes('data-field="emit"'),
+        startHasAutoSendFinal: startHtml.includes(
+            'data-field="auto_send_final"',
+        ),
+        toolHasEmit: toolHtml.includes('data-field="emit"'),
+        toolHasStoreOutput: toolHtml.includes('data-field="store_output"'),
         selectedNodeRendered: html.includes("llm1"),
         nodeTypeInState: (() => {
             const state = graph.getState();

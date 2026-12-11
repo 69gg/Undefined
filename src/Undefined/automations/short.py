@@ -136,7 +136,7 @@ def build_short_automation(body: dict[str, Any]) -> dict[str, Any]:
                 "type": "llm.agent",
                 "agent": agent,
                 "input": str(body.get("input") or "{{trigger.text}}"),
-                "emit": bool(body.get("emit", False)),
+                "emit": bool(body.get("emit", True)),
             }
         )
         edges.append({"from": START_NODE_ID, "to": "agent"})
@@ -149,7 +149,6 @@ def build_short_automation(body: dict[str, Any]) -> dict[str, Any]:
                 "type": "tool",
                 "tool_name": tool_name,
                 "args": args,
-                "emit": bool(body.get("emit", False)),
             }
         )
         edges.append({"from": START_NODE_ID, "to": "tool_0"})
@@ -168,7 +167,6 @@ def build_short_automation(body: dict[str, Any]) -> dict[str, Any]:
         "task_name": str(body.get("task_name") or "").strip(),
         "enabled": body.get("enabled", True),
         "consume_ai_loop": body.get("consume_ai_loop", False),
-        "auto_send_final": body.get("auto_send_final", True),
         "nodes": nodes,
         "edges": edges,
     }

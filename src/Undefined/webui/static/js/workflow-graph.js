@@ -35,7 +35,6 @@
             task_name: "",
             enabled: true,
             consume_ai_loop: false,
-            auto_send_final: false,
             nodes: [
                 {
                     id: "start",
@@ -61,7 +60,6 @@
                 type,
                 tool_name: "",
                 args: {},
-                emit: false,
                 store_output: true,
                 output_var: "",
             };

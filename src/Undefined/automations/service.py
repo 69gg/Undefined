@@ -28,6 +28,7 @@ from Undefined.automations.constants import (
     DEFAULT_MAX_NODES,
     DEFAULT_NODE_TIMEOUT_SECONDS,
     DEFAULT_WORKFLOW_TIMEOUT_SECONDS,
+    INTERNAL_STATUS_OUTPUTS,
     SELF_CALL_TOOL_NAME,
 )
 from Undefined.automations.engine import iter_matching_tasks
@@ -783,6 +784,13 @@ class AutomationService:
         )
 
         result_text = str(result).strip() if isinstance(result, str) else ""
+        if result_text in INTERNAL_STATUS_OUTPUTS:
+            logger.warning(
+                "[自动化] 自我督办返回内部状态文本，已抑制出站: task_id=%s text=%s",
+                task_id,
+                result_text,
+            )
+            result_text = ""
         if result_text and callable(send_message_callback):
             logger.info(
                 "[自动化] 自我督办出站: task_id=%s len=%s preview=%s",
@@ -1192,7 +1200,15 @@ class AutomationService:
                         scheduler=self,
                         extra_context=extra_context,
                     )
-                    return str(result).strip() if isinstance(result, str) else ""
+                    result_text = str(result).strip() if isinstance(result, str) else ""
+                    if result_text in INTERNAL_STATUS_OUTPUTS:
+                        logger.warning(
+                            "[自动化] 主 AI 返回内部状态文本，已置空: id=%s text=%s",
+                            task_id,
+                            result_text,
+                        )
+                        return ""
+                    return result_text
 
                 def get_tools() -> list[dict[str, Any]]:
                     manager = getattr(self.ai, "tool_manager", None)

@@ -47,11 +47,11 @@
         )}`;
     }
 
-    function actionOutputMarkup(node) {
+    function storeOutputMarkup(node, includeEmit) {
         const store = node.store_output !== false;
         return `
             <div class="wf-chip-row">
-                ${checkbox("emit", Boolean(node.emit), "schedules.emit")}
+                ${includeEmit ? checkbox("emit", Boolean(node.emit), "schedules.emit") : ""}
                 ${checkbox("store_output", store, "schedules.store_output")}
             </div>
             <div class="wf-output-store">
@@ -66,8 +66,12 @@
             </div>`;
     }
 
+    function toolOutputMarkup(node) {
+        return storeOutputMarkup(node, false);
+    }
+
     function llmOutputMarkup(node) {
-        return `${actionOutputMarkup(node)}${extractVarsMarkup(node)}`;
+        return `${storeOutputMarkup(node, true)}${extractVarsMarkup(node)}`;
     }
 
     function nameList(items) {
@@ -117,7 +121,6 @@
             <div class="wf-chip-row">
                 ${checkbox("enabled", task.enabled !== false, "schedules.enabled")}
                 ${checkbox("consume_ai_loop", task.consume_ai_loop === true, "schedules.consume")}
-                ${checkbox("auto_send_final", task.auto_send_final === true, "schedules.auto_send")}
             </div>
             ${field("schedules.target_address", input("address", task.address || "", `placeholder="group:123456"`))}
             ${field("schedules.max_executions", input("max_executions", task.max_executions || "", `type="number" min="1"`))}
@@ -331,7 +334,7 @@
                         .join("")}</div>
                     <button type="button" class="btn ghost" data-kv-add="1">${escapeHtml(t("schedules.add_arg"))}</button>`,
                 )}
-                ${actionOutputMarkup(node)}`;
+                ${toolOutputMarkup(node)}`;
         }
         if (node.type === "template") {
             return `${field("schedules.template", textarea("template", node.template || ""))}
@@ -422,9 +425,6 @@
             enabled: !!root.querySelector('[data-field="enabled"]')?.checked,
             consume_ai_loop: !!root.querySelector(
                 '[data-field="consume_ai_loop"]',
-            )?.checked,
-            auto_send_final: !!root.querySelector(
-                '[data-field="auto_send_final"]',
             )?.checked,
             address: fieldValue("address")?.value.trim() || null,
         };
@@ -645,7 +645,10 @@
             if (typeof patch.output_var === "string") {
                 patch.output_var = patch.output_var.trim();
             }
-            if (node.type === "tool") patch.args = readKv(root);
+            if (node.type === "tool") {
+                patch.args = readKv(root);
+                delete patch.emit;
+            }
             if (node.type === "branch.if") {
                 patch.cases = Array.from(
                     root.querySelectorAll("[data-case-index]"),

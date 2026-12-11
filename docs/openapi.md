@@ -261,7 +261,6 @@ Notes:
       "start_kind": "cron",
       "enabled": true,
       "consume_ai_loop": true,
-      "auto_send_final": true,
       "address": "group:123456",
       "nodes": [
         {"id": "start", "type": "start", "kind": "cron", "cron": "0 9 * * *"},

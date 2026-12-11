@@ -697,3 +697,52 @@ async def test_time_fire_routes_wechat_media_as_address_file(
         auto_history=False,
     )
     sender.send_address_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_automation_service_suppresses_max_iterations_status_text() -> None:
+    ai = SimpleNamespace(
+        ask=AsyncMock(return_value="达到最大迭代次数，未能完成处理"),
+        memory_storage=SimpleNamespace(),
+        runtime_config=SimpleNamespace(),
+    )
+    sender = SimpleNamespace(
+        send_group_message=AsyncMock(),
+        send_private_message=AsyncMock(),
+        send_address_message=AsyncMock(),
+    )
+    service = _make_service(ai=ai, sender=sender)
+    sent_messages: list[str] = []
+
+    async def _send_message(message: str) -> None:
+        sent_messages.append(message)
+
+    try:
+        await service._execute_tool(
+            SELF_CALL_TOOL_NAME,
+            {"prompt": "复盘"},
+            {
+                "send_message_callback": _send_message,
+                "scheduled_task_id": "task_max_iter_self",
+                "scheduled_task_name": "max-iter-self",
+            },
+        )
+        service.tasks["task_max_iter_main"] = {
+            "task_id": "task_max_iter_main",
+            "task_name": "max-iter-main",
+            "enabled": True,
+            "address": "group:123456",
+            "nodes": [
+                {"id": "start", "type": "start", "kind": "cron", "cron": "0 9 * * *"},
+                {"id": "main", "type": "llm.main", "prompt": "复盘", "emit": True},
+            ],
+            "edges": [{"from": "start", "to": "main"}],
+        }
+        await service._on_time_fire("task_max_iter_main")
+    finally:
+        service.shutdown()
+
+    assert sent_messages == []
+    sender.send_group_message.assert_not_awaited()
+    sender.send_private_message.assert_not_awaited()
+    sender.send_address_message.assert_not_awaited()

@@ -103,7 +103,6 @@
             task_name: copy.task_name,
             enabled: copy.enabled,
             consume_ai_loop: copy.consume_ai_loop,
-            auto_send_final: copy.auto_send_final,
             address: copy.address,
             max_executions: copy.max_executions,
             cooldown_seconds: copy.cooldown_seconds,

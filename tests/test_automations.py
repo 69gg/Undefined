@@ -189,7 +189,7 @@ def test_migrate_legacy_cron_self_instruction() -> None:
     assert migrated["tool_name"] == "scheduler.call_self"
     assert migrated["self_instruction"] == "早安"
     assert migrated["compat_continue_on_tool_error"] is True
-    assert migrated["auto_send_final"] is False
+    assert "auto_send_final" not in migrated
 
 
 def test_migrate_legacy_single_tool_keeps_single_mode_fields() -> None:
@@ -3413,3 +3413,302 @@ async def test_automations_create_returns_400_for_invalid_interval_value() -> No
 
     assert response.status == 400
     assert "bad_interval" not in scheduler.tasks
+
+
+@pytest.mark.asyncio
+async def test_runner_never_sends_tool_output_even_with_legacy_emit_or_auto_send_final() -> (
+    None
+):
+    execute_tool = AsyncMock(return_value="消息已发送（message_id=1073760235）")
+    send_message = AsyncMock()
+    runner = _runner(execute_tool=execute_tool, send_message=send_message)
+    task = {
+        "auto_send_final": True,
+        "nodes": [
+            {"id": "start", "type": "start", "kind": "message", "channels": ["group"]},
+            {
+                "id": "send_step",
+                "type": "tool",
+                "tool_name": "messages.send_message",
+                "args": {"message": "hello"},
+                "emit": True,
+                "store_output": True,
+                "output_var": "send_receipt",
+            },
+        ],
+        "edges": [{"from": "start", "to": "send_step"}],
+    }
+    output = await runner.run(
+        task,
+        event=AutomationEvent(kind="message", channel="group", text="go"),
+        pass_text="go",
+        consume_mentions=(),
+        consume_stripped="go",
+        mentions_all=(),
+    )
+    assert output == "消息已发送（message_id=1073760235）"
+    execute_tool.assert_awaited_once()
+    send_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_runner_never_auto_sends_start_branch_or_loop_tool_output() -> None:
+    execute_tool = AsyncMock(return_value="消息已发送（message_id=998877）")
+    send_message = AsyncMock()
+    runner = _runner(execute_tool=execute_tool, send_message=send_message)
+    task = {
+        "auto_send_final": True,
+        "nodes": [
+            {"id": "start", "type": "start", "kind": "message", "channels": ["group"]},
+            {
+                "id": "branch",
+                "type": "branch.if",
+                "input": "{{trigger.text}}",
+                "cases": [{"id": "go", "text": "run"}],
+            },
+            {
+                "id": "loop",
+                "type": "loop.times",
+                "count": 2,
+                "body": ["send_tool"],
+            },
+            {
+                "id": "send_tool",
+                "type": "tool",
+                "tool_name": "messages.send_message",
+                "args": {"message": "item {{index}}"},
+                "emit": True,
+            },
+            {
+                "id": "noop",
+                "type": "template",
+                "template": "silent",
+                "emit": False,
+            },
+        ],
+        "edges": [
+            {"from": "start", "to": "branch"},
+            {"from": "branch", "to": "loop", "case": "go"},
+            {"from": "branch", "to": "noop", "case": "else"},
+        ],
+    }
+    await runner.run(
+        task,
+        event=AutomationEvent(kind="message", channel="group", text="run"),
+        pass_text="run",
+        consume_mentions=(),
+        consume_stripped="run",
+        mentions_all=(),
+    )
+    await runner.run(
+        task,
+        event=AutomationEvent(kind="message", channel="group", text="other"),
+        pass_text="other",
+        consume_mentions=(),
+        consume_stripped="other",
+        mentions_all=(),
+    )
+    assert execute_tool.await_count == 2
+    send_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_runner_suppresses_internal_max_iteration_outputs() -> None:
+    send_message = AsyncMock()
+
+    async def submit_llm(**_kwargs: Any) -> dict[str, Any]:
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": "call_1",
+                                "function": {"name": "noop", "arguments": "{}"},
+                            }
+                        ],
+                    }
+                }
+            ]
+        }
+
+    async def execute_tool(
+        name: str, _args: dict[str, Any], _context: dict[str, Any]
+    ) -> str:
+        if name == "web_agent":
+            return "达到最大迭代次数"
+        return "ok"
+
+    async def ask_main(_prompt: str, _extra: dict[str, Any]) -> str:
+        return "达到最大迭代次数，未能完成处理"
+
+    runner = WorkflowRunner(
+        execute_tool=execute_tool,
+        ask_main=ask_main,
+        submit_llm=submit_llm,
+        send_message=send_message,
+        get_openai_tools=lambda: [
+            {"type": "function", "function": {"name": "noop", "parameters": {}}}
+        ],
+        agent_config=SimpleNamespace(max_tokens=16),
+        tool_context={},
+    )
+    task = {
+        "nodes": [
+            {"id": "start", "type": "start", "kind": "message", "channels": ["group"]},
+            {
+                "id": "blank",
+                "type": "llm.blank",
+                "user_prompt": "hi",
+                "tools": ["noop"],
+                "max_iterations": 1,
+                "emit": True,
+            },
+            {
+                "id": "agent",
+                "type": "llm.agent",
+                "agent": "web_agent",
+                "input": "hi",
+                "emit": True,
+            },
+            {
+                "id": "main",
+                "type": "llm.main",
+                "prompt": "hi",
+                "emit": True,
+            },
+            {
+                "id": "check",
+                "type": "template",
+                "template": "[{{blank}}|{{agent}}]",
+                "emit": True,
+            },
+        ],
+        "edges": [
+            {"from": "start", "to": "blank"},
+            {"from": "blank", "to": "agent"},
+            {"from": "agent", "to": "main"},
+            {"from": "main", "to": "check"},
+        ],
+    }
+    await runner.run(
+        task,
+        event=AutomationEvent(kind="message", channel="group", text="hi"),
+        pass_text="hi",
+        consume_mentions=(),
+        consume_stripped="hi",
+        mentions_all=(),
+    )
+    send_message.assert_awaited_once_with("[|]")
+
+
+def test_short_automation_outbound_defaults_and_legacy_strip() -> None:
+    tool_task = build_short_automation(
+        {
+            "kind": "message",
+            "channels": ["group"],
+            "tool_name": "messages.send_message",
+            "tool_args": {"message": "hi"},
+            "emit": True,
+            "auto_send_final": True,
+        }
+    )
+    assert "auto_send_final" not in tool_task
+    assert "emit" not in tool_task["nodes"][1]
+
+    agent_task = build_short_automation(
+        {
+            "kind": "message",
+            "channels": ["group"],
+            "agent": "web_agent",
+        }
+    )
+    assert "auto_send_final" not in agent_task
+    assert agent_task["nodes"][1]["emit"] is True
+
+    migrated = migrate_legacy_task(
+        {
+            "auto_send_final": True,
+            "nodes": [
+                {
+                    "id": "start",
+                    "type": "start",
+                    "kind": "message",
+                    "channels": ["group"],
+                },
+                {
+                    "id": "t1",
+                    "type": "tool",
+                    "tool_name": "messages.send_message",
+                    "args": {"message": "hi"},
+                    "emit": True,
+                },
+                {
+                    "id": "tpl",
+                    "type": "template",
+                    "template": "ok",
+                    "emit": True,
+                },
+            ],
+            "edges": [{"from": "start", "to": "t1"}, {"from": "t1", "to": "tpl"}],
+        }
+    )
+    assert "auto_send_final" not in migrated
+    assert "emit" not in migrated["nodes"][1]
+    assert migrated["nodes"][2]["emit"] is True
+
+
+@pytest.mark.asyncio
+async def test_catalog_presets_and_api_have_no_auto_send_final_or_tool_emit() -> None:
+    from Undefined.automations.catalog import build_catalog
+
+    catalog = build_catalog(bot_qq=10001)
+    for preset in catalog["presets"]:
+        task = preset["task"]
+        assert "auto_send_final" not in task
+        for node in task["nodes"]:
+            if node.get("type") == "tool":
+                assert not node.get("emit")
+    hotspot = next(item for item in catalog["presets"] if item["id"] == "hotspot_dag")
+    render_node = next(
+        node for node in hotspot["task"]["nodes"] if node["id"] == "render"
+    )
+    assert render_node["args"] == {"content": "{{web}}", "delivery": "send"}
+    assert "emit" not in render_node
+
+    scheduler = _FakeAutoScheduler()
+    server = RuntimeAPIServer(_api_context(scheduler), host="127.0.0.1", port=8788)
+    created = await server._automations_create_handler(
+        cast(
+            web.Request,
+            _JsonRequest(
+                _json={
+                    "task_id": "legacy_flag_task",
+                    "kind": "message",
+                    "channels": ["group"],
+                    "tool_name": "messages.send_message",
+                    "tool_args": {"message": "hi"},
+                    "auto_send_final": True,
+                }
+            ),
+        )
+    )
+    assert created.status == 201
+    created_body = json.loads(created.text or "{}")
+    assert "auto_send_final" not in created_body["task"]
+    assert "emit" not in created_body["task"]["nodes"][1]
+
+    updated = await server._automation_update_handler(
+        cast(
+            web.Request,
+            _JsonRequest(
+                _json={"auto_send_final": True, "task_name": "renamed"},
+                match_info={"task_id": "legacy_flag_task"},
+            ),
+        )
+    )
+    assert updated.status == 200
+    updated_body = json.loads(updated.text or "{}")
+    assert updated_body["task"]["task_name"] == "renamed"
+    assert "auto_send_final" not in updated_body["task"]

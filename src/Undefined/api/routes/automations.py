@@ -46,7 +46,6 @@ def serialize_automation(
     task["start_kind"] = start_kind(task_info)
     task["enabled"] = bool(task_info.get("enabled", True))
     task["consume_ai_loop"] = bool(task_info.get("consume_ai_loop", False))
-    task["auto_send_final"] = bool(task_info.get("auto_send_final", True))
     task["last_status"] = task_info.get("last_status")
     task["last_run_at"] = task_info.get("last_run_at")
     task["last_error"] = task_info.get("last_error")
@@ -102,7 +101,7 @@ async def _upsert(
     if merge_existing and isinstance(existing, dict):
         merged = deepcopy(existing)
         overrides_address = _overrides_address(payload)
-        skip = {"task_id", "patch_nodes", "merge"}
+        skip = {"task_id", "patch_nodes", "merge", "auto_send_final"}
         for key, value in payload.items():
             if key in skip:
                 continue
@@ -110,7 +109,13 @@ async def _upsert(
                 continue
             merged[key] = value
         if isinstance(payload.get("merge"), dict):
-            merged.update(payload["merge"])
+            merged.update(
+                {
+                    key: value
+                    for key, value in payload["merge"].items()
+                    if key != "auto_send_final"
+                }
+            )
         patches = payload.get("patch_nodes")
         if isinstance(patches, list) and patches:
             merged = patch_nodes(merged, patches)

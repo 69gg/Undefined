@@ -285,20 +285,18 @@ def test_scroll_position_contracts_are_blocked_by_jsdom_limitations() -> None:
 
 
 def test_blank_workflow_defaults_do_not_consume_or_auto_send() -> None:
-    """新建工作流的默认值必须是「不拦截主 AI / 不自动发送」。
-
-    原断言是在 workflow-graph.js 的 `emptyTask` 函数体里找
-    `consume_ai_loop: false` 子串；这里改为调用真实导出、断言返回值。
-    """
+    """新建工作流的默认值必须是「不拦截主 AI / 无 auto_send_final / tool 节点无 emit」。"""
     from test_webui_runtime_chat_behavior import run_scenario
 
     result = run_scenario("workflow_graph_defaults")
 
-    assert result["defaults"] == {"consumeAiLoop": False, "autoSendFinal": False}, (
-        result
-    )
+    assert result["defaults"] == {
+        "consumeAiLoop": False,
+        "hasAutoSendFinal": False,
+    }, result
     assert "consume_ai_loop" in result["taskKeys"], result["taskKeys"]
-    assert "auto_send_final" in result["taskKeys"], result["taskKeys"]
+    assert "auto_send_final" not in result["taskKeys"], result["taskKeys"]
+    assert result["toolNodeHasEmit"] is False, result
     # clone 必须深拷贝，否则画布编辑会串改原对象
     assert result["cloneIsolation"] is True, result
     assert result["nodeType"] == "start", result
@@ -321,6 +319,12 @@ def test_llm_inspector_supports_extract_vars() -> None:
     assert result["hasExtractAdd"] is True, "缺少「添加变量」控件"
     assert result["hasExtractRemove"] is False, "没有变量时不应出现「移除」控件"
     assert result["hasExtractRemoveWithVar"] is True, "有变量时必须能移除"
+    assert result["llmHasEmit"] is True, "LLM 节点应保留 emit 控件"
+    assert result["startHasAutoSendFinal"] is False, (
+        "start 检查器不应再渲染 auto_send_final 控件"
+    )
+    assert result["toolHasEmit"] is False, "tool 检查器不应渲染 emit 控件"
+    assert result["toolHasStoreOutput"] is True, "tool 检查器应保留 store_output 控件"
 
 
 def test_branch_case_editor_renders_case_rows() -> None:
