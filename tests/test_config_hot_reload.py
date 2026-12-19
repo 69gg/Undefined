@@ -1007,3 +1007,30 @@ def test_security_step_skipped_when_unrelated_keys_change() -> None:
     apply_config_updates(updated, {"searxng_url": ("old", "new")}, context)
 
     assert security_service.applied == []
+
+
+def test_mention_only_group_ids_hot_reloads_in_place(tmp_path: Path) -> None:
+    """名单字段走通用逐字段热更新，派生集合随 changes 一并刷新。"""
+
+    def _load(text: str, name: str) -> Config:
+        path = tmp_path / name
+        path.write_text(text, encoding="utf-8")
+        return Config.load(path, strict=False)
+
+    base = _load("[core]\nmention_only_group_ids = []\n", "base.toml")
+    updated = _load("[core]\nmention_only_group_ids = [30001]\n", "updated.toml")
+
+    changes = base.update_from(updated)
+
+    # update_from 逐字段 diff 也会报告派生私有字段（既有行为），这里只断言公开键
+    assert "mention_only_group_ids" in changes
+    assert base.mention_only_group_ids == [30001]
+    assert base.is_mention_only_group(30001) is True
+
+    # 非空 → 空：移除群号后派生集合立即失效
+    cleared = _load("[core]\nmention_only_group_ids = []\n", "cleared.toml")
+    changes = base.update_from(cleared)
+
+    assert "mention_only_group_ids" in changes
+    assert base.mention_only_group_ids == []
+    assert base.is_mention_only_group(30001) is False

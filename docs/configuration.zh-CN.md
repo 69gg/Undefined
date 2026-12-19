@@ -203,6 +203,7 @@ model_name = "gpt-4o-mini"
 | `process_every_message` | `true` | 群聊是否处理每条消息 | 关闭后仅处理 @ 触发 |
 | `process_private_message` | `true` | 是否处理私聊回复 | 关闭后私聊只记录历史，不回复 |
 | `process_poke_message` | `true` | 是否响应拍一拍 | 关闭后忽略 poke |
+| `mention_only_group_ids` | `[]` | 仅响应 @机器人 的群号列表 | 对包括超级管理员在内的所有人生效；引用回复机器人消息不算 @。名单内群的普通消息跳过 AI 回复；历史记录、关键词回复、复读、自动提取管线、自动化工作流与 @/私聊/拍一拍不受影响。与 `process_every_message=false` 叠加时普通消息更早被丢弃（管线/自动化也不会运行）；普通消息仍写入历史但不做注入检测。支持热更新 |
 | `context_recent_messages_limit` | `20` | 注入到提示词的最近历史条数；当前输入批次发车入队前冻结为请求级快照 | `<0` 视为 `0`（关闭注入）；无固定上限，受 `max_records` 与存储约束；已入队请求不受后续消息或配置热更新影响 |
 | `ai_request_max_retries` | `2` | 单次 LLM 请求失败重试次数；无工具调用且实际 `assistant.content` 为空白时也走此路径，原样重试同一轮请求。安全模型注入检测、Naga 审核与注入回复在遇到可重试 HTTP 错误（429 / 5xx）时同样使用该次数 | `<0` 自动回退到 `0`；支持热更新 |
 | `group_llm_queue_max_pending` | `128` | 每模型普通群聊 LLM 等待队列的新请求准入上限；支持环境变量 `GROUP_LLM_QUEUE_MAX_PENDING` | 必须为正整数，非法值报错；支持热更新，调低不会丢弃已接收请求 |

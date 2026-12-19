@@ -259,3 +259,99 @@ async def test_disallowed_group_is_ignored(tmp_path: Path) -> None:
         assert handler.history_manager.get_recent("30001", "group", 0, 10) == []
     finally:
         await handler.close()
+
+
+@pytest.mark.asyncio
+async def test_mention_only_group_skips_ai_but_keeps_other_stages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """仅@名单群：非 @ 消息写历史、跑管线与自动化，但不触发 AI 回复。"""
+    monkeypatch.setitem(_BASE_MAPPING["core"], "process_every_message", True)
+    monkeypatch.setitem(_BASE_MAPPING["core"], "mention_only_group_ids", [30001])
+    handler, onebot = _build_handler(tmp_path)
+    try:
+        pipelines_mock = AsyncMock(return_value=[])
+        monkeypatch.setattr(handler, "_run_pipelines", pipelines_mock)
+        automations_mock = AsyncMock(return_value=False)
+        monkeypatch.setattr(handler, "_run_automations", automations_mock)
+        ai_mock = AsyncMock()
+        monkeypatch.setattr(handler.ai_coordinator, "handle_auto_reply", ai_mock)
+
+        await handler.handle_message(_group_event(at_bot=False, text="今天天气不错"))
+
+        ai_mock.assert_not_awaited()
+        pipelines_mock.assert_awaited_once()
+        automations_mock.assert_awaited_once()
+        assert onebot.group_messages == []
+        await handler.history_manager._ensure_initialized()
+        recent = handler.history_manager.get_recent("30001", "group", 0, 10)
+        assert any("今天天气不错" in str(item) for item in recent)
+    finally:
+        await handler.close()
+
+
+@pytest.mark.asyncio
+async def test_mention_only_group_still_replies_to_at_bot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """仅@名单群：@bot 消息照常进入 AI 回复。"""
+    monkeypatch.setitem(_BASE_MAPPING["core"], "process_every_message", True)
+    monkeypatch.setitem(_BASE_MAPPING["core"], "mention_only_group_ids", [30001])
+    handler, _ = _build_handler(tmp_path)
+    try:
+        ai_mock = AsyncMock()
+        monkeypatch.setattr(handler.ai_coordinator, "handle_auto_reply", ai_mock)
+
+        await handler.handle_message(_group_event(at_bot=True, text="帮我看看这个"))
+
+        ai_mock.assert_awaited_once()
+    finally:
+        await handler.close()
+
+
+@pytest.mark.asyncio
+async def test_mention_only_group_fake_at_still_reaches_ai(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """仅@名单群：文本形式的假 @（@昵称）同样视为 @，照常进入 AI 回复。"""
+    monkeypatch.setitem(_BASE_MAPPING["core"], "process_every_message", True)
+    monkeypatch.setitem(_BASE_MAPPING["core"], "mention_only_group_ids", [30001])
+    handler, _ = _build_handler(tmp_path)
+    try:
+        # 昵称缓存返回的已是 casefold 后的名字
+        monkeypatch.setattr(
+            handler._bot_nickname_cache,
+            "get_nicknames",
+            AsyncMock(return_value=frozenset({"undefined"})),
+        )
+        monkeypatch.setattr(handler, "_run_pipelines", AsyncMock(return_value=[]))
+        ai_mock = AsyncMock()
+        monkeypatch.setattr(handler.ai_coordinator, "handle_auto_reply", ai_mock)
+
+        await handler.handle_message(
+            _group_event(at_bot=False, text="@Undefined 帮我看看这个")
+        )
+
+        ai_mock.assert_awaited_once()
+    finally:
+        await handler.close()
+
+
+@pytest.mark.asyncio
+async def test_non_listed_group_plain_message_still_reaches_ai(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """未列入名单的群：非 @ 消息行为不变，仍进入 AI 自动回复。"""
+    monkeypatch.setitem(_BASE_MAPPING["core"], "process_every_message", True)
+    handler, _ = _build_handler(tmp_path)
+    try:
+        ai_mock = AsyncMock()
+        monkeypatch.setattr(handler.ai_coordinator, "handle_auto_reply", ai_mock)
+
+        await handler.handle_message(
+            _group_event(group_id=30002, at_bot=False, text="今天天气不错")
+        )
+
+        ai_mock.assert_awaited_once()
+    finally:
+        await handler.close()

@@ -1488,6 +1488,16 @@ class MessageHandler(PokeMixin, RepeatMixin, AutoExtractMixin):
         ):
             return
 
+        # 仅@名单群：普通消息到此为止，不触发 AI 回复；历史、关键词、复读、
+        # 管线与自动化已在上方照常执行
+        if not is_at_bot and self.config.is_mention_only_group(group_id):
+            logger.debug(
+                "[消息策略] 仅@名单群跳过AI回复: group=%s sender=%s",
+                group_id,
+                sender_id,
+            )
+            return
+
         display_name = sender_card or sender_nickname or str(sender_id)
         await self.ai_coordinator.handle_auto_reply(
             group_id,

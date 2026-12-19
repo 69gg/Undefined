@@ -74,3 +74,25 @@ def test_invalid_group_llm_queue_limit_env_is_rejected(
     monkeypatch.setenv("GROUP_LLM_QUEUE_MAX_PENDING", "-1")
     with pytest.raises(ValueError, match="必须为正整数"):
         _load(tmp_path)
+
+
+def test_mention_only_group_ids_defaults_to_empty(tmp_path: Path) -> None:
+    cfg = _load(tmp_path)
+    assert cfg.mention_only_group_ids == []
+    assert cfg.is_mention_only_group(111) is False
+    # 刻意不提供环境变量回退，防止以后误加
+    assert ("core", "mention_only_group_ids") not in ENV_REGISTRY
+
+
+def test_mention_only_group_ids_loads_list_and_membership(tmp_path: Path) -> None:
+    cfg = _load(tmp_path, "\n[core]\nmention_only_group_ids = [111, 222]\n")
+    assert cfg.mention_only_group_ids == [111, 222]
+    assert cfg.is_mention_only_group(111) is True
+    assert cfg.is_mention_only_group(222) is True
+    assert cfg.is_mention_only_group(333) is False
+
+
+def test_mention_only_group_ids_coerces_comma_string(tmp_path: Path) -> None:
+    cfg = _load(tmp_path, '\n[core]\nmention_only_group_ids = "111,222"\n')
+    assert cfg.mention_only_group_ids == [111, 222]
+    assert cfg.is_mention_only_group(111) is True

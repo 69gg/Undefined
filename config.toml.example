@@ -22,6 +22,9 @@ process_private_message = true
 # zh: 是否响应拍一拍。关闭后拍一拍事件将被忽略。
 # en: Respond to poke events. If disabled, poke events are ignored.
 process_poke_message = true
+# zh: 仅响应 @机器人 的群号列表（对包括超级管理员在内的所有人生效）。名单内群的普通消息不触发 AI 回复，但历史记录、关键词回复、复读、自动提取管线、自动化工作流与 @/私聊/拍一拍照常；引用回复机器人消息不算 @，不会触发。支持热更新。
+# en: Group IDs that only respond to @mentions (applies to everyone, including superadmins). In listed groups, plain messages skip the AI reply while history, keyword replies, repeats, auto-extract pipelines, automations, @/private/poke handling all keep working; quoting a bot message does not count as an @ mention and will not trigger. Hot reload supported.
+mention_only_group_ids = []
 # zh: 注入给模型的最近历史消息条数（0 表示不注入；无固定上限，受 max_records 与存储约束）。
 # en: Recent messages injected as model context (0 disables; no fixed cap; bounded by max_records/storage).
 context_recent_messages_limit = 20

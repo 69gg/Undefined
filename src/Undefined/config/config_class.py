@@ -59,6 +59,8 @@ class Config:
     process_every_message: bool
     process_private_message: bool
     process_poke_message: bool
+    # 仅响应 @机器人 的群号名单：名单内群的普通消息跳过 AI 回复，其余环节照常
+    mention_only_group_ids: list[int]
     keyword_reply_enabled: bool
     repeat_enabled: bool
     repeat_threshold: int
@@ -350,6 +352,11 @@ class Config:
         init=False,
         repr=False,
     )
+    _mention_only_group_ids_set: set[int] = dataclass_field(
+        default_factory=set,
+        init=False,
+        repr=False,
+    )
 
     def __post_init__(self) -> None:
         self._refresh_runtime_sets()
@@ -391,6 +398,9 @@ class Config:
         self._jm_group_ids_set = {int(item) for item in self.jm_auto_extract_group_ids}
         self._jm_private_ids_set = {
             int(item) for item in self.jm_auto_extract_private_ids
+        }
+        self._mention_only_group_ids_set = {
+            int(item) for item in self.mention_only_group_ids
         }
 
     @classmethod
@@ -598,6 +608,13 @@ class Config:
         if self._jm_private_ids_set:
             return int(user_id) in self._jm_private_ids_set
         return self.is_private_allowed(user_id)
+
+    def is_mention_only_group(self, group_id: int) -> bool:
+        """该群是否仅响应 @机器人 的消息（mention_only_group_ids 名单）。"""
+
+        if not self._mention_only_group_ids_set:
+            return False
+        return int(group_id) in self._mention_only_group_ids_set
 
     def should_process_group_message(self, is_at_bot: bool) -> bool:
         """是否处理该条群消息。"""

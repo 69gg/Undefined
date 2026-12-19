@@ -42,6 +42,7 @@ def _build_handler(
         is_private_allowed=lambda _uid: True,
         access_control_enabled=lambda: False,
         process_every_message=True,
+        is_mention_only_group=lambda _gid: False,
     )
     handler.history_manager = SimpleNamespace(
         add_group_message=AsyncMock(),

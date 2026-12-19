@@ -62,6 +62,10 @@ def load_core(
         ),
         True,
     )
+    # [core] 仅响应 @机器人 的群号名单（无环境变量回退）
+    mention_only_group_ids = _coerce_int_list(
+        _get_value(data, ("core", "mention_only_group_ids"), None)
+    )
     # [easter_egg] 关键词回复与复读彩蛋
     keyword_reply_raw = _get_value(
         data,
@@ -186,6 +190,7 @@ def load_core(
         "process_every_message": process_every_message,
         "process_private_message": process_private_message,
         "process_poke_message": process_poke_message,
+        "mention_only_group_ids": mention_only_group_ids,
         "keyword_reply_enabled": keyword_reply_enabled,
         "repeat_enabled": repeat_enabled,
         "inverted_question_enabled": inverted_question_enabled,
