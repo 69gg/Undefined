@@ -71,11 +71,11 @@ _SILENT_MEMORY_TOOL: Final[dict[str, Any]] = {
                 "observations": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "可靠、实质、值得日后检索的新观察列表；无事实时为 []。",
+                    "description": "可靠、实质、值得日后检索的新观察列表；玩笑、玩梗、反讽、角色扮演、起哄贴标签和多人复读台词绝不写入；无可靠新事实时必须为 []。",
                 },
                 "memo": {
                     "type": "string",
-                    "description": '可选的极简短期备忘；通常留空字符串 ""。',
+                    "description": '可选的极简短期备忘；通常留空字符串 ""；严禁把玩笑、玩梗或复读台词当作事实写入。',
                 },
             },
             "required": ["observations", "memo"],
