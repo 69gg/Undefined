@@ -7,6 +7,16 @@ from Undefined.config import Config
 
 def build_model_queue_intervals(config: Config) -> dict[str, float]:
     summary_model = getattr(config, "summary_model", config.agent_model)
+    reply_judge_model = getattr(config, "reply_judge_model", None) or config.agent_model
+    reply_judge_secondary_model = (
+        getattr(config, "reply_judge_secondary_model", None) or reply_judge_model
+    )
+    silent_memory_model = (
+        getattr(config, "silent_memory_model", None) or config.agent_model
+    )
+    message_polish_model = (
+        getattr(config, "message_polish_model", None) or config.chat_model
+    )
     pairs: Iterable[tuple[str, float]] = (
         (config.chat_model.model_name, config.chat_model.queue_interval_seconds),
         (config.agent_model.model_name, config.agent_model.queue_interval_seconds),
@@ -27,6 +37,22 @@ def build_model_queue_intervals(config: Config) -> dict[str, float]:
         (
             config.historian_model.model_name,
             config.historian_model.queue_interval_seconds,
+        ),
+        (
+            reply_judge_model.model_name,
+            reply_judge_model.queue_interval_seconds,
+        ),
+        (
+            reply_judge_secondary_model.model_name,
+            reply_judge_secondary_model.queue_interval_seconds,
+        ),
+        (
+            silent_memory_model.model_name,
+            silent_memory_model.queue_interval_seconds,
+        ),
+        (
+            message_polish_model.model_name,
+            message_polish_model.queue_interval_seconds,
         ),
     )
     intervals: dict[str, float] = {}

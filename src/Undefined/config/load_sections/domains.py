@@ -13,10 +13,12 @@ from ..domain_parsers import (
     _parse_cognitive_config,
     _parse_memes_config,
     _parse_message_batcher_config,
+    _parse_message_polish_config,
     _parse_naga_config,
     _parse_prompt_file_includes,
     _parse_prompt_system_info_config,
     _parse_render_cache_config,
+    _parse_reply_judge_config,
     _parse_weixin_config,
 )
 from ..parsers import (
@@ -38,6 +40,8 @@ def load_domains(data: dict[str, Any]) -> dict[str, Any]:
     memes = _parse_memes_config(data)
     message_batcher = _parse_message_batcher_config(data)
     automations = _parse_automations_config(data)
+    reply_judge = _parse_reply_judge_config(data)
+    message_polish = _parse_message_polish_config(data)
     prompt_system_info = _parse_prompt_system_info_config(data)
     prompt_file_includes = _parse_prompt_file_includes(data)
     render_cache = _parse_render_cache_config(data)
@@ -59,6 +63,8 @@ def load_domains(data: dict[str, Any]) -> dict[str, Any]:
         "memes": memes,
         "message_batcher": message_batcher,
         "automations": automations,
+        "reply_judge": reply_judge,
+        "message_polish": message_polish,
         "prompt_system_info": prompt_system_info,
         "prompt_file_includes": prompt_file_includes,
         "render_cache": render_cache,

@@ -624,6 +624,28 @@ class AutomationsConfig:
 
 
 @dataclass
+class ReplyJudgeConfig:
+    """回复双评与静默记忆提取配置。"""
+
+    enabled: bool = False
+    timeout_seconds: float = 30.0
+    max_tool_iterations: int = 2
+    recent_messages_limit: int = 12
+    silent_memory_timeout_seconds: float = 45.0
+    silent_memory_max_tool_iterations: int = 3
+
+
+@dataclass
+class MessagePolishConfig:
+    """外发消息人格润色配置。"""
+
+    enabled: bool = False
+    timeout_seconds: float = 30.0
+    max_tool_iterations: int = 2
+    recent_messages_limit: int = 8
+
+
+@dataclass
 class PromptSystemInfoConfig:
     """Prompt 中的运行系统信息注入配置。"""
 

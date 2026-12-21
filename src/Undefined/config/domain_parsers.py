@@ -22,10 +22,12 @@ from .models import (
     HISTORIAN_MIN_POLL_INTERVAL_SECONDS,
     MemeConfig,
     MessageBatcherConfig,
+    MessagePolishConfig,
     NagaConfig,
     PROMPT_FILE_INCLUDE_SLOTS,
     PromptSystemInfoConfig,
     RenderCacheConfig,
+    ReplyJudgeConfig,
     WeixinConfig,
 )
 
@@ -269,6 +271,121 @@ def _parse_automations_config(data: dict[str, Any]) -> AutomationsConfig:
         blank_llm_max_iterations=blank_iters,
         loop_max_iterations=loop_iters,
         default_cooldown_seconds=cooldown,
+    )
+
+
+def _parse_reply_judge_config(data: dict[str, Any]) -> ReplyJudgeConfig:
+    enabled = _coerce_bool(
+        _get_value(data, ("reply_judge", "enabled"), "REPLY_JUDGE_ENABLED"), False
+    )
+    timeout_seconds = max(
+        1.0,
+        _coerce_float(
+            _get_value(
+                data,
+                ("reply_judge", "timeout_seconds"),
+                "REPLY_JUDGE_TIMEOUT_SECONDS",
+            ),
+            30.0,
+        ),
+    )
+    max_tool_iterations = max(
+        0,
+        _coerce_int(
+            _get_value(
+                data,
+                ("reply_judge", "max_tool_iterations"),
+                "REPLY_JUDGE_MAX_TOOL_ITERATIONS",
+            ),
+            2,
+        ),
+    )
+    recent_messages_limit = max(
+        0,
+        _coerce_int(
+            _get_value(
+                data,
+                ("reply_judge", "recent_messages_limit"),
+                "REPLY_JUDGE_RECENT_MESSAGES_LIMIT",
+            ),
+            12,
+        ),
+    )
+    silent_memory_timeout_seconds = max(
+        1.0,
+        _coerce_float(
+            _get_value(
+                data,
+                ("reply_judge", "silent_memory_timeout_seconds"),
+                "REPLY_JUDGE_SILENT_MEMORY_TIMEOUT_SECONDS",
+            ),
+            45.0,
+        ),
+    )
+    silent_memory_max_tool_iterations = max(
+        0,
+        _coerce_int(
+            _get_value(
+                data,
+                ("reply_judge", "silent_memory_max_tool_iterations"),
+                "REPLY_JUDGE_SILENT_MEMORY_MAX_TOOL_ITERATIONS",
+            ),
+            3,
+        ),
+    )
+    return ReplyJudgeConfig(
+        enabled=enabled,
+        timeout_seconds=timeout_seconds,
+        max_tool_iterations=max_tool_iterations,
+        recent_messages_limit=recent_messages_limit,
+        silent_memory_timeout_seconds=silent_memory_timeout_seconds,
+        silent_memory_max_tool_iterations=silent_memory_max_tool_iterations,
+    )
+
+
+def _parse_message_polish_config(data: dict[str, Any]) -> MessagePolishConfig:
+    enabled = _coerce_bool(
+        _get_value(data, ("message_polish", "enabled"), "MESSAGE_POLISH_ENABLED"),
+        False,
+    )
+    timeout_seconds = max(
+        1.0,
+        _coerce_float(
+            _get_value(
+                data,
+                ("message_polish", "timeout_seconds"),
+                "MESSAGE_POLISH_TIMEOUT_SECONDS",
+            ),
+            30.0,
+        ),
+    )
+    max_tool_iterations = max(
+        0,
+        _coerce_int(
+            _get_value(
+                data,
+                ("message_polish", "max_tool_iterations"),
+                "MESSAGE_POLISH_MAX_TOOL_ITERATIONS",
+            ),
+            2,
+        ),
+    )
+    recent_messages_limit = max(
+        0,
+        _coerce_int(
+            _get_value(
+                data,
+                ("message_polish", "recent_messages_limit"),
+                "MESSAGE_POLISH_RECENT_MESSAGES_LIMIT",
+            ),
+            8,
+        ),
+    )
+    return MessagePolishConfig(
+        enabled=enabled,
+        timeout_seconds=timeout_seconds,
+        max_tool_iterations=max_tool_iterations,
+        recent_messages_limit=recent_messages_limit,
     )
 
 
