@@ -448,3 +448,25 @@ def test_coordinator_wires_queued_llm_call_to_standalone_services() -> None:
     )
     assert coordinator.reply_judge_service._queued_llm_call is _submit_queued
     assert coordinator.silent_memory_service._queued_llm_call is _submit_queued
+
+
+@pytest.mark.asyncio
+async def test_reply_judge_fails_open_when_prompt_load_fails() -> None:
+    service = ReplyJudgeService(
+        lambda: _make_config(),
+        None,
+        prompt_path="res/prompts/does_not_exist_for_test.xml",
+    )
+    result = await service.evaluate(
+        current_batch_xml=_make_batch_xml(),
+        recent_messages=[],
+        bot_qq=10000,
+        group_id=12345,
+        group_name="测试群",
+        sender_id=20001,
+        sender_name="张三",
+    )
+    assert result.should_reply is True
+    assert result.bypassed is True
+    assert result.bypass_reason.startswith("judge_setup_error:")
+    assert all(not v.ok for v in result.votes)

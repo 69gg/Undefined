@@ -460,6 +460,10 @@ def test_hot_reload_and_queue_intervals() -> None:
         assert _needs_queue_interval_update({f"{model_attr}.model_name"})
 
     data = _base_mapping()
+    data["models"]["historian"] = {
+        "model_name": "shared-hist",
+        "queue_interval_seconds": 3.5,
+    }
     data["models"]["reply_judge"] = {
         "model_name": "rj-1",
         "queue_interval_seconds": 0.4,
@@ -469,7 +473,7 @@ def test_hot_reload_and_queue_intervals() -> None:
         "queue_interval_seconds": 0.8,
     }
     data["models"]["silent_memory"] = {
-        "model_name": "sm-1",
+        "model_name": "shared-hist",
         "queue_interval_seconds": 1.2,
     }
     data["models"]["message_polish"] = {
@@ -478,7 +482,35 @@ def test_hot_reload_and_queue_intervals() -> None:
     }
     cfg = Config.from_mapping(data)
 
-    intervals = build_model_queue_intervals(cfg)
+    # 流水线禁用时不得注册新模型间隔，也不能覆盖 historian 同名模型间隔
+    disabled_intervals = build_model_queue_intervals(cfg)
+    assert "rj-1" not in disabled_intervals
+    assert "rj-2" not in disabled_intervals
+    assert "mp-1" not in disabled_intervals
+    assert disabled_intervals["shared-hist"] == 3.5
+
+    # 启用开关后应注册对应模型间隔
+    enabled_data = _base_mapping()
+    enabled_data["reply_judge"] = {"enabled": True}
+    enabled_data["message_polish"] = {"enabled": True}
+    enabled_data["models"]["reply_judge"] = {
+        "model_name": "rj-1",
+        "queue_interval_seconds": 0.4,
+    }
+    enabled_data["models"]["reply_judge_secondary"] = {
+        "model_name": "rj-2",
+        "queue_interval_seconds": 0.8,
+    }
+    enabled_data["models"]["silent_memory"] = {
+        "model_name": "sm-1",
+        "queue_interval_seconds": 1.2,
+    }
+    enabled_data["models"]["message_polish"] = {
+        "model_name": "mp-1",
+        "queue_interval_seconds": 0.1,
+    }
+    enabled_cfg = Config.from_mapping(enabled_data)
+    intervals = build_model_queue_intervals(enabled_cfg)
     assert intervals["rj-1"] == 0.4
     assert intervals["rj-2"] == 0.8
     assert intervals["sm-1"] == 1.2
@@ -501,17 +533,20 @@ def test_hot_reload_and_queue_intervals() -> None:
         config_manager=object(),  # type: ignore[arg-type]
         security_service=object(),  # type: ignore[arg-type]
     )
+    assert _needs_queue_interval_update({"reply_judge.enabled"})
+    assert _needs_queue_interval_update({"message_polish.enabled"})
     apply_config_updates(
-        cfg,
+        enabled_cfg,
         {
             "reply_judge.enabled": (False, True),
             "message_polish_model.queue_interval_seconds": (0.2, 0.1),
         },
         ctx,
     )
-    assert runtime_calls == [cfg]
+    assert runtime_calls == [enabled_cfg]
     assert len(interval_calls) == 1
     assert interval_calls[0]["mp-1"] == 0.1
+    assert interval_calls[0]["rj-1"] == 0.4
 
 
 def test_config_update_from_expands_new_dataclasses_without_aliasing() -> None:

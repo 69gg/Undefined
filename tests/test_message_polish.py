@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -83,6 +84,12 @@ async def test_polish_disabled_skips_model_call() -> None:
         "[@12345678]",
         "```python\nprint('hello')\n```",
         "https://example.com/docs/page。",
+        "https://en.wikipedia.org/wiki/Python_(programming_language)",
+        "123456",
+        "2026-12-21 10:30:00",
+        "3.14159",
+        '{"status": "ok", "count": 2}',
+        "[1, 2, 3]",
         "   \n\t  ",
         '<attachment uid="pic_1"/> [CQ:at,qq=123] https://example.com',
     ],
@@ -172,16 +179,14 @@ async def test_polish_mixed_message_preserves_segments_and_normalizes_name_only_
     async def fake_request(**kwargs: Any) -> dict[str, Any]:
         captured_messages.extend(kwargs["messages"])
         user_text = kwargs["messages"][-1]["content"]
-        # 验证占位符顺序并改写自然语言部分，同时模拟模型误拼 Unfined
-        token_0 = "⟦U_KEEP_0⟧"
-        token_1 = "⟦U_KEEP_1⟧"
-        token_2 = "⟦U_KEEP_2⟧"
-        token_3 = "⟦U_KEEP_3⟧"
-        token_4 = "⟦U_KEEP_4⟧"
-        for tok in (token_0, token_1, token_2, token_3, token_4):
-            assert tok in user_text
+        # 提取草稿实际出现的占位符顺序（不依赖分配编号）
+        draft_block = user_text.split('<outbound_draft channel="qq_group">\n', 1)[
+            1
+        ].split("\n</outbound_draft>", 1)[0]
+        seq = re.findall(r"⟦U_KEEP_\d+⟧", draft_block)
+        assert len(seq) == 5
         return _make_response(
-            f"Unfined 已整理好\n{token_0}\n{token_1} {token_2} 看 {token_3} 或 {token_4}"
+            f"Unfined 已整理好\n{seq[0]}\n{seq[1]} {seq[2]} 看 {seq[3]} 或 {seq[4]}"
         )
 
     requester = SimpleNamespace(request=AsyncMock(side_effect=fake_request))
@@ -341,6 +346,63 @@ async def test_polish_propagates_cancelled_error() -> None:
 
     with pytest.raises(asyncio.CancelledError):
         await service.polish("正常文本消息", context={"request_type": "group"})
+
+
+def test_protect_inline_code_with_url_and_balanced_parens_url() -> None:
+    draft = (
+        "参考 `https://inline.example.com/a` "
+        "和 [文档](https://en.wikipedia.org/wiki/Python_(programming_language))"
+    )
+    protected, tokens = protect_special_segments(draft)
+    assert len(tokens) == 2
+    assert "`https://inline.example.com/a`" in tokens.values()
+    assert (
+        "https://en.wikipedia.org/wiki/Python_(programming_language)" in tokens.values()
+    )
+    # Markdown 外层右括号不能被吞进 URL 占位符
+    assert protected.endswith(")")
+    assert restore_special_segments(protected, tokens) == draft
+
+
+def test_restore_rejects_reordered_tokens_and_new_active_syntax() -> None:
+    draft = "先看 `first` 再看 https://example.com"
+    protected, tokens = protect_special_segments(draft)
+    expected = re.findall(r"⟦U_KEEP_\d+⟧", protected)
+    assert len(expected) == 2
+    # 调换顺序必须拒绝（即便数量一致）
+    reordered = f"先看 {expected[1]} 再看 {expected[0]}"
+    assert (
+        restore_special_segments(reordered, tokens, expected_sequence=expected) is None
+    )
+    # 凭空新增 @ 提及 / CQ 码 / 附件标签必须拒绝
+    for injected in ("[@99999]", "[CQ:at,qq=99999]", '<attachment uid="pic_9"/>'):
+        assert (
+            restore_special_segments(
+                f"{protected} {injected}",
+                tokens,
+                expected_sequence=expected,
+            )
+            is None
+        )
+
+
+@pytest.mark.asyncio
+async def test_polish_rejects_truncated_completion() -> None:
+    draft = "这是一段完整需要润色的自然语言消息草稿"
+    requester = SimpleNamespace(
+        request=AsyncMock(
+            return_value={
+                "choices": [
+                    {
+                        "finish_reason": "length",
+                        "message": {"content": "这是一段被截断"},
+                    }
+                ]
+            }
+        )
+    )
+    service = MessagePolishService(lambda: _make_config(), requester)
+    assert await service.polish(draft, context={"request_type": "group"}) == draft
 
 
 @pytest.mark.asyncio

@@ -19,6 +19,7 @@ from Undefined.ai.transports import (
     copy_transport_message_metadata,
     get_api_mode,
 )
+from Undefined.context import RequestContext
 from Undefined.utils.tool_calls import (
     extract_required_tool_call_arguments,
     parse_tool_arguments,
@@ -121,17 +122,21 @@ def _strip_strategy_footer(text: str) -> str:
 
 
 def extract_current_batch_xml(question: str) -> str:
-    """从输入文本或 ``full_question`` 中提取纯净的当前批次 XML（保留多条消息与连续说明）。"""
+    """从输入文本或 ``full_question`` 中提取纯净的当前批次 XML（保留多条消息与连续说明）。
+
+    仅对最后一个 ``</message>`` 之后的尾段剔除策略尾注，避免截断消息正文内的同名标记。
+    """
     raw = str(question or "").strip()
     if not raw:
         return ""
-    cleaned = _strip_strategy_footer(_strip_leading_constraints(raw))
-    matches = list(_BATCH_MESSAGE_RE.finditer(cleaned))
+    stripped_leading = _strip_leading_constraints(raw)
+    matches = list(_BATCH_MESSAGE_RE.finditer(stripped_leading))
     if not matches:
-        return cleaned
+        return _strip_strategy_footer(stripped_leading)
 
     segments = [match.group(0).strip() for match in matches]
-    note_match = _CONTINUOUS_NOTE_RE.search(cleaned)
+    tail = _strip_strategy_footer(stripped_leading[matches[-1].end() :])
+    note_match = _CONTINUOUS_NOTE_RE.search(tail)
     result = "\n".join(segments)
     if note_match is not None:
         note = note_match.group(0).strip()
@@ -411,6 +416,140 @@ def _resolve_request_kwargs(model_config: Any) -> dict[str, Any]:
     return kwargs
 
 
+_HISTORY_SCOPED_TOOL_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "messages.get_recent_messages",
+        "messages.get_messages_by_time",
+    }
+)
+
+
+def _resolve_authorized_history_scope(
+    tool_context: dict[str, Any],
+) -> tuple[str, str] | None:
+    """解析当前独立智能体唯一被授权读取的会话作用域 ``(msg_type, chat_id)``。"""
+    ctx = RequestContext.current()
+    if ctx is not None:
+        request_type = str(ctx.request_type or "").strip().lower()
+        if request_type == "group" and ctx.group_id is not None:
+            return ("group", str(ctx.group_id).strip())
+        if request_type == "private":
+            identity = str(
+                ctx.logical_identity
+                or (ctx.user_id if ctx.user_id is not None else "")
+                or (ctx.sender_id if ctx.sender_id is not None else "")
+            ).strip()
+            if identity:
+                return ("private", identity)
+        return None
+
+    request_type = str(tool_context.get("request_type") or "").strip().lower()
+    if request_type == "group" and tool_context.get("group_id") is not None:
+        chat_id = str(tool_context.get("group_id")).strip()
+        if chat_id:
+            return ("group", chat_id)
+    elif request_type == "private" or tool_context.get("is_private_chat"):
+        raw_id = (
+            tool_context.get("logical_identity")
+            or tool_context.get("user_id")
+            or tool_context.get("sender_id")
+        )
+        chat_id = str(raw_id or "").strip()
+        if chat_id:
+            return ("private", chat_id)
+    return None
+
+
+def _is_authorized_chat_ref(
+    requested_chat_id: Any,
+    requested_type: Any,
+    *,
+    expected_type: str,
+    expected_chat_id: str,
+    allowed_name: str,
+) -> bool:
+    norm_type = str(requested_type or "").strip().lower()
+    norm_chat_id = str(requested_chat_id or "").strip()
+    if norm_type != expected_type or not norm_chat_id:
+        return False
+    if norm_chat_id == expected_chat_id:
+        return True
+    if allowed_name and norm_chat_id == allowed_name:
+        return True
+    return False
+
+
+class _ScopedHistoryManagerProxy:
+    """仅允许读取授权会话的 history_manager 轻量代理。"""
+
+    def __init__(
+        self,
+        target: Any,
+        *,
+        expected_type: str,
+        expected_chat_id: str,
+    ) -> None:
+        self._target = target
+        self._expected_type = expected_type
+        self._expected_chat_id = expected_chat_id
+
+    def _check_scope(self, chat_id: Any, msg_type: Any) -> None:
+        if (
+            str(msg_type or "").strip().lower() != self._expected_type
+            or str(chat_id or "").strip() != self._expected_chat_id
+        ):
+            raise PermissionError(
+                f"拒绝跨会话历史读取: type={msg_type!r} chat_id={chat_id!r}"
+            )
+
+    def get_recent(
+        self,
+        chat_id: str,
+        msg_type: str,
+        start: int = 0,
+        end: int = 10,
+    ) -> Any:
+        self._check_scope(chat_id, msg_type)
+        return self._target.get_recent(
+            self._expected_chat_id, self._expected_type, start, end
+        )
+
+
+def _bind_history_scope(
+    exec_context: dict[str, Any],
+    *,
+    expected_type: str,
+    expected_chat_id: str,
+) -> None:
+    original_cb = exec_context.get("get_recent_messages_callback")
+    if callable(original_cb):
+
+        async def _scoped_get_recent(
+            chat_id: str,
+            msg_type: str,
+            start: int,
+            end: int,
+        ) -> Any:
+            if (
+                str(msg_type or "").strip().lower() != expected_type
+                or str(chat_id or "").strip() != expected_chat_id
+            ):
+                raise PermissionError(
+                    f"拒绝跨会话历史读取: type={msg_type!r} chat_id={chat_id!r}"
+                )
+            return await original_cb(expected_chat_id, expected_type, start, end)
+
+        exec_context["get_recent_messages_callback"] = _scoped_get_recent
+
+    original_hm = exec_context.get("history_manager")
+    if original_hm is not None:
+        exec_context["history_manager"] = _ScopedHistoryManagerProxy(
+            original_hm,
+            expected_type=expected_type,
+            expected_chat_id=expected_chat_id,
+        )
+
+
 async def _execute_readonly_tool_call(
     *,
     tool_manager: Any,
@@ -437,6 +576,59 @@ async def _execute_readonly_tool_call(
         }
 
     parsed_args = parse_tool_arguments(raw_args, logger=logger, tool_name=internal_name)
+    exec_context = dict(tool_context)
+    # 独立智能体工具调用在所有彩蛋模式（none/agent/tools/all/clean）下均禁止外发播报
+    exec_context["suppress_tool_announcements"] = True
+    exec_context["easter_egg_silent"] = True
+
+    if internal_name in _HISTORY_SCOPED_TOOL_NAMES:
+        scope = _resolve_authorized_history_scope(exec_context)
+        if scope is None:
+            return {
+                "role": "tool",
+                "tool_call_id": call_id,
+                "name": api_name,
+                "content": "错误：当前会话作用域缺失，拒绝读取历史消息。",
+            }
+        expected_type, expected_chat_id = scope
+        allowed_name = str(
+            exec_context.get("group_name")
+            if expected_type == "group"
+            else exec_context.get("sender_name") or ""
+        ).strip()
+        if not _is_authorized_chat_ref(
+            parsed_args.get("chat_id"),
+            parsed_args.get("type"),
+            expected_type=expected_type,
+            expected_chat_id=expected_chat_id,
+            allowed_name=allowed_name,
+        ):
+            logger.warning(
+                "[独立智能体][%s] 拒绝跨会话历史读取: tool=%s req_type=%r req_chat=%r expected=%s:%s",
+                call_type,
+                internal_name,
+                parsed_args.get("type"),
+                parsed_args.get("chat_id"),
+                expected_type,
+                expected_chat_id,
+            )
+            return {
+                "role": "tool",
+                "tool_call_id": call_id,
+                "name": api_name,
+                "content": "错误：仅允许读取当前授权会话的历史消息。",
+            }
+        parsed_args = {
+            **parsed_args,
+            "type": expected_type,
+            "chat_id": expected_chat_id,
+        }
+        _bind_history_scope(
+            exec_context,
+            expected_type=expected_type,
+            expected_chat_id=expected_chat_id,
+        )
+
     if tool_manager is None or not callable(
         getattr(tool_manager, "execute_tool", None)
     ):
@@ -451,7 +643,7 @@ async def _execute_readonly_tool_call(
         output = await tool_manager.execute_tool(
             internal_name,
             parsed_args,
-            dict(tool_context),
+            exec_context,
         )
         content = str(output) if output is not None else ""
     except asyncio.CancelledError:
@@ -642,7 +834,20 @@ async def run_standalone_tool_loop(
                     )
                     return parsed, ""
             elif not tool_calls:
+                finish_reason = (
+                    str(choices[0].get("finish_reason") or "").strip().lower()
+                    if isinstance(choices[0], dict)
+                    else ""
+                )
+                if finish_reason in {"length", "max_tokens"}:
+                    raise RuntimeError(
+                        f"{call_type} 输出被长度截断 (finish_reason={finish_reason})"
+                    )
                 return None, content
+            elif is_final_round:
+                raise RuntimeError(
+                    f"{call_type} 在最终轮（工具预算已耗尽）仍返回工具调用，拒绝执行"
+                )
 
             assistant_tool_msg: dict[str, Any] = {
                 "role": "assistant",

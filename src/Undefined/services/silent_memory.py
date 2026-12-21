@@ -336,11 +336,15 @@ class SilentMemoryService:
         context: dict[str, Any],
         end_summary_storage: Any,
         end_summaries: Any,
-    ) -> None:
+    ) -> tuple[bool, str | None]:
+        """写入短期摘要；存在持久化存储时仅在落盘成功后才更新内存缓存。"""
         location = _build_location(context)
         record: EndSummaryRecord | None = None
         if isinstance(end_summary_storage, EndSummaryStorage):
             record = await end_summary_storage.append_summary(memo, location=location)
+            if record is None:
+                logger.warning("[静默记忆] 摘要持久化失败，跳过内存缓存更新")
+                return False, "end_summary_persist_failed"
         elif end_summary_storage is not None:
             append_fn = getattr(end_summary_storage, "append_summary", None)
             if callable(append_fn):
@@ -349,14 +353,22 @@ class SilentMemoryService:
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
-                    logger.warning("[静默记忆] 写入 end_summary_storage 失败: %s", exc)
+                    err = str(exc).strip() or type(exc).__name__
+                    logger.warning(
+                        "[静默记忆] 写入 end_summary_storage 失败，跳过内存缓存更新: %s",
+                        err,
+                    )
+                    return False, f"end_summary_persist_failed:{err}"
+                if record is None:
+                    logger.warning("[静默记忆] 摘要持久化返回空，跳过内存缓存更新")
+                    return False, "end_summary_persist_failed"
             else:
                 logger.warning(
                     "[静默记忆] end_summary_storage 类型异常: %s",
                     type(end_summary_storage),
                 )
-
-        if record is None:
+                return False, "end_summary_storage_invalid"
+        else:
             record = EndSummaryStorage.make_record(memo, location=location)
 
         if end_summaries is not None:
@@ -370,6 +382,7 @@ class SilentMemoryService:
                     "[静默记忆] end_summaries 类型异常: %s",
                     type(end_summaries),
                 )
+        return True, None
 
     async def _dispatch_sinks(
         self,
@@ -399,7 +412,19 @@ class SilentMemoryService:
         cognitive_enabled = bool(
             cognitive_service and getattr(cognitive_service, "enabled", False)
         )
-        if not cognitive_enabled and not self._sinks:
+        resolved_end_summaries = (
+            end_summaries
+            if end_summaries is not None
+            else (
+                self._end_summaries_getter()
+                if self._end_summaries_getter is not None
+                else None
+            )
+        )
+        has_summary_destination = (
+            end_summary_storage is not None or resolved_end_summaries is not None
+        )
+        if not cognitive_enabled and not has_summary_destination and not self._sinks:
             return SilentMemoryExtractionResult(
                 observations=[],
                 memo="",
@@ -464,15 +489,6 @@ class SilentMemoryService:
             context.get("bot_qq", getattr(config, "bot_qq", 0)),
             0,
         )
-        resolved_end_summaries = (
-            end_summaries
-            if end_summaries is not None
-            else (
-                self._end_summaries_getter()
-                if self._end_summaries_getter is not None
-                else None
-            )
-        )
 
         system_prompt = self._load_prompt()
         messages = build_standalone_context_messages(
@@ -535,15 +551,7 @@ class SilentMemoryService:
 
         duration = time.monotonic() - started
         enqueued_job_id: str | None = None
-        post_error: str | None = None
-
-        if memo:
-            await self._write_end_summary(
-                memo,
-                context=context,
-                end_summary_storage=end_summary_storage,
-                end_summaries=resolved_end_summaries,
-            )
+        errors: list[str] = []
 
         if cognitive_enabled and (memo or observations):
             max_source_len, recent_k = _resolve_historian_limits(
@@ -584,8 +592,9 @@ class SilentMemoryService:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                post_error = str(exc).strip() or type(exc).__name__
-                logger.warning("[静默记忆] 认知任务入队失败: %s", post_error)
+                enqueue_err = str(exc).strip() or type(exc).__name__
+                errors.append(f"cognitive_enqueue_failed:{enqueue_err}")
+                logger.warning("[静默记忆] 认知任务入队失败: %s", enqueue_err)
         else:
             logger.info(
                 "[静默记忆] 提取完成（无须入队）: obs=%d has_memo=%s cognitive=%s %.2fs",
@@ -594,6 +603,18 @@ class SilentMemoryService:
                 cognitive_enabled,
                 duration,
             )
+
+        if memo:
+            _, summary_err = await self._write_end_summary(
+                memo,
+                context=context,
+                end_summary_storage=end_summary_storage,
+                end_summaries=resolved_end_summaries,
+            )
+            if summary_err:
+                errors.append(summary_err)
+
+        post_error = "; ".join(errors) if errors else None
 
         result = SilentMemoryExtractionResult(
             observations=observations,

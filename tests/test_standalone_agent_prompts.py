@@ -150,7 +150,7 @@ def _count_tag_mismatches(path: Path) -> int:
                     mismatches += 1
             elif not raw.endswith("/>"):
                 stack.append(tag)
-    return mismatches
+    return mismatches + len(stack)
 
 
 @pytest.mark.parametrize(
@@ -217,6 +217,13 @@ def test_reply_judge_covers_key_aliases_and_regression_cases() -> None:
         "parameter_revision_followup",
     }
     assert expected_cases <= case_ids
+
+
+def test_tag_mismatch_counter_detects_unclosed_root_tag(tmp_path: Path) -> None:
+    """未闭合根标签在 EOF 时也必须计为不匹配。"""
+    sample = tmp_path / "unclosed.xml"
+    sample.write_text("<system_prompt>\n  <rule>ok</rule>\n", encoding="utf-8")
+    assert _count_tag_mismatches(sample) == 1
 
 
 def test_silent_memory_covers_all_memory_regression_cases() -> None:

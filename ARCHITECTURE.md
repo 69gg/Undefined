@@ -453,55 +453,56 @@ sequenceDiagram
             %% Standalone dual reply judge & silent memory
             opt ReplyJudge enabled & ordinary group message
                 AC->>AI: Concurrent dual reply judge (standalone_agent_runtime)
-                alt Both skip reply
-                    AC-->>ST: SilentMemory extracts observations (async, register_sink)
-                end
             end
-
-            %% AI invocation
-            AC->>AI: ask()
-            
-            %% Prompt construction
-            AI->>ST: Load memory
-            AI->>ST: Load history
-            AI->>ST: Load summaries
-            AI->>ST: Semantic search cognitive events + read profiles
-            AI->>AI: build_messages()
-            
-            %% Model request
-            AI->>LLM: chat.completions.create()
-            
-            %% Tool-call loop
-            loop Up to 1000 iterations
-                LLM-->>AI: Return tool_calls
-                AI->>TM: execute_tool()
+            alt Both judge votes decline
+                AC-->>ST: SilentMemory extracts observations (async, register_sink)
+                Note over AC,ST: Early return; skips ask() and outbound delivery
+            else Bypassed or reply allowed
+                %% AI invocation
+                AC->>AI: ask()
                 
-                alt Regular tool
-                    TM->>ST: Execute tool
-                    TM-->>AI: Tool result
-                else Agent
-                    TM->>AI: Recursive call
-                    AI->>LLM: Sub-request
-                    LLM-->>AI: Return
-                    AI-->>TM: Agent result
-                    TM-->>AI: Merged result
+                %% Prompt construction
+                AI->>ST: Load memory
+                AI->>ST: Load history
+                AI->>ST: Load summaries
+                AI->>ST: Semantic search cognitive events + read profiles
+                AI->>AI: build_messages()
+                
+                %% Model request
+                AI->>LLM: chat.completions.create()
+                
+                %% Tool-call loop
+                loop Up to 1000 iterations
+                    LLM-->>AI: Return tool_calls
+                    AI->>TM: execute_tool()
+                    
+                    alt Regular tool
+                        TM->>ST: Execute tool
+                        TM-->>AI: Tool result
+                    else Agent
+                        TM->>AI: Recursive call
+                        AI->>LLM: Sub-request
+                        LLM-->>AI: Return
+                        AI-->>TM: Agent result
+                        TM-->>AI: Merged result
+                    end
+                    
+                    AI->>LLM: Continue request
                 end
                 
-                AI->>LLM: Continue request
+                LLM-->>AI: Final reply
+                AI->>ST: Record Token usage
+                AI-->>AC: Return reply content
+                
+                AC->>ST: Save summary
+                AC->>ST: end tool enqueues cognitive job (async)
+                opt MessagePolish enabled
+                    AC->>AI: Outbound persona polish (anchor-protected)
+                end
+                AC->>OH: Send message
+                OH->>OB: WebSocket API
+                OB->>U: Display reply
             end
-            
-            LLM-->>AI: Final reply
-            AI->>ST: Record Token usage
-            AI-->>AC: Return reply content
-            
-            AC->>ST: Save summary
-            AC->>ST: end tool enqueues cognitive job (async)
-            opt MessagePolish enabled
-                AC->>AI: Outbound persona polish (anchor-protected)
-            end
-            AC->>OH: Send message
-            OH->>OB: WebSocket API
-            OB->>U: Display reply
         end
     end
 ```

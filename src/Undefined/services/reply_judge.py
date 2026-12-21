@@ -257,66 +257,107 @@ class ReplyJudgeService:
         tool_context: dict[str, Any] | None = None,
     ) -> DualJudgeResult:
         """并发执行双评并按 Fail-Open 一致否决规则返回仲裁结论。"""
-        config = self._config_getter()
-        cfg = getattr(config, "reply_judge", None)
-        timeout_seconds = _resolve_timeout_seconds(
-            getattr(cfg, "timeout_seconds", _DEFAULT_TIMEOUT_SECONDS)
-        )
-        max_tool_iterations = max(
-            0,
-            safe_int(
-                getattr(cfg, "max_tool_iterations", _DEFAULT_MAX_TOOL_ITERATIONS),
-                _DEFAULT_MAX_TOOL_ITERATIONS,
-            ),
-        )
-        recent_messages_limit = max(
-            0,
-            safe_int(
-                getattr(cfg, "recent_messages_limit", _DEFAULT_RECENT_MESSAGES_LIMIT),
-                _DEFAULT_RECENT_MESSAGES_LIMIT,
-            ),
-        )
-        fallback_model = getattr(config, "agent_model", None)
-        primary_model = getattr(config, "reply_judge_model", None) or fallback_model
-        secondary_model = (
-            getattr(config, "reply_judge_secondary_model", None) or primary_model
-        )
-        max_retries = max(
-            0,
-            safe_int(
-                getattr(config, "ai_request_max_retries", _DEFAULT_MAX_RETRIES),
-                _DEFAULT_MAX_RETRIES,
-            ),
-        )
+        try:
+            config = self._config_getter()
+            cfg = getattr(config, "reply_judge", None)
+            timeout_seconds = _resolve_timeout_seconds(
+                getattr(cfg, "timeout_seconds", _DEFAULT_TIMEOUT_SECONDS)
+            )
+            max_tool_iterations = max(
+                0,
+                safe_int(
+                    getattr(cfg, "max_tool_iterations", _DEFAULT_MAX_TOOL_ITERATIONS),
+                    _DEFAULT_MAX_TOOL_ITERATIONS,
+                ),
+            )
+            recent_messages_limit = max(
+                0,
+                safe_int(
+                    getattr(
+                        cfg, "recent_messages_limit", _DEFAULT_RECENT_MESSAGES_LIMIT
+                    ),
+                    _DEFAULT_RECENT_MESSAGES_LIMIT,
+                ),
+            )
+            fallback_model = getattr(config, "agent_model", None)
+            primary_model = getattr(config, "reply_judge_model", None) or fallback_model
+            secondary_model = (
+                getattr(config, "reply_judge_secondary_model", None) or primary_model
+            )
+            max_retries = max(
+                0,
+                safe_int(
+                    getattr(config, "ai_request_max_retries", _DEFAULT_MAX_RETRIES),
+                    _DEFAULT_MAX_RETRIES,
+                ),
+            )
 
-        system_prompt = self._load_prompt()
-        end_summaries = (
-            self._end_summaries_getter()
-            if self._end_summaries_getter is not None
-            else None
-        )
-        messages = build_standalone_context_messages(
-            system_prompt=system_prompt,
-            bot_qq=bot_qq,
-            current_batch_xml=current_batch_xml,
-            recent_messages=recent_messages,
-            recent_messages_limit=recent_messages_limit,
-            memory_storage=self._memory_storage,
-            end_summaries=end_summaries,
-        )
-        readonly_tools = collect_readonly_tools(
-            self._tool_manager,
-            READONLY_JUDGE_TOOL_NAMES,
-        )
-        resolved_tool_context: dict[str, Any] = dict(tool_context or {})
-        resolved_tool_context.setdefault("request_type", "group")
-        resolved_tool_context.setdefault("group_id", group_id)
-        resolved_tool_context.setdefault("group_name", group_name)
-        resolved_tool_context.setdefault("sender_id", sender_id)
-        resolved_tool_context.setdefault("user_id", sender_id)
-        resolved_tool_context.setdefault("sender_name", sender_name)
-        resolved_tool_context.setdefault("bot_qq", bot_qq)
-        resolved_tool_context.setdefault("current_input_is_batched", is_batched)
+            system_prompt = self._load_prompt()
+            end_summaries = (
+                self._end_summaries_getter()
+                if self._end_summaries_getter is not None
+                else None
+            )
+            messages = build_standalone_context_messages(
+                system_prompt=system_prompt,
+                bot_qq=bot_qq,
+                current_batch_xml=current_batch_xml,
+                recent_messages=recent_messages,
+                recent_messages_limit=recent_messages_limit,
+                memory_storage=self._memory_storage,
+                end_summaries=end_summaries,
+            )
+            readonly_tools = collect_readonly_tools(
+                self._tool_manager,
+                READONLY_JUDGE_TOOL_NAMES,
+            )
+            resolved_tool_context: dict[str, Any] = dict(tool_context or {})
+            resolved_tool_context.setdefault("request_type", "group")
+            resolved_tool_context.setdefault("group_id", group_id)
+            resolved_tool_context.setdefault("group_name", group_name)
+            resolved_tool_context.setdefault("sender_id", sender_id)
+            resolved_tool_context.setdefault("user_id", sender_id)
+            resolved_tool_context.setdefault("sender_name", sender_name)
+            resolved_tool_context.setdefault("bot_qq", bot_qq)
+            resolved_tool_context.setdefault("current_input_is_batched", is_batched)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            error_text = str(exc).strip() or type(exc).__name__
+            logger.warning(
+                "[回复双评] 准备阶段失败，触发 Fail-Open 放行主对话: group=%s sender=%s err=%s",
+                group_id,
+                sender_id,
+                error_text,
+            )
+            fallback_reason = f"评审准备异常（Fail-Open）：{error_text}"
+            return DualJudgeResult(
+                should_reply=True,
+                votes=(
+                    JudgeVote(
+                        reviewer="primary",
+                        model_name="unknown",
+                        should_reply=True,
+                        confidence="low",
+                        reason=fallback_reason,
+                        duration_seconds=0.0,
+                        ok=False,
+                        error=error_text,
+                    ),
+                    JudgeVote(
+                        reviewer="secondary",
+                        model_name="unknown",
+                        should_reply=True,
+                        confidence="low",
+                        reason=fallback_reason,
+                        duration_seconds=0.0,
+                        ok=False,
+                        error=error_text,
+                    ),
+                ),
+                bypassed=True,
+                bypass_reason=f"judge_setup_error:{error_text}",
+            )
 
         vote_a, vote_b = await asyncio.gather(
             self._run_single_judge(

@@ -449,3 +449,154 @@ async def test_run_standalone_tool_loop_prefers_queued_llm_call() -> None:
     assert call["skip_prefetch_tools"] is True
     assert call["tools"] == [submit_tool]
     assert call["transport_state"] is None
+
+
+def test_extract_current_batch_xml_preserves_footer_like_text_inside_content() -> None:
+    question = (
+        '<message message_id="1" sender="Alice" sender_id="10" group_id="99" '
+        'group_name="测试群" location="测试群" bot_trigger="none" role="member" '
+        'title="" time="2026-12-21 10:00:00">\n'
+        " <content>我在讨论【P0 上下文核对】和【私聊消息】这两个标题</content>\n"
+        " </message>\n\n"
+        " 【P0 上下文核对 — 真实尾注】\n- 应被剔除"
+    )
+    extracted = extract_current_batch_xml(question)
+    assert "我在讨论【P0 上下文核对】和【私聊消息】这两个标题" in extracted
+    assert "真实尾注" not in extracted
+
+
+@pytest.mark.asyncio
+async def test_run_standalone_tool_loop_blocks_cross_session_history_and_suppresses_announcements() -> (
+    None
+):
+    captured_contexts: list[dict[str, Any]] = []
+    seen_reads: list[tuple[str, str]] = []
+
+    class _RecordingToolManager:
+        def get_openai_tools(self) -> list[dict[str, Any]]:
+            return [_make_schema("messages.get_recent_messages")]
+
+        async def execute_tool(
+            self, name: str, args: dict[str, Any], context: dict[str, Any]
+        ) -> str:
+            captured_contexts.append(dict(context))
+            cb = context["get_recent_messages_callback"]
+            rows = await cb(args["chat_id"], args["type"], 0, 5)
+            return str(rows)
+
+    async def _fake_get_recent(
+        chat_id: str, msg_type: str, _start: int, _end: int
+    ) -> list[dict[str, Any]]:
+        seen_reads.append((msg_type, chat_id))
+        return [{"message": "ok"}]
+
+    requester = _ScriptedRequester(
+        [
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [
+                                {
+                                    "id": "call_cross",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "messages.get_recent_messages",
+                                        "arguments": '{"chat_id":"99999","type":"group"}',
+                                    },
+                                },
+                                {
+                                    "id": "call_same",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "messages.get_recent_messages",
+                                        "arguments": '{"chat_id":"100","type":"group"}',
+                                    },
+                                },
+                            ],
+                        }
+                    }
+                ]
+            },
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "完成",
+                        }
+                    }
+                ]
+            },
+        ]
+    )
+
+    _, text = await run_standalone_tool_loop(
+        requester=requester,
+        model_config=_DummyModelConfig(),
+        messages=[{"role": "user", "content": "polish"}],
+        call_type="message_polish",
+        max_tokens=200,
+        max_retries=0,
+        timeout_seconds=10.0,
+        max_tool_iterations=1,
+        readonly_tools=[_make_schema("messages.get_recent_messages")],
+        tool_manager=_RecordingToolManager(),
+        tool_context={
+            "request_type": "group",
+            "group_id": 100,
+            "get_recent_messages_callback": _fake_get_recent,
+        },
+    )
+
+    assert text == "完成"
+    assert seen_reads == [("group", "100")]
+    assert len(captured_contexts) == 1
+    assert captured_contexts[0]["suppress_tool_announcements"] is True
+    assert captured_contexts[0]["easter_egg_silent"] is True
+
+
+@pytest.mark.asyncio
+async def test_run_standalone_tool_loop_rejects_tool_call_on_final_round() -> None:
+    manager = _FakeToolManager([_make_schema("memory.list")])
+    requester = _ScriptedRequester(
+        [
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [
+                                {
+                                    "id": "call_1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "memory.list",
+                                        "arguments": "{}",
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                ]
+            }
+        ]
+    )
+    with pytest.raises(RuntimeError, match="最终轮"):
+        await run_standalone_tool_loop(
+            requester=requester,
+            model_config=_DummyModelConfig(),
+            messages=[{"role": "user", "content": "polish"}],
+            call_type="message_polish",
+            max_tokens=200,
+            max_retries=0,
+            timeout_seconds=10.0,
+            max_tool_iterations=0,
+            readonly_tools=[_make_schema("memory.list")],
+            tool_manager=manager,
+            tool_context={},
+        )
+    assert manager.calls == []

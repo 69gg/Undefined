@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
+import json
 import logging
 import re
 from typing import Any, Final
@@ -24,28 +25,71 @@ logger = logging.getLogger(__name__)
 PROTECTED_TOKEN_PREFIX: Final[str] = "⟦U_KEEP_"
 DEFAULT_POLISH_PROMPT_PATH: Final[str] = "res/prompts/message_polish.xml"
 
-# 按优先级从外层容器到内层字面量顺序保护，避免嵌套结构被拆碎
+# 按优先级从外层容器到内层字面量顺序保护：
+# 1) Fenced code -> 2) Inline code -> 3) 附件/图片/转发标签 -> 4) CQ 码/@提及 -> 5) 平衡括号 URL
+# 行内代码必须优先于 URL/标签，确保 `` `https://...` `` 等嵌套结构单次还原不出现嵌套占位符。
 _PROTECTED_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
     # 1. Fenced code blocks
     re.compile(r"```[\s\S]*?```"),
-    # 2. Attachment / image / forward tags
+    # 2. Inline code
+    re.compile(r"`[^`\n]+`"),
+    # 3. Attachment / image / forward tags
     re.compile(
         r"<attachment\b[^>]*?/?>|<pic\b[^>]*?/?>|<forward\b[^>]*?/?>",
         re.IGNORECASE,
     ),
-    # 3. CQ codes and @ mentions
+    # 4. CQ codes and @ mentions
     re.compile(r"\[CQ:[^\]]+\]|\[@\d+\]"),
-    # 4. URLs
-    re.compile(r"https?://[^\s<>()\"'，。！？；：、\]】]+"),
-    # 5. Inline code
-    re.compile(r"`[^`\n]+`"),
+)
+
+_URL_CANDIDATE_RE: Final[re.Pattern[str]] = re.compile(
+    r"https?://[^\s<>\"'，。！？；：、\]】]+"
+)
+_URL_TRAILING_PUNCT: Final[str] = ".,;:!?"
+
+_ACTIVE_TRANSPORT_SYNTAX_RE: Final[re.Pattern[str]] = re.compile(
+    r"<attachment\b[^>]*?/?>|<pic\b[^>]*?/?>|<forward\b[^>]*?/?>|\[CQ:[^\]]+\]|\[@\d+\]",
+    re.IGNORECASE,
 )
 
 _TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"⟦U_KEEP_\d+⟧")
 
 
+def _trim_url_candidate(raw: str) -> str:
+    """裁剪 URL 候选串末尾的非 URL 标点及不匹配的右括号，保留成对平衡括号。"""
+    candidate = raw
+    while candidate:
+        if candidate[-1] in _URL_TRAILING_PUNCT:
+            candidate = candidate[:-1]
+            continue
+        if candidate[-1] == ")" and candidate.count(")") > candidate.count("("):
+            candidate = candidate[:-1]
+            continue
+        break
+    return candidate
+
+
+def _protect_urls(
+    text: str,
+    register_token: Callable[[str], str],
+) -> str:
+    parts: list[str] = []
+    last_end = 0
+    for match in _URL_CANDIDATE_RE.finditer(text):
+        raw_url = match.group(0)
+        trimmed = _trim_url_candidate(raw_url)
+        if not trimmed:
+            continue
+        parts.append(text[last_end : match.start()])
+        parts.append(register_token(trimmed))
+        parts.append(raw_url[len(trimmed) :])
+        last_end = match.end()
+    parts.append(text[last_end:])
+    return "".join(parts)
+
+
 def protect_special_segments(text: str) -> tuple[str, dict[str, str]]:
-    """将代码块、附件/图片/转发标签、CQ 码、@提及、URL 与行内代码替换为占位符。"""
+    """将代码块、行内代码、附件/图片/转发标签、CQ 码、@提及与 URL 替换为占位符。"""
     if not text:
         return "", {}
 
@@ -53,19 +97,34 @@ def protect_special_segments(text: str) -> tuple[str, dict[str, str]]:
     protected = text
     next_index = 0
 
-    def _replace(match: re.Match[str]) -> str:
+    def _register(value: str) -> str:
         nonlocal next_index
         while True:
             key = f"{PROTECTED_TOKEN_PREFIX}{next_index}⟧"
             next_index += 1
             if key not in tokens and key not in protected:
-                tokens[key] = match.group(0)
+                tokens[key] = value
                 return key
+
+    def _replace(match: re.Match[str]) -> str:
+        return _register(match.group(0))
 
     for pattern in _PROTECTED_PATTERNS:
         protected = pattern.sub(_replace, protected)
 
+    protected = _protect_urls(protected, _register)
     return protected, tokens
+
+
+def _is_structured_json_payload(text: str) -> bool:
+    stripped = text.strip()
+    if not stripped or stripped[0] not in "{[":
+        return False
+    try:
+        parsed = json.loads(stripped)
+    except (ValueError, TypeError):
+        return False
+    return isinstance(parsed, (dict, list))
 
 
 def has_polishable_prose(protected_text: str, tokens: dict[str, str]) -> bool:
@@ -75,26 +134,49 @@ def has_polishable_prose(protected_text: str, tokens: dict[str, str]) -> bool:
     remaining = protected_text
     for key in tokens:
         remaining = remaining.replace(key, "")
-    return any(ch.isalnum() for ch in remaining)
+    stripped = remaining.strip()
+    if not stripped:
+        return False
+    if _is_structured_json_payload(stripped):
+        return False
+    if not tokens and _is_structured_json_payload(protected_text):
+        return False
+    # 仅字母/汉字视为自然语言正文；纯数字、时间戳、金额、百分比与标点直接跳过
+    return any(ch.isalpha() for ch in stripped)
 
 
-def restore_special_segments(polished: str, tokens: dict[str, str]) -> str | None:
-    """校验占位符完整性并单次安全还原受保护片段。
+def restore_special_segments(
+    polished: str,
+    tokens: dict[str, str],
+    *,
+    expected_sequence: Sequence[str] | None = None,
+) -> str | None:
+    """校验占位符完整性、顺序与无新增主动传输语法后，单次安全还原受保护片段。
 
     校验规则：
-    - ``tokens`` 中的每个原始占位符必须恰好出现 1 次；
+    - ``polished``（未还原前）不得新增任何附件/图片/转发标签、CQ 码或 ``[@qq]`` 提及；
     - ``polished`` 中不得出现任何不在 ``tokens`` 中的未知 ``⟦U_KEEP_N⟧`` 占位符；
+    - 若提供 ``expected_sequence``，占位符出现顺序与次数必须与源草稿严格一致；
+      否则退回校验 ``tokens`` 中的每个占位符恰好出现 1 次；
     - 校验失败返回 ``None``。
     """
+    if _ACTIVE_TRANSPORT_SYNTAX_RE.search(polished):
+        return None
+
     found = _TOKEN_RE.findall(polished)
     if any(token not in tokens for token in found):
         return None
+
+    if expected_sequence is not None:
+        if found != list(expected_sequence):
+            return None
+    elif tokens:
+        counts = Counter(found)
+        if any(counts.get(key, 0) != 1 for key in tokens):
+            return None
+
     if not tokens:
         return polished
-
-    counts = Counter(found)
-    if any(counts.get(key, 0) != 1 for key in tokens):
-        return None
 
     return _TOKEN_RE.sub(lambda match: tokens[match.group(0)], polished)
 
@@ -229,6 +311,8 @@ class MessagePolishService:
         protected, tokens = protect_special_segments(draft)
         if not has_polishable_prose(protected, tokens):
             return draft
+        # 按源文本实际出现顺序记录占位符序列（不依赖分配编号大小）
+        expected_sequence = _TOKEN_RE.findall(protected)
 
         resolved_channel = (channel or infer_polish_channel(context)).strip() or (
             "qq_group"
@@ -323,7 +407,11 @@ class MessagePolishService:
 
             # 先对自然语言与占位符骨架做项目名归一化，避免误改受保护代码块/URL 内容
             normalized_text = normalize_project_name_spelling(polished_text)
-            restored = restore_special_segments(normalized_text, tokens)
+            restored = restore_special_segments(
+                normalized_text,
+                tokens,
+                expected_sequence=expected_sequence,
+            )
             if restored is None:
                 logger.warning(
                     "[消息润色] 占位符完整性校验失败，回退原文: channel=%s token_count=%s",

@@ -453,55 +453,56 @@ sequenceDiagram
             %% 独立回复双评与静默记忆提取
             opt 启用回复双评且为群聊普通消息
                 AC->>AI: 并发回复双评 (standalone_agent_runtime)
-                alt 判定不回复
-                    AC-->>ST: 静默记忆异步提取观察 (register_sink)
-                end
             end
-
-            %% AI 调用
-            AC->>AI: ask()
-            
-            %% Prompt 构建
-            AI->>ST: 加载记忆
-            AI->>ST: 加载历史
-            AI->>ST: 加载总结
-            AI->>ST: 语义检索认知事件 + 读取侧写
-            AI->>AI: build_messages()
-            
-            %% 模型请求
-            AI->>LLM: chat.completions.create()
-            
-            %% 工具调用循环
-            loop 最多 1000 次迭代
-                LLM-->>AI: 返回 tool_calls
-                AI->>TM: execute_tool()
+            alt 双方一致判定不回复
+                AC-->>ST: 静默记忆异步提取观察 (register_sink)
+                Note over AC,ST: 提前返回；跳过 ask() 与消息外发
+            else 跳过双评或允许回复
+                %% AI 调用
+                AC->>AI: ask()
                 
-                alt 是普通工具
-                    TM->>ST: 执行工具
-                    TM-->>AI: 工具结果
-                else 是 Agent
-                    TM->>AI: 递归调用
-                    AI->>LLM: 子请求
-                    LLM-->>AI: 返回
-                    AI-->>TM: Agent 结果
-                    TM-->>AI: 合并结果
+                %% Prompt 构建
+                AI->>ST: 加载记忆
+                AI->>ST: 加载历史
+                AI->>ST: 加载总结
+                AI->>ST: 语义检索认知事件 + 读取侧写
+                AI->>AI: build_messages()
+                
+                %% 模型请求
+                AI->>LLM: chat.completions.create()
+                
+                %% 工具调用循环
+                loop 最多 1000 次迭代
+                    LLM-->>AI: 返回 tool_calls
+                    AI->>TM: execute_tool()
+                    
+                    alt 是普通工具
+                        TM->>ST: 执行工具
+                        TM-->>AI: 工具结果
+                    else 是 Agent
+                        TM->>AI: 递归调用
+                        AI->>LLM: 子请求
+                        LLM-->>AI: 返回
+                        AI-->>TM: Agent 结果
+                        TM-->>AI: 合并结果
+                    end
+                    
+                    AI->>LLM: 继续请求
                 end
                 
-                AI->>LLM: 继续请求
+                LLM-->>AI: 最终回复
+                AI->>ST: 记录 Token 使用
+                AI-->>AC: 返回回复内容
+                
+                AC->>ST: 保存总结
+                AC->>ST: end 工具入队认知任务（异步）
+                opt 启用外发润色
+                    AC->>AI: 外发消息人格润色（锚点保护）
+                end
+                AC->>OH: 发送消息
+                OH->>OB: WebSocket API
+                OB->>U: 显示回复
             end
-            
-            LLM-->>AI: 最终回复
-            AI->>ST: 记录 Token 使用
-            AI-->>AC: 返回回复内容
-            
-            AC->>ST: 保存总结
-            AC->>ST: end 工具入队认知任务（异步）
-            opt 启用外发润色
-                AC->>AI: 外发消息人格润色（锚点保护）
-            end
-            AC->>OH: 发送消息
-            OH->>OB: WebSocket API
-            OB->>U: 显示回复
         end
     end
 ```

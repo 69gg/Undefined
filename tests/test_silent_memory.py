@@ -414,3 +414,72 @@ async def test_silent_memory_routes_through_queued_llm_call_in_background_lane()
     assert queued_calls[0]["call_type"] == "silent_memory"
     assert queued_calls[0]["queue_lane"] == "background"
     assert queued_calls[0]["skip_prefetch_tools"] is True
+
+
+@pytest.mark.asyncio
+async def test_silent_memory_runs_when_only_summary_storage_is_active_and_skips_cache_on_persist_failure() -> (
+    None
+):
+    end_summaries: list[EndSummaryRecord] = []
+    failing_storage = SimpleNamespace(append_summary=AsyncMock(return_value=None))
+
+    async def _fake_request(**_kwargs: Any) -> dict[str, Any]:
+        return _submit_response(observations=[], memo="值得留存的备忘")
+
+    service = SilentMemoryService(
+        lambda: _make_config(),
+        SimpleNamespace(request=_fake_request),
+    )
+
+    result = await service.process_silent_batch(
+        current_batch_xml=_multi_batch_xml(),
+        full_question=_multi_batch_xml(),
+        recent_messages=[],
+        context={"request_type": "group", "group_id": 12345},
+        cognitive_service=SimpleNamespace(enabled=False),
+        end_summary_storage=failing_storage,
+        end_summaries=end_summaries,
+    )
+
+    assert result.skipped is False
+    failing_storage.append_summary.assert_awaited_once()
+    assert end_summaries == []
+    assert result.error == "end_summary_persist_failed"
+
+
+@pytest.mark.asyncio
+async def test_silent_memory_reports_cognitive_enqueue_error_and_still_runs_sinks() -> (
+    None
+):
+    seen: list[str | None] = []
+
+    async def _sink(res: SilentMemoryExtractionResult, _ctx: dict[str, Any]) -> None:
+        seen.append(res.error)
+
+    async def _fake_request(**_kwargs: Any) -> dict[str, Any]:
+        return _submit_response(
+            observations=["QQ号20001（昵称张三）喜欢 Rust"],
+            memo="",
+        )
+
+    service = SilentMemoryService(
+        lambda: _make_config(),
+        SimpleNamespace(request=_fake_request),
+    )
+    service.register_sink(_sink)
+    cognitive_service = SimpleNamespace(
+        enabled=True,
+        enqueue_job=AsyncMock(side_effect=RuntimeError("queue unavailable")),
+    )
+
+    result = await service.process_silent_batch(
+        current_batch_xml=_multi_batch_xml(),
+        full_question=_multi_batch_xml(),
+        recent_messages=[],
+        context={"request_type": "group", "group_id": 12345},
+        cognitive_service=cognitive_service,
+    )
+
+    assert result.enqueued_job_id is None
+    assert result.error == "cognitive_enqueue_failed:queue unavailable"
+    assert seen == ["cognitive_enqueue_failed:queue unavailable"]
