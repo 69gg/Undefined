@@ -1,3 +1,14 @@
+## v3.25.0 群聊回复双评、静默记忆提取与外发人格润色智能体
+
+本版本新增两套默认关闭、支持独立开关与热更新的独立智能体流水线：群聊普通消息在安全审查与消息合并之后、进入主对话之前，可并发执行双评判断并按一致否决联动触发静默记忆提取；所有 AI 生成的外发对话消息在发送前可经过独立人格润色智能体优化表达。三个独立智能体均使用从主提示词拆分并专项优化的独立提示词，复用与主模型同构的 XML 历史归档与整批输入分隔格式，并具备受控只读查询工具能力。
+
+- 独立提示词与共用运行时：在 `res/prompts/` 下新增 `reply_judge.xml`、`silent_memory.xml`、`message_polish.xml`（主提示词 `undefined.xml`、`undefined_nagaagent.xml` 与 `res/IMPORTANT/each.md` 保持完整不变）；新增 `StandaloneAgentRuntime`（`src/Undefined/services/standalone_agent_runtime.py`），统一构造 `<history_archive readonly="true">`（按 `---` 分隔并自动剔除当前批次重复条目）与独立的 `<current_input_batch>` 完整批次 XML（保留多条消息与 `【连续消息说明】`），并提供严格白名单隔离的多轮只读工具循环（禁止发送、写记忆与 `end` 工具）。
+- 并发回复双评与联动静默记忆提取：`ReplyJudgeService` 仅针对群聊普通消息（跳过 `@bot`、拍一拍、私聊与 WebChat）在 `_execute_auto_reply` 中并发运行两名独立评委，采用严格 Fail-Open 策略（仅两路均成功且一致判定 `should_reply=false` 时才跳过主对话 `ai.ask()`）；一致静默时联动调用 `SilentMemoryService`，从完整批次提取去噪后的写实观察与可选 `memo`，复用既有短期摘要与 `cognitive_service.enqueue_job(..., force=True)` 入队，并预留 `register_sink` 扩展点以便后续接入新的记忆处理流程。双评与静默记忆完全共用 `[reply_judge].enabled` 总开关，且兼容 `MessageBatcher` 投机预发送抢占取消。
+- 外发消息人格润色与锚点保护：`MessagePolishService` 覆盖所有 AI 生成的外发对话消息（`send_message`、`send_private_message`、逻辑会话直发以及 `ask_loop` 回退与最终纯文本输出，防重复润色），不拦截斜杠命令、关键词回复、复读与自动提取管线。润色通过 `⟦U_KEEP_N⟧` 占位符保护代码块、`<attachment>`/`<pic>`/`<forward>` 标签、CQ 码、`[@qq]`、URL 与行内代码，纯媒体/纯码消息直接跳过，输出空白、超时、异常或锚点受损时安全回退原文；`send_message` 与 `send_private_message` 仅通过 `context["polish_message_callback"]` 调用，不新增 `skills/` 越界导入。
+- 配置模型、热更新与双语文档：新增 `[reply_judge]`、`[message_polish]` 功能配置段及 4 个可选模型覆盖段 `[models.reply_judge]`（回退 `agent`）、`[models.reply_judge_secondary]`（回退 `reply_judge`）、`[models.silent_memory]`（回退 `agent`）、`[models.message_polish]`（回退 `chat`），全部支持环境变量覆盖与热重载；同步更新 `config.toml.example`、`docs/configuration*.md`、`res/README*.md`、`docs/development*.md`、`ARCHITECTURE*.md` 与对应完整测试。
+
+---
+
 ## v3.24.0 群聊按群限制仅响应 @ 消息
 
 本版本新增 `[core].mention_only_group_ids`，可按群关闭普通消息的 AI 自动回复：名单内群聊只有明确 @ 机器人（含已识别的假 @）才进入主 AI，其余消息仍正常写入历史，并照常参与斜杠命令、关键词回复、复读彩蛋、自动提取管线与自动化工作流；私聊与拍一拍不受影响，名单对包括超级管理员在内的所有人生效，配置支持热更新。
