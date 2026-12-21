@@ -37,6 +37,12 @@ Main system prompt conventions:
 - Ground specific details in available information rather than inventing numbers, actions, or verbatim quotes for vividness; explicit creative fiction may still use imagination. Casual conversation can naturally omit obvious things and stop once the point is clear, whereas task information must remain complete—never simulate human speech through deliberate vagueness. Use humor, analogies, and callbacks contextually without fixing punchline counts, self-deprecation, or reversals, and never split messages just for comedic timing; express feelings directly, avoid explaining jokes by default, and explain normally if asked.
 - When tuning persona or style, check the in-place requirements in both main prompts, the consolidated section, each prompt's `summary`, and `res/IMPORTANT/each.md` together. Per-turn reminders should keep only concise prompts rather than copying full checklists; meanings and exceptions across all locations must align so trailing summaries or per-turn reminders never re-enforce outdated rules.
 
+Standalone agent prompt templates:
+- `res/prompts/reply_judge.xml`: Standalone prompt for dual reply judging (Reply Judge), excerpted from the main prompts and focused on deciding whether an ordinary group message batch should enter the main AI reply flow (default `should_reply=false`, P0 recipient gate, strict isolation between `<history_archive readonly="true">` and `<current_input_batch>`).
+- `res/prompts/silent_memory.xml`: Standalone prompt for silent memory extraction, excerpted from the main prompts and focused on extracting reliable, substantive B-layer cognitive observations and an optional `memo` strictly from `<current_input_batch>` when the dual judge decides not to reply.
+- `res/prompts/message_polish.xml`: Standalone prompt for outbound message persona polishing, excerpted from the main prompts and tuned to align `<outbound_draft channel="...">` with Undefined's tone and channel formatting while preserving facts, meaning, and protected placeholders (`⟦U_KEEP_*⟧`) verbatim.
+- The two main prompt files (`undefined.xml` and `undefined_nagaagent.xml`) remain unchanged.
+
 Prompt verification:
 - Automated tests check resource loading, slots, and structural contracts; they do not assert conversation quality via keyword presence, exact sentence matching, or paragraph equality.
 - Tone and narrative effectiveness must be evaluated alongside actual model outputs and full conversations. Passing structural tests does not guarantee behavioral acceptance.

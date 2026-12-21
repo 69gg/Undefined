@@ -61,6 +61,13 @@ graph TB
 
         MessageBatcher["MessageBatcher<br/>Same-Sender Short-Window Batching<br/>• Bucketed by (scope, sender_id)<br/>• T1=window_seconds ends batch<br/>• T2=pre_send_seconds speculative pre-send<br/>• Poke / in-buffer @bot bypass<br/>• Leading @bot routes batch to mention lane<br/>[services/message_batcher/]"]
 
+        subgraph StandaloneAgents["Standalone Agent Pipeline (services/)"]
+            ReplyJudge["ReplyJudge<br/>Concurrent Dual Reply Judge<br/>• Ordinary group messages only<br/>• Fail-Open on error<br/>[services/reply_judge.py]"]
+            SilentMemory["SilentMemory<br/>Background Memory Extraction<br/>• Triggered on judge skip<br/>• register_sink extension point<br/>[services/silent_memory.py]"]
+            MessagePolish["MessagePolish<br/>Outbound Persona Polishing<br/>• AI-generated outbound text<br/>• Placeholder anchor protection<br/>[services/message_polish.py]"]
+            StandaloneRuntime["StandaloneAgentRuntime<br/>Shared XML Context &<br/>Read-Only Tool Loop<br/>[standalone_agent_runtime.py]"]
+        end
+
         subgraph QueueSystem["Station-Train Queue System (services/)"]
             AICoordinator["AICoordinator<br/>AI Coordinator<br/>• Prompt Building<br/>• Queue Management<br/>• Reply Execution<br/>[services/coordinator/]"]
             QueueManager["QueueManager<br/>Queue Manager<br/>[queue_manager.py]"]
@@ -253,6 +260,14 @@ graph TB
     MessageHandler -->|"3. Auto Reply"| AICoordinator
     AICoordinator -->|"3.1 Bucket & Wait"| MessageBatcher
     MessageBatcher -->|"3.2 Flush Batch"| AICoordinator
+    AICoordinator -->|"3.3 Ordinary Group Judge"| ReplyJudge
+    ReplyJudge -->|"Skip Reply"| SilentMemory
+    SilentMemory -->|"register_sink / enqueue_job"| CognitiveService
+    ReplyJudge -->|"Uses"| StandaloneRuntime
+    SilentMemory -->|"Uses"| StandaloneRuntime
+    MessagePolish -->|"Uses"| StandaloneRuntime
+    AICoordinator -->|"3.4 Outbound Polish"| MessagePolish
+    MessagePolish -->|"Send"| OneBotClient
     AICoordinator -->|"Create Context"| RequestContext
     AICoordinator -->|"Enqueue"| QueueManager
     QueueManager -->|"Dispatch"| ModelQueues
@@ -348,7 +363,7 @@ graph TB
     
     class User,Admin,OneBotServer,LLM_API external
     class Main,ConfigLoader,ConfigHotReload,ConfigModels,OneBotClient,Context,WebUI core
-    class MessageHandler,AutomationService,SecurityService,InjectionAgent,CommandDispatcher,MessageBatcher,AICoordinator message
+    class MessageHandler,AutomationService,SecurityService,InjectionAgent,CommandDispatcher,MessageBatcher,AICoordinator,ReplyJudge,SilentMemory,MessagePolish,StandaloneRuntime message
     class AIClient,PromptBuilder,ModelRequester,ToolManager,MultimodalAnalyzer,SummaryService,TokenCounter,Parsing ai
     class ToolRegistry,AgentRegistry,AgentToolRegistry,IntroGenerator skills
     class RequestContext,ContextFilter,ResourceRegistry,HistoryManager,MemoryStorage,EndSummaryStorage,CognitiveService,CognitiveJobQueue,CognitiveHistorian,CognitiveVectorStore,CognitiveProfileStorage,FAQStorage,AutomationStorage,TokenUsageStorage storage
@@ -434,7 +449,15 @@ sequenceDiagram
             %% Queue processing
             QM->>QM: Per-model paced dispatch loop
             QM->>AC: execute_reply()
-            
+
+            %% Standalone dual reply judge & silent memory
+            opt ReplyJudge enabled & ordinary group message
+                AC->>AI: Concurrent dual reply judge (standalone_agent_runtime)
+                alt Both skip reply
+                    AC-->>ST: SilentMemory extracts observations (async, register_sink)
+                end
+            end
+
             %% AI invocation
             AC->>AI: ask()
             
@@ -473,6 +496,9 @@ sequenceDiagram
             
             AC->>ST: Save summary
             AC->>ST: end tool enqueues cognitive job (async)
+            opt MessagePolish enabled
+                AC->>AI: Outbound persona polish (anchor-protected)
+            end
             AC->>OH: Send message
             OH->>OB: WebSocket API
             OB->>U: Display reply
@@ -858,7 +884,9 @@ Use pdfplumber...
 | Category | Key Options | Description |
 |---------|-----------|------|
 | **Core** | `core.bot_qq`, `core.superadmin_qq`, `onebot.ws_url` | Bot identity and connection |
-| **Models** | `models.chat` / `models.vision` / `models.agent` / `models.security` | Independent configuration for 4 model roles (including `queue_interval_seconds`) |
+| **Models** | `models.chat` / `models.vision` / `models.agent` / `models.security` / `models.reply_judge*` / `models.silent_memory` / `models.message_polish` | Independent configuration per model role (including `queue_interval_seconds`) |
+| **Reply Judge & Silent Memory** | `reply_judge.enabled`, `reply_judge.*` | Concurrent dual reply judging before main `ai.ask()` on ordinary group messages and background silent memory extraction on skip (default off) |
+| **Message Polish** | `message_polish.enabled`, `message_polish.*` | Persona polishing for AI-generated outbound messages with placeholder protection (default off) |
 | **Feature Toggles** | `skills.hot_reload`, `skills.intro_autogen_enabled`, `skills.tool_search_enabled` | Hot reload, auto intro generation, and on-demand tool projection for the main AI |
 | **Logging** | `logging.level`, `logging.file_path`, `logging.max_size_mb` | Logging system |
 | **MCP** | `mcp.config_path` | Path to MCP configuration file |
@@ -879,7 +907,7 @@ Use pdfplumber...
 
 1. **External Entities Layer**: Users, Admins, OneBot protocol endpoints (NapCat / Lagrange.Core), LLM API providers
 2. **Core Entrypoint Layer** (single source of truth for module layout: [docs/development.md](docs/development.md)): `main.py` startup entrypoint, configuration manager (`config/loader.py` + `parsers/` + `load_sections/`), hot-reload applier (`config/hot_reload.py`), `OneBotClient` (`onebot/`), `WeixinService` (`weixin/` + `weixin-ilink-client`), `RequestContext` (`context.py`), Runtime API Server (`api/app.py` → `api/routes/` route submodules, including `naga/`)
-3. **Message Processing Layer**: `MessageHandler` (`handlers/`), unified `DeliveryAddress` routing (`utils/message_targets.py`), `SecurityService` (`security.py`), `CommandDispatcher` (`services/command.py` + `services/commands/`), auto-processing pipelines (`skills/pipelines/`), `AutomationService` (`automations/service.py`, awaited after pipelines and before the corresponding AI loop so matches can intercept), `MessageBatcher` (`services/message_batcher/`), `AICoordinator` (`services/coordinator/`), `QueueManager` (`queue_manager.py`), Bilibili / arXiv / GitHub parser and sender modules.
+3. **Message Processing Layer**: `MessageHandler` (`handlers/`), unified `DeliveryAddress` routing (`utils/message_targets.py`), `SecurityService` (`security.py`), `CommandDispatcher` (`services/command.py` + `services/commands/`), auto-processing pipelines (`skills/pipelines/`), `AutomationService` (`automations/service.py`, awaited after pipelines and before the corresponding AI loop so matches can intercept), `MessageBatcher` (`services/message_batcher/`), `ReplyJudge` (`services/reply_judge.py`), `SilentMemory` (`services/silent_memory.py`), `MessagePolish` (`services/message_polish.py`), `standalone_agent_runtime.py`, `AICoordinator` (`services/coordinator/`), `QueueManager` (`queue_manager.py`), Bilibili / arXiv / GitHub parser and sender modules.
     Auto-extraction uses `PipelineRegistry` to detect in parallel and process all matched pipelines in parallel; then automation workflows are `await`ed, and if not intercepted, the message proceeds to AI auto-reply.
 4. **AI Core Capabilities Layer**: `AIClient` (`ai/client/`), `PromptBuilder` (`ai/prompts/`), `ModelRequester` (`ai/llm/`), `ToolManager` (`tooling.py`), `MultimodalAnalyzer` (`ai/multimodal/`), `SummaryService` (`summaries.py`), `TokenCounter` (`tokens.py`). For OpenAI Chat Completions / Responses, Anthropic Messages SDK normalization, CoT continuation, and text tool-call fallback, see [Model API & Compatibility Layer](docs/model-compatibility.md).
 5. **Storage & Context Layer**: `MessageHistoryManager` (`utils/history.py`, 10,000-entry limit), `MemoryStorage` (`memory.py`, pinned memos, 500-entry cap), `EndSummaryStorage`, `CognitiveService` + `JobQueue` + `HistorianWorker` + `VectorStore` + `ProfileStorage`, `MemeService` + `MemeWorker` + `MemeStore` + `MemeVectorStore` (meme library), `FAQStorage`, `AutomationStorage` (`data/automations.json`; legacy `scheduled_tasks.json` is converted once on startup without deleting the old file or dual-writing), `TokenUsageStorage` (auto-archiving)
@@ -893,6 +921,12 @@ Use pdfplumber...
 WeChat integration is managed independently by the main process and does not depend on whether OneBot is online. `WeixinService` first validates the account and peer, then maps bound senders to a logical QQ private chat before handing off to `MessageHandler`; unknown senders enter quarantine storage before history writes or AI calls. `DeliveryAddress` separates logical identity from physical transport: `qq:<id>` and `wechat:<id>` can share the same user history, cognitive memory, and permissions, while senders, message-batching scopes, and transport metadata remain channel-isolated. Automations also persist canonical `address` values, converting legacy `target_type + target_id` into `group:` or `qq:` addresses on load.
 
 OneBot message-processing tasks are tracked across connections by the client. A network disconnect only terminates the receive loop and notifies pending API requests of connection failure, allowing reconnection without waiting for ongoing media downloads or other handler tasks; existing processing tasks continue running. Explicitly disconnecting, stopping, or canceling the connection task cancels and awaits those tasks to completion, and cancellations during connection setup or reconnect backoff perform the same cleanup so no background tasks are left behind.
+
+### Standalone Agent Pipeline (Dual Reply Judge, Silent Memory & Message Polish)
+
+- **Shared Runtime** (`src/Undefined/services/standalone_agent_runtime.py`): All 3 standalone agents reuse the main model's XML context layout—separating `<history_archive readonly="true">` from `<current_input_batch>` (plus optional read-only long-term memories, short-term summaries, and current time)—and run through a controlled multi-turn read-only query tool loop (`run_standalone_tool_loop`) with strict per-agent tool allowlists (`READONLY_JUDGE_TOOL_NAMES`, `READONLY_SILENT_MEMORY_TOOL_NAMES`, `READONLY_POLISH_TOOL_NAMES`).
+- **Pre-reply Dual Judging & Silent Memory**: After security checks and `MessageBatcher`, and before the main `ai.ask()` invocation, ordinary group messages (excluding `@bot`, pokes, private chats, and WebChat) can pass through concurrent dual reply judging (`[models.reply_judge]` + `[models.reply_judge_secondary]`, Fail-Open on error). When the judges skip replying, silent memory extraction runs asynchronously using `[models.silent_memory]` and exposes a `register_sink` extension point for downstream memory sinks.
+- **Outbound Persona Polish**: Before delivery, AI-generated outbound messages (`send_message`, `send_private_message`, `ask_loop` fallback and final plain-text outputs; excluding slash commands, keyword replies, repeats, and auto-extraction pipelines) can pass through `[models.message_polish]` with anchor/placeholder protection (`⟦U_KEEP_*⟧`) so facts, links, code blocks, and attachment tags remain intact.
 
 ### "Station-Train" Queue Model
 
