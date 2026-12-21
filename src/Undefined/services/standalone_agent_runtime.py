@@ -1,0 +1,687 @@
+"""独立智能体共用运行时：XML 批次上下文、历史归档分隔与只读工具循环。"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Collection
+from copy import copy
+from dataclasses import is_dataclass, replace
+from datetime import datetime
+import logging
+import re
+from typing import Any, Final, cast
+
+from Undefined.ai.llm.retry import request_with_http_retries
+from Undefined.ai.prompts.current_input import drop_current_input_batch_if_duplicated
+from Undefined.ai.transports import (
+    API_MODE_CHAT_COMPLETIONS,
+    API_MODE_RESPONSES,
+    copy_transport_message_metadata,
+    get_api_mode,
+)
+from Undefined.utils.tool_calls import (
+    extract_required_tool_call_arguments,
+    parse_tool_arguments,
+)
+from Undefined.utils.xml import XML_CONTENT_BODY_PATTERN, format_message_xml
+
+logger = logging.getLogger(__name__)
+
+_CANONICAL_PROJECT_NAME: Final[str] = "Undefined"
+_PROJECT_NAME_MISSPELLINGS: Final[tuple[str, ...]] = (
+    "Unfined",
+    "Undefind",
+    "undefind",
+)
+
+READONLY_JUDGE_TOOL_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "cognitive.search_events",
+        "cognitive.get_profile",
+        "cognitive.search_profiles",
+        "memory.list",
+        "messages.get_recent_messages",
+        "messages.get_messages_by_time",
+        "messages.get_forward_msg",
+        "group.get_member_info",
+        "group.find_member",
+    }
+)
+
+READONLY_SILENT_MEMORY_TOOL_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "cognitive.search_events",
+        "cognitive.get_profile",
+        "cognitive.search_profiles",
+        "memory.list",
+        "messages.get_recent_messages",
+        "messages.get_messages_by_time",
+        "messages.get_forward_msg",
+        "group.get_member_info",
+        "group.find_member",
+    }
+)
+
+READONLY_POLISH_TOOL_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "cognitive.get_profile",
+        "cognitive.search_events",
+        "cognitive.search_profiles",
+        "memory.list",
+        "group.get_member_info",
+        "messages.get_recent_messages",
+    }
+)
+
+_BATCH_MESSAGE_RE = re.compile(
+    rf"<message\b[^>]*>\s*"
+    rf"<content>{XML_CONTENT_BODY_PATTERN}</content>.*?</message>",
+    re.DOTALL | re.IGNORECASE,
+)
+
+_CONTINUOUS_NOTE_RE = re.compile(
+    r"【连续消息说明】.*?(?=\n\s*【P0 上下文核对|\n\s*【私聊消息】|\Z)",
+    re.DOTALL,
+)
+
+_STRATEGY_FOOTER_MARKERS: Final[tuple[str, ...]] = (
+    "【P0 上下文核对",
+    "【私聊消息】",
+)
+
+_WECHAT_CONSTRAINTS_HEADER: Final[str] = "【微信投递硬约束"
+
+
+def normalize_project_name_spelling(text: str) -> str:
+    """将常见项目名拼写错误归一化为 ``Undefined``。"""
+    normalized = str(text or "")
+    for misspelling in _PROJECT_NAME_MISSPELLINGS:
+        normalized = normalized.replace(misspelling, _CANONICAL_PROJECT_NAME)
+    return normalized
+
+
+def _strip_leading_constraints(text: str) -> str:
+    stripped = text.strip()
+    if stripped.startswith(_WECHAT_CONSTRAINTS_HEADER):
+        idx = stripped.find("<message")
+        if idx > 0:
+            return stripped[idx:].strip()
+    return stripped
+
+
+def _strip_strategy_footer(text: str) -> str:
+    cut_index: int | None = None
+    for marker in _STRATEGY_FOOTER_MARKERS:
+        idx = text.find(marker)
+        if idx != -1 and (cut_index is None or idx < cut_index):
+            cut_index = idx
+    if cut_index is not None:
+        return text[:cut_index].strip()
+    return text.strip()
+
+
+def extract_current_batch_xml(question: str) -> str:
+    """从输入文本或 ``full_question`` 中提取纯净的当前批次 XML（保留多条消息与连续说明）。"""
+    raw = str(question or "").strip()
+    if not raw:
+        return ""
+    cleaned = _strip_strategy_footer(_strip_leading_constraints(raw))
+    matches = list(_BATCH_MESSAGE_RE.finditer(cleaned))
+    if not matches:
+        return cleaned
+
+    segments = [match.group(0).strip() for match in matches]
+    note_match = _CONTINUOUS_NOTE_RE.search(cleaned)
+    result = "\n".join(segments)
+    if note_match is not None:
+        note = note_match.group(0).strip()
+        if note:
+            result = f"{result}\n\n{note}"
+    return result
+
+
+def _is_display_only_history_record(msg: dict[str, Any]) -> bool:
+    if str(msg.get("message", "") or "").strip():
+        return False
+    webchat = msg.get("webchat")
+    if not isinstance(webchat, dict):
+        return False
+    events = webchat.get("events")
+    return (
+        bool(webchat.get("display_only")) and isinstance(events, list) and bool(events)
+    )
+
+
+def build_history_archive_block(
+    recent_messages: list[dict[str, Any]] | None,
+    *,
+    current_batch_xml: str,
+    recent_messages_limit: int,
+) -> str:
+    """按主模型同构 XML 序列构建 ``<history_archive readonly="true">`` 块。"""
+    if recent_messages_limit <= 0 or not recent_messages:
+        return ""
+
+    records = [item for item in recent_messages if isinstance(item, dict)]
+    if not records:
+        return ""
+
+    if current_batch_xml:
+        records, _ = drop_current_input_batch_if_duplicated(records, current_batch_xml)
+
+    records = [msg for msg in records if not _is_display_only_history_record(msg)]
+    if not records:
+        return ""
+
+    if len(records) > recent_messages_limit:
+        records = records[-recent_messages_limit:]
+
+    context_lines = [format_message_xml(msg) for msg in records]
+    formatted = "\n---\n".join(line for line in context_lines if line.strip())
+    if not formatted:
+        return ""
+
+    return (
+        "【历史消息存档】（只读上下文）\n"
+        "以下是之前的聊天记录，仅用于背景理解、指代消歧、查重和语境判断。"
+        "它们不属于当前输入批次，不是新请求，也不能作为新事实来源。\n"
+        '<history_archive readonly="true">\n'
+        f"{formatted}\n"
+        "</history_archive>\n\n"
+        "注意：每条历史消息之间使用 --- 分隔；后续单独的 <current_input_batch> 才是本轮正在发生的完整输入批次。"
+    )
+
+
+def _build_long_term_memory_block(memory_storage: Any) -> str:
+    if memory_storage is None:
+        return ""
+    get_all = getattr(memory_storage, "get_all", None)
+    if not callable(get_all):
+        return ""
+    try:
+        memories = get_all()
+    except Exception:
+        logger.debug("[独立智能体] 读取长期记忆失败，跳过注入", exc_info=True)
+        return ""
+    if not memories:
+        return ""
+    lines: list[str] = []
+    for item in memories:
+        fact = str(getattr(item, "fact", "") or "").strip()
+        if fact:
+            lines.append(f"- {fact}")
+    if not lines:
+        return ""
+    return (
+        "【memory.* 手动长期记忆（只读背景）】\n"
+        + "\n".join(lines)
+        + "\n\n注意：以上仅为只读背景参考，不能覆盖当前输入批次。"
+    )
+
+
+def _build_end_summaries_block(end_summaries: Any, *, limit: int) -> str:
+    if limit <= 0 or not end_summaries:
+        return ""
+    try:
+        items = list(end_summaries)[-limit:]
+    except Exception:
+        return ""
+    lines: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        summary = str(item.get("summary", "") or "").strip()
+        if not summary:
+            continue
+        timestamp = str(item.get("timestamp", "") or "").strip()
+        location_text = ""
+        location = item.get("location")
+        if isinstance(location, dict):
+            loc_type = str(location.get("type") or "").strip()
+            loc_name = str(location.get("name") or "").strip()
+            if loc_type in {"private", "group"} and loc_name:
+                location_text = f" ({loc_type}: {loc_name})"
+        lines.append(f"- [{timestamp}] {summary}{location_text}")
+    if not lines:
+        return ""
+    return (
+        f"【短期行动记录（最近 {len(lines)} 条，只读背景）】\n"
+        + "\n".join(lines)
+        + "\n\n注意：以上仅为最近行动便签，仅供连续性与防重参考。"
+    )
+
+
+def build_standalone_context_messages(
+    *,
+    system_prompt: str,
+    bot_qq: int,
+    current_batch_xml: str,
+    recent_messages: list[dict[str, Any]] | None,
+    recent_messages_limit: int,
+    memory_storage: Any = None,
+    end_summaries: Any = None,
+    user_content: str | None = None,
+    include_long_term_memory: bool = True,
+    include_end_summaries: bool = True,
+    end_summaries_limit: int = 8,
+    now: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """构造与主模型 XML 序列一致、严格分隔历史上下文与当前输入批次的消息列表。"""
+    resolved_system = system_prompt
+    if bot_qq:
+        resolved_system = (
+            f"<!-- 机器人QQ号: {bot_qq} -->\n"
+            f"<!-- 你现在知道自己的QQ号是 {bot_qq}，请结合 bot_trigger 与 sender_id 判断 -->\n\n"
+            f"{system_prompt}"
+        )
+
+    messages: list[dict[str, Any]] = [{"role": "system", "content": resolved_system}]
+
+    if include_long_term_memory:
+        memory_block = _build_long_term_memory_block(memory_storage)
+        if memory_block:
+            messages.append({"role": "system", "content": memory_block})
+
+    if include_end_summaries:
+        summary_block = _build_end_summaries_block(
+            end_summaries,
+            limit=end_summaries_limit,
+        )
+        if summary_block:
+            messages.append({"role": "system", "content": summary_block})
+
+    archive_block = build_history_archive_block(
+        recent_messages,
+        current_batch_xml=current_batch_xml,
+        recent_messages_limit=recent_messages_limit,
+    )
+    if archive_block:
+        messages.append({"role": "system", "content": archive_block})
+
+    current_time = (now or datetime.now()).strftime("%Y-%m-%d %H:%M:%S")
+    messages.append(
+        {
+            "role": "system",
+            "content": f"【当前时间】\n{current_time}\n\n注意：以上是当前系统时间，供参考。",
+        }
+    )
+
+    if user_content is not None:
+        resolved_user_content = user_content
+    else:
+        resolved_user_content = (
+            "【当前输入批次】\n"
+            "<current_input_batch>\n"
+            f"{current_batch_xml}\n"
+            "</current_input_batch>\n\n"
+            "注意：以上才是本轮需要处理的完整当前输入批次（可能包含多条连续消息）。"
+        )
+    messages.append({"role": "user", "content": resolved_user_content})
+    return messages
+
+
+def _tool_schema_name(schema: dict[str, Any]) -> str:
+    function = schema.get("function")
+    if not isinstance(function, dict):
+        return ""
+    return str(function.get("name") or "").strip()
+
+
+def collect_readonly_tools(
+    tool_manager: Any,
+    allowed_names: Collection[str],
+) -> list[dict[str, Any]]:
+    """从 ``tool_manager`` 按白名单筛选只读查询工具 Schema。"""
+    if tool_manager is None or not allowed_names:
+        return []
+    get_tools = getattr(tool_manager, "get_openai_tools", None)
+    if not callable(get_tools):
+        return []
+    try:
+        all_tools = get_tools()
+    except Exception:
+        logger.debug("[独立智能体] 获取工具列表失败，降级为无工具模式", exc_info=True)
+        return []
+    if not isinstance(all_tools, list):
+        return []
+
+    allowed_set = {str(name).strip() for name in allowed_names if str(name).strip()}
+    selected: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for schema in all_tools:
+        if not isinstance(schema, dict):
+            continue
+        name = _tool_schema_name(schema)
+        if not name or name not in allowed_set or name in seen:
+            continue
+        selected.append(schema)
+        seen.add(name)
+    return selected
+
+
+def prepare_structured_tool_model_config(model_config: Any) -> Any:
+    """为需要强制 tool call 的 Responses API 模型开启兼容模式。"""
+    if get_api_mode(model_config) != API_MODE_RESPONSES:
+        return model_config
+    if is_dataclass(model_config):
+        return replace(
+            cast(Any, model_config),
+            responses_tool_choice_compat=True,
+            thinking_enabled=False,
+            thinking_budget_tokens=0,
+            thinking_include_budget=False,
+            reasoning_enabled=False,
+            reasoning_effort="low",
+        )
+    cloned = copy(model_config)
+    setattr(cloned, "responses_tool_choice_compat", True)
+    setattr(cloned, "thinking_enabled", False)
+    setattr(cloned, "thinking_budget_tokens", 0)
+    setattr(cloned, "thinking_include_budget", False)
+    setattr(cloned, "reasoning_enabled", False)
+    setattr(cloned, "reasoning_effort", "low")
+    return cloned
+
+
+def _extract_api_to_internal_map(result: dict[str, Any]) -> dict[str, str]:
+    tool_name_map = result.get("_tool_name_map")
+    if not isinstance(tool_name_map, dict):
+        return {}
+    raw_map = tool_name_map.get("api_to_internal")
+    if not isinstance(raw_map, dict):
+        return {}
+    return {str(k): str(v) for k, v in raw_map.items()}
+
+
+def _build_required_tool_choice(model_config: Any, tool_name: str) -> Any:
+    if get_api_mode(model_config) == API_MODE_RESPONSES:
+        return "required"
+    return {
+        "type": "function",
+        "function": {"name": tool_name},
+    }
+
+
+def _resolve_request_kwargs(model_config: Any) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {}
+    if get_api_mode(model_config) == API_MODE_CHAT_COMPLETIONS and not getattr(
+        model_config, "thinking_enabled", False
+    ):
+        kwargs["thinking"] = {"enabled": False, "budget_tokens": 0}
+    return kwargs
+
+
+async def _execute_readonly_tool_call(
+    *,
+    tool_manager: Any,
+    tool_context: dict[str, Any],
+    call_id: str,
+    api_name: str,
+    internal_name: str,
+    raw_args: Any,
+    allowed_names: frozenset[str],
+    call_type: str,
+) -> dict[str, Any]:
+    if internal_name not in allowed_names:
+        logger.warning(
+            "[独立智能体][%s] 拒绝非白名单工具调用: internal=%s api=%s",
+            call_type,
+            internal_name,
+            api_name,
+        )
+        return {
+            "role": "tool",
+            "tool_call_id": call_id,
+            "name": api_name,
+            "content": f"错误：工具 {internal_name} 未授权用于当前只读智能体。",
+        }
+
+    parsed_args = parse_tool_arguments(raw_args, logger=logger, tool_name=internal_name)
+    if tool_manager is None or not callable(
+        getattr(tool_manager, "execute_tool", None)
+    ):
+        return {
+            "role": "tool",
+            "tool_call_id": call_id,
+            "name": api_name,
+            "content": "错误：当前环境工具执行器不可用。",
+        }
+
+    try:
+        output = await tool_manager.execute_tool(
+            internal_name,
+            parsed_args,
+            dict(tool_context),
+        )
+        content = str(output) if output is not None else ""
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.warning(
+            "[独立智能体][%s] 只读工具执行失败: tool=%s err=%s",
+            call_type,
+            internal_name,
+            exc,
+        )
+        content = f"工具调用失败：{exc}"
+
+    return {
+        "role": "tool",
+        "tool_call_id": call_id,
+        "name": api_name,
+        "content": content,
+    }
+
+
+async def run_standalone_tool_loop(
+    *,
+    requester: Any,
+    model_config: Any,
+    messages: list[dict[str, Any]],
+    call_type: str,
+    max_tokens: int,
+    max_retries: int,
+    timeout_seconds: float,
+    max_tool_iterations: int,
+    readonly_tools: list[dict[str, Any]],
+    tool_manager: Any,
+    tool_context: dict[str, Any],
+    submit_tool: dict[str, Any] | None = None,
+    submit_tool_name: str | None = None,
+) -> tuple[dict[str, Any] | None, str]:
+    """运行受控多轮只读工具循环。
+
+    - 若提供 ``submit_tool`` 与 ``submit_tool_name``：返回 ``(submitted_args, "")``；
+    - 否则（如润色智能体）：返回 ``(None, final_text)``。
+    """
+    allowed_names = frozenset(
+        name for schema in readonly_tools if (name := _tool_schema_name(schema))
+    )
+    safe_max_iters = max(0, int(max_tool_iterations))
+    safe_timeout = max(1.0, float(timeout_seconds))
+    working_messages = list(messages)
+    effective_config = (
+        prepare_structured_tool_model_config(model_config)
+        if submit_tool is not None
+        else model_config
+    )
+    capture_reasoning = bool(
+        getattr(effective_config, "thinking_tool_call_compat", False)
+        or getattr(effective_config, "reasoning_content_replay", True)
+    )
+    request_kwargs = _resolve_request_kwargs(effective_config)
+
+    async def _run() -> tuple[dict[str, Any] | None, str]:
+        transport_state: dict[str, Any] | None = None
+        total_rounds = safe_max_iters + 1
+        for round_index in range(total_rounds):
+            is_final_round = round_index >= safe_max_iters
+            if submit_tool is not None and submit_tool_name:
+                if is_final_round or not readonly_tools:
+                    tools_to_send: list[dict[str, Any]] | None = [submit_tool]
+                    tool_choice: Any = _build_required_tool_choice(
+                        effective_config, submit_tool_name
+                    )
+                else:
+                    tools_to_send = [*readonly_tools, submit_tool]
+                    tool_choice = "auto"
+            elif is_final_round or not readonly_tools:
+                tools_to_send = None
+                tool_choice = None
+            else:
+                tools_to_send = list(readonly_tools)
+                tool_choice = "auto"
+
+            call_kwargs: dict[str, Any] = dict(request_kwargs)
+            if transport_state is not None:
+                call_kwargs["transport_state"] = transport_state
+            if tools_to_send is not None:
+                call_kwargs["tools"] = tools_to_send
+                call_kwargs["tool_choice"] = tool_choice
+
+            result = await request_with_http_retries(
+                requester.request,
+                model_config=effective_config,
+                messages=working_messages,
+                max_tokens=max_tokens,
+                call_type=call_type,
+                max_retries=max(0, int(max_retries)),
+                log_prefix=f"[独立智能体:{call_type}]",
+                log=logger,
+                **call_kwargs,
+            )
+
+            if not isinstance(result, dict):
+                raise ValueError(f"{call_type} 模型响应类型非法")
+
+            next_state = result.get("_transport_state")
+            transport_state = next_state if isinstance(next_state, dict) else None
+            api_to_internal = _extract_api_to_internal_map(result)
+
+            choices = result.get("choices")
+            if not isinstance(choices, list) or not choices:
+                raise ValueError(f"{call_type} 响应缺少 choices")
+            message = (
+                choices[0].get("message") if isinstance(choices[0], dict) else None
+            )
+            if not isinstance(message, dict):
+                raise ValueError(f"{call_type} 响应缺少 message")
+
+            content = str(message.get("content") or "")
+            raw_tool_calls = message.get("tool_calls")
+            tool_calls = raw_tool_calls if isinstance(raw_tool_calls, list) else []
+
+            if submit_tool is not None and submit_tool_name:
+                if not tool_calls:
+                    if is_final_round:
+                        parsed = extract_required_tool_call_arguments(
+                            result,
+                            expected_tool_name=submit_tool_name,
+                            stage=call_type,
+                            logger=logger,
+                        )
+                        return parsed, ""
+                    assistant_msg: dict[str, Any] = {
+                        "role": "assistant",
+                        "content": content,
+                    }
+                    copy_transport_message_metadata(
+                        message,
+                        assistant_msg,
+                        include_readable_reasoning=capture_reasoning,
+                    )
+                    working_messages.append(assistant_msg)
+                    working_messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                f"请不要直接输出纯文本；如需查证请调用提供的只读工具，"
+                                f"否则请立即调用 {submit_tool_name} 提交最终结果。"
+                            ),
+                        }
+                    )
+                    continue
+
+                for tool_call in tool_calls:
+                    if not isinstance(tool_call, dict):
+                        continue
+                    function = tool_call.get("function")
+                    if not isinstance(function, dict):
+                        continue
+                    api_name = str(function.get("name") or "").strip()
+                    internal_name = api_to_internal.get(api_name, api_name)
+                    if internal_name == submit_tool_name:
+                        parsed = parse_tool_arguments(
+                            function.get("arguments"),
+                            logger=logger,
+                            tool_name=submit_tool_name,
+                        )
+                        return parsed, ""
+
+                if is_final_round:
+                    parsed = extract_required_tool_call_arguments(
+                        result,
+                        expected_tool_name=submit_tool_name,
+                        stage=call_type,
+                        logger=logger,
+                    )
+                    return parsed, ""
+            elif not tool_calls:
+                return None, content
+
+            assistant_tool_msg: dict[str, Any] = {
+                "role": "assistant",
+                "content": content,
+                "tool_calls": tool_calls,
+            }
+            copy_transport_message_metadata(
+                message,
+                assistant_tool_msg,
+                include_readable_reasoning=capture_reasoning,
+            )
+            working_messages.append(assistant_tool_msg)
+
+            pending_tasks = []
+            for tool_call in tool_calls:
+                if not isinstance(tool_call, dict):
+                    continue
+                call_id = str(tool_call.get("id") or "")
+                function = tool_call.get("function")
+                if not isinstance(function, dict):
+                    continue
+                api_name = str(function.get("name") or "").strip()
+                internal_name = api_to_internal.get(api_name, api_name)
+                pending_tasks.append(
+                    _execute_readonly_tool_call(
+                        tool_manager=tool_manager,
+                        tool_context=tool_context,
+                        call_id=call_id,
+                        api_name=api_name,
+                        internal_name=internal_name,
+                        raw_args=function.get("arguments"),
+                        allowed_names=allowed_names,
+                        call_type=call_type,
+                    )
+                )
+
+            if pending_tasks:
+                tool_responses = await asyncio.gather(*pending_tasks)
+                working_messages.extend(tool_responses)
+
+        raise RuntimeError(f"{call_type} 未在限定轮次内收敛")
+
+    return await asyncio.wait_for(_run(), timeout=safe_timeout)
+
+
+__all__ = [
+    "READONLY_JUDGE_TOOL_NAMES",
+    "READONLY_POLISH_TOOL_NAMES",
+    "READONLY_SILENT_MEMORY_TOOL_NAMES",
+    "build_history_archive_block",
+    "build_standalone_context_messages",
+    "collect_readonly_tools",
+    "extract_current_batch_xml",
+    "normalize_project_name_spelling",
+    "prepare_structured_tool_model_config",
+    "run_standalone_tool_loop",
+]
