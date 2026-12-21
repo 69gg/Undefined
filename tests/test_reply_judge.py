@@ -1,0 +1,371 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from Undefined.services.reply_judge import ReplyJudgeService
+
+
+def _make_config(
+    *,
+    timeout_seconds: float = 5.0,
+    max_tool_iterations: int = 2,
+    recent_messages_limit: int = 8,
+    primary_model_name: str = "judge-a",
+    secondary_model_name: str = "judge-b",
+) -> Any:
+    return SimpleNamespace(
+        reply_judge=SimpleNamespace(
+            enabled=True,
+            timeout_seconds=timeout_seconds,
+            max_tool_iterations=max_tool_iterations,
+            recent_messages_limit=recent_messages_limit,
+        ),
+        reply_judge_model=SimpleNamespace(
+            model_name=primary_model_name,
+            api_mode="chat_completions",
+            max_tokens=512,
+            thinking_enabled=False,
+        ),
+        reply_judge_secondary_model=SimpleNamespace(
+            model_name=secondary_model_name,
+            api_mode="chat_completions",
+            max_tokens=512,
+            thinking_enabled=False,
+        ),
+        agent_model=SimpleNamespace(
+            model_name="fallback-agent",
+            api_mode="chat_completions",
+            max_tokens=512,
+            thinking_enabled=False,
+        ),
+        ai_request_max_retries=0,
+    )
+
+
+def _tool_call_response(
+    tool_name: str,
+    arguments: dict[str, Any] | str,
+    *,
+    call_id: str = "call_1",
+) -> dict[str, Any]:
+    raw_args = (
+        arguments
+        if isinstance(arguments, str)
+        else json.dumps(arguments, ensure_ascii=False)
+    )
+    return {
+        "choices": [
+            {
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": call_id,
+                            "type": "function",
+                            "function": {
+                                "name": tool_name,
+                                "arguments": raw_args,
+                            },
+                        }
+                    ],
+                }
+            }
+        ]
+    }
+
+
+def _make_batch_xml(text: str = "你们晚上吃啥") -> str:
+    return (
+        '<message message_id="101" sender="张三" sender_id="20001" '
+        'group_id="12345" group_name="测试群" location="测试群" '
+        'bot_trigger="none" role="member" title="" time="2026-12-21 12:00:00">\n'
+        f" <content>{text}</content>\n"
+        " </message>"
+    )
+
+
+@pytest.mark.asyncio
+async def test_reply_judge_runs_both_reviewers_concurrently() -> None:
+    started_a = asyncio.Event()
+    started_b = asyncio.Event()
+
+    async def _fake_request(**kwargs: Any) -> dict[str, Any]:
+        model_name = kwargs["model_config"].model_name
+        if model_name == "judge-a":
+            started_a.set()
+            await asyncio.wait_for(started_b.wait(), timeout=2.0)
+            return _tool_call_response(
+                "submit_reply_judge_decision",
+                {
+                    "should_reply": False,
+                    "confidence": "high",
+                    "reason": "群友之间闲聊",
+                },
+            )
+        started_b.set()
+        await asyncio.wait_for(started_a.wait(), timeout=2.0)
+        return _tool_call_response(
+            "submit_reply_judge_decision",
+            {
+                "should_reply": False,
+                "confidence": "high",
+                "reason": "无指向证据",
+            },
+        )
+
+    service = ReplyJudgeService(
+        lambda: _make_config(),
+        SimpleNamespace(request=_fake_request),
+    )
+
+    result = await service.evaluate(
+        current_batch_xml=_make_batch_xml(),
+        recent_messages=[],
+        bot_qq=10000,
+        group_id=12345,
+        group_name="测试群",
+        sender_id=20001,
+        sender_name="张三",
+    )
+
+    assert started_a.is_set()
+    assert started_b.is_set()
+    assert result.should_reply is False
+    assert result.votes[0].reviewer == "primary"
+    assert result.votes[1].reviewer == "secondary"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("vote_a", "vote_b", "expected"),
+    [
+        (False, False, False),
+        (True, False, True),
+        (False, True, True),
+        (True, True, True),
+    ],
+)
+async def test_reply_judge_vote_combinations(
+    vote_a: bool,
+    vote_b: bool,
+    expected: bool,
+) -> None:
+    async def _fake_request(**kwargs: Any) -> dict[str, Any]:
+        model_name = kwargs["model_config"].model_name
+        decision = vote_a if model_name == "judge-a" else vote_b
+        return _tool_call_response(
+            "submit_reply_judge_decision",
+            {
+                "should_reply": decision,
+                "confidence": "medium",
+                "reason": f"{model_name}:{decision}",
+            },
+        )
+
+    service = ReplyJudgeService(
+        lambda: _make_config(),
+        SimpleNamespace(request=_fake_request),
+    )
+
+    result = await service.evaluate(
+        current_batch_xml=_make_batch_xml(),
+        recent_messages=[],
+        bot_qq=10000,
+        group_id=12345,
+        group_name="测试群",
+        sender_id=20001,
+        sender_name="张三",
+    )
+
+    assert result.should_reply is expected
+    assert result.votes[0].ok is True
+    assert result.votes[1].ok is True
+    assert result.votes[0].should_reply is vote_a
+    assert result.votes[1].should_reply is vote_b
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure_mode",
+    ["timeout", "exception", "invalid_bool", "int_bool", "missing_field", "no_tool"],
+)
+async def test_reply_judge_fail_open_on_single_reviewer_error(
+    failure_mode: str,
+) -> None:
+    async def _fake_request(**kwargs: Any) -> dict[str, Any]:
+        model_name = kwargs["model_config"].model_name
+        if model_name == "judge-a":
+            return _tool_call_response(
+                "submit_reply_judge_decision",
+                {
+                    "should_reply": False,
+                    "confidence": "high",
+                    "reason": "看起来无关",
+                },
+            )
+        if failure_mode == "timeout":
+            await asyncio.sleep(5.0)
+            return {}
+        if failure_mode == "exception":
+            raise RuntimeError("network boom")
+        if failure_mode == "invalid_bool":
+            return _tool_call_response(
+                "submit_reply_judge_decision",
+                {"should_reply": "maybe", "confidence": "high", "reason": "不确定"},
+            )
+        if failure_mode == "int_bool":
+            return _tool_call_response(
+                "submit_reply_judge_decision",
+                {"should_reply": 0, "confidence": "high", "reason": "整数不应通过"},
+            )
+        if failure_mode == "missing_field":
+            return _tool_call_response(
+                "submit_reply_judge_decision",
+                {"confidence": "high", "reason": "缺少字段"},
+            )
+        return {"choices": [{"message": {"role": "assistant", "content": "plain"}}]}
+
+    service = ReplyJudgeService(
+        lambda: _make_config(timeout_seconds=1.0, max_tool_iterations=0),
+        SimpleNamespace(request=_fake_request),
+    )
+
+    result = await service.evaluate(
+        current_batch_xml=_make_batch_xml(),
+        recent_messages=[],
+        bot_qq=10000,
+        group_id=12345,
+        group_name="测试群",
+        sender_id=20001,
+        sender_name="张三",
+    )
+
+    assert result.should_reply is True
+    assert result.votes[0].ok is True
+    assert result.votes[0].should_reply is False
+    assert result.votes[1].ok is False
+    assert result.votes[1].should_reply is True
+    assert result.votes[1].error
+
+
+@pytest.mark.asyncio
+async def test_reply_judge_supports_readonly_tool_rounds() -> None:
+    tool_calls_seen: list[tuple[str, dict[str, Any]]] = []
+    round_by_model: dict[str, int] = {"judge-a": 0, "judge-b": 0}
+    exposed_tool_names_by_model: dict[str, set[str]] = {}
+
+    class _FakeToolManager:
+        def get_openai_tools(self) -> list[dict[str, Any]]:
+            return [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "group.get_member_info",
+                        "description": "获取群成员信息",
+                        "parameters": {"type": "object", "properties": {}},
+                    },
+                },
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "send_message",
+                        "description": "危险写工具",
+                        "parameters": {"type": "object", "properties": {}},
+                    },
+                },
+            ]
+
+        async def execute_tool(
+            self,
+            name: str,
+            args: dict[str, Any],
+            _context: dict[str, Any],
+        ) -> str:
+            tool_calls_seen.append((name, args))
+            return "张三"
+
+    async def _fake_request(**kwargs: Any) -> dict[str, Any]:
+        model_name = kwargs["model_config"].model_name
+        tools = kwargs.get("tools", [])
+        exposed_tool_names_by_model[model_name] = {
+            t["function"]["name"] for t in tools if "function" in t
+        }
+        round_idx = round_by_model[model_name]
+        round_by_model[model_name] += 1
+        if model_name == "judge-a" and round_idx == 0:
+            return _tool_call_response(
+                "group.get_member_info",
+                {"user_id": 20001, "brief": True},
+                call_id="tool_1",
+            )
+        return _tool_call_response(
+            "submit_reply_judge_decision",
+            {
+                "should_reply": False,
+                "confidence": "high",
+                "reason": "核实后确认指向别人，不是在叫 Unfined",
+            },
+        )
+
+    service = ReplyJudgeService(
+        lambda: _make_config(max_tool_iterations=2),
+        SimpleNamespace(request=_fake_request),
+        tool_manager=_FakeToolManager(),
+    )
+
+    result = await service.evaluate(
+        current_batch_xml=_make_batch_xml("你在干嘛"),
+        recent_messages=[],
+        bot_qq=10000,
+        group_id=12345,
+        group_name="测试群",
+        sender_id=20001,
+        sender_name="张三",
+    )
+
+    assert result.should_reply is False
+    assert "send_message" not in exposed_tool_names_by_model["judge-a"]
+    assert "group.get_member_info" in exposed_tool_names_by_model["judge-a"]
+    assert tool_calls_seen == [
+        ("group.get_member_info", {"user_id": 20001, "brief": True})
+    ]
+    assert "Undefined" in result.votes[0].reason
+    assert "Unfined" not in result.votes[0].reason
+
+
+@pytest.mark.asyncio
+async def test_reply_judge_propagates_cancelled_error() -> None:
+    started = asyncio.Event()
+
+    async def _blocking_request(**_kwargs: Any) -> dict[str, Any]:
+        started.set()
+        await asyncio.sleep(10.0)
+        return {}
+
+    service = ReplyJudgeService(
+        lambda: _make_config(timeout_seconds=10.0),
+        SimpleNamespace(request=_blocking_request),
+    )
+
+    task = asyncio.create_task(
+        service.evaluate(
+            current_batch_xml=_make_batch_xml(),
+            recent_messages=[],
+            bot_qq=10000,
+            group_id=12345,
+            group_name="测试群",
+            sender_id=20001,
+            sender_name="张三",
+        )
+    )
+    await started.wait()
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task

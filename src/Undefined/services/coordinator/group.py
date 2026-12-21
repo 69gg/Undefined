@@ -18,6 +18,7 @@ from Undefined.services.message_batcher import (
     BufferedMessage,
     make_scope,
 )
+from Undefined.services.standalone_agent_runtime import extract_current_batch_xml
 from Undefined.utils.recent_messages import get_recent_messages_prefer_local
 from Undefined.utils.xml import (
     escape_xml_attr,
@@ -28,7 +29,9 @@ from Undefined.utils.message_targets import DeliveryAddress
 if TYPE_CHECKING:
     from Undefined.config import Config
     from Undefined.services.message_batcher import BufferedMessage
+    from Undefined.services.reply_judge import ReplyJudgeService
     from Undefined.services.security import SecurityService
+    from Undefined.services.silent_memory import SilentMemoryService
     from Undefined.utils.history import MessageHistoryManager
     from Undefined.automations.service import AutomationService
     from Undefined.utils.sender import MessageSender
@@ -105,9 +108,11 @@ class GroupReplyMixin:
         config: Config
         history_manager: MessageHistoryManager
         onebot: Any
+        reply_judge_service: ReplyJudgeService
         scheduler: AutomationService
         security: SecurityService
         sender: MessageSender
+        silent_memory_service: SilentMemoryService
 
         async def _dispatch_grouped_request(
             self, items: list[BufferedMessage]
@@ -204,6 +209,12 @@ class GroupReplyMixin:
         sender_name = str(request.get("sender_name") or "未知用户")
         group_name = str(request.get("group_name") or "未知群聊")
         full_question = request["full_question"]
+        is_at_bot = bool(request.get("is_at_bot", False))
+        is_poke = bool(request.get("is_poke", False))
+        current_batch_xml = str(
+            request.get("current_batch_xml") or extract_current_batch_xml(full_question)
+        )
+        batched_count = int(request.get("batched_count", 1) or 1)
         trigger_message_id = request.get("trigger_message_id")
         message_ids = [
             str(item).strip()
@@ -311,6 +322,82 @@ class GroupReplyMixin:
                 ):
                     registered_task = current_task
                 try:
+                    judge_enabled_fn = getattr(self.config, "reply_judge_enabled", None)
+                    reply_judge_enabled = (
+                        bool(judge_enabled_fn())
+                        if callable(judge_enabled_fn)
+                        else False
+                    )
+                    reply_judge_service = getattr(self, "reply_judge_service", None)
+                    if (
+                        reply_judge_enabled
+                        and not is_at_bot
+                        and not is_poke
+                        and reply_judge_service is not None
+                    ):
+                        judge_result = await reply_judge_service.evaluate(
+                            current_batch_xml=current_batch_xml,
+                            recent_messages=recent_messages_snapshot,
+                            bot_qq=int(getattr(self.config, "bot_qq", 0) or 0),
+                            group_id=group_id,
+                            group_name=group_name,
+                            sender_id=sender_id,
+                            sender_name=sender_name,
+                            is_batched=batched_count > 1,
+                            tool_context=dict(ctx.get_resources()),
+                        )
+                        if not judge_result.should_reply:
+                            logger.info(
+                                "[回复双评] 判定静默，跳过主对话并启动静默记忆提取: group=%s sender=%s",
+                                group_id,
+                                sender_id,
+                            )
+                            silent_memory_service = getattr(
+                                self, "silent_memory_service", None
+                            )
+                            if silent_memory_service is not None:
+                                silent_context: dict[str, Any] = dict(
+                                    ctx.get_resources()
+                                )
+                                silent_context.update(
+                                    {
+                                        "request_type": "group",
+                                        "group_id": group_id,
+                                        "group_name": group_name,
+                                        "sender_id": sender_id,
+                                        "user_id": sender_id,
+                                        "sender_name": sender_name,
+                                        "bot_qq": int(
+                                            getattr(self.config, "bot_qq", 0) or 0
+                                        ),
+                                        "message_ids": list(message_ids),
+                                        "batched_count": batched_count,
+                                        "current_input_is_batched": batched_count > 1,
+                                    }
+                                )
+                                if trigger_message_id is not None:
+                                    silent_context["trigger_message_id"] = (
+                                        trigger_message_id
+                                    )
+                                await silent_memory_service.process_silent_batch(
+                                    current_batch_xml=current_batch_xml,
+                                    full_question=full_question,
+                                    recent_messages=recent_messages_snapshot,
+                                    context=silent_context,
+                                    cognitive_service=getattr(
+                                        self.ai, "_cognitive_service", None
+                                    ),
+                                    end_summary_storage=getattr(
+                                        self.ai, "_end_summary_storage", None
+                                    ),
+                                    end_summaries=getattr(
+                                        getattr(self.ai, "_prompt_builder", None),
+                                        "end_summaries",
+                                        None,
+                                    ),
+                                )
+                            return
+
                     await self.ai.ask(
                         full_question,
                         send_message_callback=send_msg_cb,
@@ -328,15 +415,14 @@ class GroupReplyMixin:
                             "render_markdown_to_html": render_markdown_to_html,
                             "group_id": group_id,
                             "user_id": sender_id,
-                            "is_at_bot": bool(request.get("is_at_bot", False)),
+                            "is_at_bot": is_at_bot,
                             "sender_name": sender_name,
                             "group_name": group_name,
                             "message_ids": list(message_ids),
-                            "batched_count": int(request.get("batched_count", 1) or 1),
-                            "current_input_is_batched": int(
-                                request.get("batched_count", 1) or 1
-                            )
-                            > 1,
+                            "batched_count": batched_count,
+                            "current_input_is_batched": batched_count > 1,
+                            "current_input_batch_xml": current_batch_xml,
+                            "recent_messages_snapshot": recent_messages_snapshot,
                         },
                     )
                 finally:

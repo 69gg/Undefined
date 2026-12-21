@@ -15,7 +15,9 @@ from Undefined.services.coordinator.private import PrivateReplyMixin
 from Undefined.services.message_batcher import MessageBatcher
 from Undefined.services.model_pool import ModelPoolService
 from Undefined.services.queue_manager import QueueManager
+from Undefined.services.reply_judge import ReplyJudgeService
 from Undefined.services.security import SecurityService
+from Undefined.services.silent_memory import SilentMemoryService
 from Undefined.utils.history import MessageHistoryManager
 from Undefined.automations.service import AutomationService
 from Undefined.utils.sender import MessageSender
@@ -54,6 +56,28 @@ class AICoordinator(
         self.security = security
         self.command_dispatcher = command_dispatcher
         self.model_pool = ModelPoolService(ai, config, sender)
+        self.reply_judge_service = ReplyJudgeService(
+            lambda: self.config,
+            getattr(ai, "_requester", None),
+            tool_manager=getattr(ai, "tool_manager", None),
+            memory_storage=getattr(ai, "memory_storage", None),
+            end_summaries_getter=lambda: getattr(
+                getattr(ai, "_prompt_builder", None),
+                "end_summaries",
+                None,
+            ),
+        )
+        self.silent_memory_service = SilentMemoryService(
+            lambda: self.config,
+            getattr(ai, "_requester", None),
+            tool_manager=getattr(ai, "tool_manager", None),
+            memory_storage=getattr(ai, "memory_storage", None),
+            end_summaries_getter=lambda: getattr(
+                getattr(ai, "_prompt_builder", None),
+                "end_summaries",
+                None,
+            ),
+        )
         # batcher 由外部（handlers/message_flow）创建并通过 set_batcher 注入；未注入时所有消息按单条流程直送。
         self._batcher: MessageBatcher | None = None
 

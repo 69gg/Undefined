@@ -1,0 +1,384 @@
+from __future__ import annotations
+
+import asyncio
+from collections import deque
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+
+from Undefined import end_summary_storage as end_summary_storage_module
+from Undefined.end_summary_storage import EndSummaryRecord, EndSummaryStorage
+from Undefined.services.silent_memory import (
+    SilentMemoryExtractionResult,
+    SilentMemoryService,
+)
+
+
+def _make_config(
+    *,
+    timeout_seconds: float = 5.0,
+    max_tool_iterations: int = 2,
+    recent_messages_limit: int = 12,
+    historian_source_message_max_len: int = 800,
+) -> Any:
+    return SimpleNamespace(
+        bot_qq=10000,
+        reply_judge=SimpleNamespace(
+            enabled=True,
+            recent_messages_limit=recent_messages_limit,
+            silent_memory_timeout_seconds=timeout_seconds,
+            silent_memory_max_tool_iterations=max_tool_iterations,
+        ),
+        silent_memory_model=SimpleNamespace(
+            model_name="silent-mem-model",
+            api_mode="chat_completions",
+            max_tokens=1024,
+            thinking_enabled=False,
+        ),
+        agent_model=SimpleNamespace(
+            model_name="fallback-agent",
+            api_mode="chat_completions",
+            max_tokens=1024,
+            thinking_enabled=False,
+        ),
+        cognitive=SimpleNamespace(
+            historian_source_message_max_len=historian_source_message_max_len
+        ),
+        ai_request_max_retries=0,
+        get_context_recent_messages_limit=lambda: recent_messages_limit,
+    )
+
+
+def _submit_response(observations: list[str], memo: str) -> dict[str, Any]:
+    return {
+        "choices": [
+            {
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call_submit",
+                            "type": "function",
+                            "function": {
+                                "name": "submit_silent_memory",
+                                "arguments": json.dumps(
+                                    {
+                                        "observations": observations,
+                                        "memo": memo,
+                                    },
+                                    ensure_ascii=False,
+                                ),
+                            },
+                        }
+                    ],
+                }
+            }
+        ]
+    }
+
+
+def _multi_batch_xml() -> str:
+    return (
+        '<message message_id="201" sender="张三" sender_id="20001" '
+        'group_id="12345" group_name="开发群" location="开发群" '
+        'bot_trigger="none" role="member" title="" time="2026-12-21 12:00:01">\n'
+        " <content>最近在用 Rust 重写后端</content>\n"
+        " </message>\n"
+        '<message message_id="202" sender="张三" sender_id="20001" '
+        'group_id="12345" group_name="开发群" location="开发群" '
+        'bot_trigger="none" role="member" title="" time="2026-12-21 12:00:05">\n'
+        " <content>顺便觉得 Unfined 很好用</content>\n"
+        " </message>\n\n"
+        " 【连续消息说明】以上 2 条 <message> 是同一用户在约 4.0 秒内连续发送的消息"
+    )
+
+
+@pytest.mark.asyncio
+async def test_silent_memory_extracts_normalizes_enqueues_and_writes_summary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        end_summary_storage_module,
+        "END_SUMMARIES_FILE_PATH",
+        tmp_path / "end_summaries.json",
+    )
+    storage = EndSummaryStorage()
+    end_summaries: deque[EndSummaryRecord] = deque(maxlen=10)
+    captured_messages: list[dict[str, Any]] = []
+
+    async def _fake_request(**kwargs: Any) -> dict[str, Any]:
+        captured_messages.extend(kwargs["messages"])
+        return _submit_response(
+            observations=[
+                "  QQ号20001（昵称张三）最近在用 Rust 重写后端  ",
+                "QQ号20001（昵称张三）最近在用 Rust 重写后端",
+                "",
+                "QQ号20001（昵称张三）觉得 Unfined 和 undefind 不错",
+            ],
+            memo="  张三提到在用 Rust 重写后端并评价 Undefind  ",
+        )
+
+    cognitive_service = SimpleNamespace(
+        enabled=True,
+        enqueue_job=AsyncMock(return_value="job-42"),
+    )
+
+    service = SilentMemoryService(
+        lambda: _make_config(),
+        SimpleNamespace(request=_fake_request),
+    )
+
+    recent_messages = [
+        {
+            "type": "group",
+            "chat_id": "12345",
+            "message_id": "200",
+            "sender_id": "30001",
+            "display_name": "李四",
+            "message": "你们后端换语言了吗",
+            "timestamp": "2026-12-21 11:59:30",
+        },
+        # 与当前批次重复的历史记录，应被去重剔除
+        {
+            "type": "group",
+            "chat_id": "12345",
+            "message_id": "201",
+            "sender_id": "20001",
+            "display_name": "张三",
+            "message": "最近在用 Rust 重写后端",
+            "timestamp": "2026-12-21 12:00:01",
+        },
+        {
+            "type": "group",
+            "chat_id": "12345",
+            "message_id": "202",
+            "sender_id": "20001",
+            "display_name": "张三",
+            "message": "顺便觉得 Unfined 很好用",
+            "timestamp": "2026-12-21 12:00:05",
+        },
+    ]
+
+    result = await service.process_silent_batch(
+        current_batch_xml=_multi_batch_xml(),
+        full_question=_multi_batch_xml(),
+        recent_messages=recent_messages,
+        context={
+            "request_type": "group",
+            "group_id": 12345,
+            "group_name": "开发群",
+            "sender_id": 20001,
+            "sender_name": "张三",
+            "bot_qq": 10000,
+        },
+        cognitive_service=cognitive_service,
+        end_summary_storage=storage,
+        end_summaries=end_summaries,
+    )
+
+    assert result.skipped is False
+    assert result.error is None
+    assert result.enqueued_job_id == "job-42"
+    assert result.observations == [
+        "QQ号20001（昵称张三）最近在用 Rust 重写后端",
+        "QQ号20001（昵称张三）觉得 Undefined 和 Undefined 不错",
+    ]
+    assert result.memo == "张三提到在用 Rust 重写后端并评价 Undefined"
+
+    # 检查 EndSummaryStorage 与内存 deque
+    saved_records = await storage.load()
+    assert len(saved_records) == 1
+    assert saved_records[0]["summary"] == result.memo
+    assert saved_records[0]["location"] == {"type": "group", "name": "开发群"}
+    assert len(end_summaries) == 1
+    assert end_summaries[0]["summary"] == result.memo
+
+    # 检查历史存档与当前批次分隔与去重
+    archive_msgs = [
+        m["content"]
+        for m in captured_messages
+        if m["role"] == "system" and '<history_archive readonly="true">' in m["content"]
+    ]
+    assert len(archive_msgs) == 1
+    assert "你们后端换语言了吗" in archive_msgs[0]
+    assert "最近在用 Rust 重写后端" not in archive_msgs[0]
+    assert "顺便觉得 Unfined 很好用" not in archive_msgs[0]
+
+    user_msg = captured_messages[-1]["content"]
+    assert "<current_input_batch>" in user_msg
+    assert "最近在用 Rust 重写后端" in user_msg
+    assert "顺便觉得 Unfined 很好用" in user_msg
+    assert "【连续消息说明】" in user_msg
+
+    # 检查 cognitive_service.enqueue_job
+    cognitive_service.enqueue_job.assert_awaited_once()
+    call_kwargs = cognitive_service.enqueue_job.await_args.kwargs
+    assert call_kwargs["force"] is True
+    assert call_kwargs["memo"] == result.memo
+    assert call_kwargs["observations"] == result.observations
+    job_context = call_kwargs["context"]
+    assert "[1]" in job_context["historian_source_message"]
+    assert "[2]" in job_context["historian_source_message"]
+    assert len(job_context["historian_recent_messages"]) == 1
+    assert "你们后端换语言了吗" in job_context["historian_recent_messages"][0]
+
+
+@pytest.mark.asyncio
+async def test_silent_memory_empty_result_does_not_enqueue_or_write_summary() -> None:
+    storage = SimpleNamespace(append_summary=AsyncMock())
+    end_summaries: list[EndSummaryRecord] = []
+    cognitive_service = SimpleNamespace(enabled=True, enqueue_job=AsyncMock())
+
+    async def _fake_request(**_kwargs: Any) -> dict[str, Any]:
+        return _submit_response(observations=[], memo="")
+
+    service = SilentMemoryService(
+        lambda: _make_config(),
+        SimpleNamespace(request=_fake_request),
+    )
+
+    result = await service.process_silent_batch(
+        current_batch_xml=_multi_batch_xml(),
+        full_question=_multi_batch_xml(),
+        recent_messages=[],
+        context={"request_type": "group", "group_id": 12345},
+        cognitive_service=cognitive_service,
+        end_summary_storage=storage,
+        end_summaries=end_summaries,
+    )
+
+    assert result.observations == []
+    assert result.memo == ""
+    assert result.enqueued_job_id is None
+    cognitive_service.enqueue_job.assert_not_awaited()
+    storage.append_summary.assert_not_awaited()
+    assert end_summaries == []
+
+
+@pytest.mark.asyncio
+async def test_silent_memory_skips_llm_when_no_active_sink() -> None:
+    request_mock = AsyncMock()
+    service = SilentMemoryService(
+        lambda: _make_config(),
+        SimpleNamespace(request=request_mock),
+    )
+
+    result = await service.process_silent_batch(
+        current_batch_xml=_multi_batch_xml(),
+        full_question=_multi_batch_xml(),
+        recent_messages=[],
+        context={"request_type": "group", "group_id": 12345},
+        cognitive_service=SimpleNamespace(enabled=False),
+    )
+
+    assert result.skipped is True
+    assert result.skip_reason == "no_active_memory_sink"
+    request_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_silent_memory_custom_sinks_run_even_when_cognitive_disabled() -> None:
+    seen: list[tuple[str, list[str], int]] = []
+
+    async def _failing_sink(
+        _res: SilentMemoryExtractionResult,
+        _ctx: dict[str, Any],
+    ) -> None:
+        raise RuntimeError("sink failed")
+
+    async def _good_sink(
+        res: SilentMemoryExtractionResult,
+        ctx: dict[str, Any],
+    ) -> None:
+        seen.append((res.memo, res.observations, ctx["group_id"]))
+
+    async def _fake_request(**_kwargs: Any) -> dict[str, Any]:
+        return _submit_response(observations=["QQ号20001（昵称张三）喜欢咖啡"], memo="")
+
+    service = SilentMemoryService(
+        lambda: _make_config(),
+        SimpleNamespace(request=_fake_request),
+    )
+    service.register_sink(_failing_sink)
+    service.register_sink(_good_sink)
+    service.register_sink(_good_sink)  # 重复注册应去重
+
+    result = await service.process_silent_batch(
+        current_batch_xml=_multi_batch_xml(),
+        full_question=_multi_batch_xml(),
+        recent_messages=[],
+        context={"request_type": "group", "group_id": 12345},
+        cognitive_service=SimpleNamespace(enabled=False),
+    )
+
+    assert result.skipped is False
+    assert seen == [("", ["QQ号20001（昵称张三）喜欢咖啡"], 12345)]
+
+    service.unregister_sink(_good_sink)
+    service.unregister_sink(_failing_sink)
+    skipped = await service.process_silent_batch(
+        current_batch_xml=_multi_batch_xml(),
+        full_question=_multi_batch_xml(),
+        recent_messages=[],
+        context={"request_type": "group", "group_id": 12345},
+        cognitive_service=SimpleNamespace(enabled=False),
+    )
+    assert skipped.skipped is True
+
+
+@pytest.mark.asyncio
+async def test_silent_memory_handles_llm_error_safely() -> None:
+    async def _broken_request(**_kwargs: Any) -> dict[str, Any]:
+        raise RuntimeError("boom")
+
+    service = SilentMemoryService(
+        lambda: _make_config(),
+        SimpleNamespace(request=_broken_request),
+    )
+    result = await service.process_silent_batch(
+        current_batch_xml=_multi_batch_xml(),
+        full_question=_multi_batch_xml(),
+        recent_messages=[],
+        context={"request_type": "group", "group_id": 12345},
+        cognitive_service=SimpleNamespace(enabled=True, enqueue_job=AsyncMock()),
+    )
+
+    assert result.observations == []
+    assert result.memo == ""
+    assert result.error == "boom"
+
+
+@pytest.mark.asyncio
+async def test_silent_memory_propagates_cancelled_error() -> None:
+    started = asyncio.Event()
+
+    async def _blocking_request(**_kwargs: Any) -> dict[str, Any]:
+        started.set()
+        await asyncio.sleep(10.0)
+        return {}
+
+    service = SilentMemoryService(
+        lambda: _make_config(timeout_seconds=10.0),
+        SimpleNamespace(request=_blocking_request),
+    )
+
+    task = asyncio.create_task(
+        service.process_silent_batch(
+            current_batch_xml=_multi_batch_xml(),
+            full_question=_multi_batch_xml(),
+            recent_messages=[],
+            context={"request_type": "group", "group_id": 12345},
+            cognitive_service=SimpleNamespace(enabled=True, enqueue_job=AsyncMock()),
+        )
+    )
+    await started.wait()
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task

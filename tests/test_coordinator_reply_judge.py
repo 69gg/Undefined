@@ -1,0 +1,364 @@
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from Undefined.services.coordinator import AICoordinator
+from Undefined.services.coordinator import group as coordinator_group_module
+from Undefined.services.message_batcher import BufferedMessage
+from Undefined.services.reply_judge import DualJudgeResult, JudgeVote
+
+
+def _make_dual_result(*, should_reply: bool) -> DualJudgeResult:
+    vote_a = JudgeVote(
+        reviewer="primary",
+        model_name="judge-a",
+        should_reply=should_reply,
+        confidence="high",
+        reason="reason-a",
+        duration_seconds=0.1,
+    )
+    vote_b = JudgeVote(
+        reviewer="secondary",
+        model_name="judge-b",
+        should_reply=should_reply,
+        confidence="high",
+        reason="reason-b",
+        duration_seconds=0.1,
+    )
+    return DualJudgeResult(should_reply=should_reply, votes=(vote_a, vote_b))
+
+
+def _make_coordinator(
+    *,
+    reply_judge_enabled: bool,
+    judge_evaluate: Any = None,
+    silent_process: Any = None,
+    batcher: Any = None,
+) -> tuple[Any, AsyncMock, AsyncMock, AsyncMock]:
+    coordinator: Any = object.__new__(AICoordinator)
+    ask_mock = AsyncMock(return_value="")
+    judge_mock = (
+        judge_evaluate
+        if judge_evaluate is not None
+        else AsyncMock(return_value=_make_dual_result(should_reply=True))
+    )
+    silent_mock = silent_process if silent_process is not None else AsyncMock()
+
+    coordinator.config = SimpleNamespace(
+        bot_qq=10000,
+        reply_judge_enabled=lambda: reply_judge_enabled,
+    )
+    coordinator.sender = SimpleNamespace(send_group_message=AsyncMock())
+    coordinator.ai = SimpleNamespace(
+        ask=ask_mock,
+        memory_storage=SimpleNamespace(),
+        runtime_config=SimpleNamespace(),
+        _cognitive_service=SimpleNamespace(enabled=True),
+        _end_summary_storage=SimpleNamespace(),
+        _prompt_builder=SimpleNamespace(end_summaries=[]),
+    )
+    coordinator.history_manager = SimpleNamespace()
+    coordinator.onebot = SimpleNamespace(
+        get_image=AsyncMock(),
+        get_forward_msg=AsyncMock(),
+        send_like=AsyncMock(),
+    )
+    coordinator.scheduler = SimpleNamespace()
+    coordinator.reply_judge_service = SimpleNamespace(evaluate=judge_mock)
+    coordinator.silent_memory_service = SimpleNamespace(
+        process_silent_batch=silent_mock
+    )
+    coordinator._batcher = batcher
+    return coordinator, ask_mock, judge_mock, silent_mock
+
+
+@pytest.mark.asyncio
+async def test_execute_auto_reply_skips_judge_when_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        coordinator_group_module,
+        "collect_context_resources",
+        lambda _vars: {},
+    )
+    coordinator, ask_mock, judge_mock, silent_mock = _make_coordinator(
+        reply_judge_enabled=False
+    )
+
+    await coordinator._execute_auto_reply(
+        {
+            "group_id": 12345,
+            "sender_id": 20001,
+            "full_question": "prompt",
+            "current_batch_xml": "<message>hi</message>",
+        }
+    )
+
+    judge_mock.assert_not_awaited()
+    silent_mock.assert_not_awaited()
+    ask_mock.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("is_at_bot", "is_poke"),
+    [(True, False), (False, True), (True, True)],
+)
+async def test_execute_auto_reply_bypasses_judge_for_mention_and_poke(
+    monkeypatch: pytest.MonkeyPatch,
+    is_at_bot: bool,
+    is_poke: bool,
+) -> None:
+    monkeypatch.setattr(
+        coordinator_group_module,
+        "collect_context_resources",
+        lambda _vars: {},
+    )
+    coordinator, ask_mock, judge_mock, silent_mock = _make_coordinator(
+        reply_judge_enabled=True
+    )
+
+    await coordinator._execute_auto_reply(
+        {
+            "group_id": 12345,
+            "sender_id": 20001,
+            "full_question": "prompt",
+            "current_batch_xml": "<message>hi</message>",
+            "is_at_bot": is_at_bot,
+            "is_poke": is_poke,
+        }
+    )
+
+    judge_mock.assert_not_awaited()
+    silent_mock.assert_not_awaited()
+    ask_mock.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_execute_auto_reply_silent_decision_runs_silent_memory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        coordinator_group_module,
+        "collect_context_resources",
+        lambda _vars: {},
+    )
+    snapshot = [{"message_id": "99", "message": "旧消息"}]
+    coordinator, ask_mock, judge_mock, silent_mock = _make_coordinator(
+        reply_judge_enabled=True,
+        judge_evaluate=AsyncMock(return_value=_make_dual_result(should_reply=False)),
+    )
+
+    await coordinator._execute_auto_reply(
+        {
+            "group_id": 12345,
+            "sender_id": 20001,
+            "sender_name": "张三",
+            "group_name": "测试群",
+            "full_question": "full-prompt",
+            "current_batch_xml": "<message>你们吃了吗</message>",
+            "message_ids": ["101"],
+            "batched_count": 2,
+            "recent_messages_snapshot": snapshot,
+        }
+    )
+
+    judge_mock.assert_awaited_once()
+    ask_mock.assert_not_awaited()
+    silent_mock.assert_awaited_once()
+    assert silent_mock.await_args is not None
+    silent_kwargs = silent_mock.await_args.kwargs
+    assert silent_kwargs["current_batch_xml"] == "<message>你们吃了吗</message>"
+    assert silent_kwargs["full_question"] == "full-prompt"
+    assert silent_kwargs["recent_messages"] == snapshot
+    assert silent_kwargs["cognitive_service"] is coordinator.ai._cognitive_service
+    assert silent_kwargs["end_summary_storage"] is coordinator.ai._end_summary_storage
+    assert (
+        silent_kwargs["end_summaries"] is coordinator.ai._prompt_builder.end_summaries
+    )
+
+
+@pytest.mark.asyncio
+async def test_execute_auto_reply_passes_batch_xml_and_snapshot_to_ai_ask(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        coordinator_group_module,
+        "collect_context_resources",
+        lambda _vars: {},
+    )
+    snapshot = [{"message_id": "99", "message": "旧消息"}]
+    coordinator, ask_mock, judge_mock, silent_mock = _make_coordinator(
+        reply_judge_enabled=True,
+        judge_evaluate=AsyncMock(return_value=_make_dual_result(should_reply=True)),
+    )
+
+    await coordinator._execute_auto_reply(
+        {
+            "group_id": 12345,
+            "sender_id": 20001,
+            "full_question": "full-prompt",
+            "current_batch_xml": "<message>帮我看看</message>",
+            "recent_messages_snapshot": snapshot,
+        }
+    )
+
+    judge_mock.assert_awaited_once()
+    silent_mock.assert_not_awaited()
+    ask_mock.assert_awaited_once()
+    assert ask_mock.await_args is not None
+    extra_context = ask_mock.await_args.kwargs["extra_context"]
+    assert extra_context["current_input_batch_xml"] == "<message>帮我看看</message>"
+    assert extra_context["recent_messages_snapshot"] == snapshot
+
+
+@pytest.mark.asyncio
+async def test_execute_auto_reply_cancel_during_judge_unregisters_inflight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        coordinator_group_module,
+        "collect_context_resources",
+        lambda _vars: {},
+    )
+    started = asyncio.Event()
+
+    async def _blocking_judge(**_kwargs: Any) -> DualJudgeResult:
+        started.set()
+        await asyncio.sleep(10.0)
+        return _make_dual_result(should_reply=False)
+
+    batcher = SimpleNamespace(
+        register_inflight=Mock(return_value=True),
+        unregister_inflight=Mock(),
+    )
+    coordinator, ask_mock, _judge_mock, silent_mock = _make_coordinator(
+        reply_judge_enabled=True,
+        judge_evaluate=_blocking_judge,
+        batcher=batcher,
+    )
+
+    task = asyncio.create_task(
+        coordinator._execute_auto_reply(
+            {
+                "group_id": 12345,
+                "sender_id": 20001,
+                "full_question": "prompt",
+                "current_batch_xml": "<message>hi</message>",
+            }
+        )
+    )
+    await started.wait()
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    batcher.register_inflight.assert_called_once()
+    batcher.unregister_inflight.assert_called_once()
+    ask_mock.assert_not_awaited()
+    silent_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_batching_dispatch_populates_current_batch_xml_and_is_poke() -> None:
+    coordinator: Any = object.__new__(AICoordinator)
+    queue_manager = SimpleNamespace(
+        add_group_superadmin_request=AsyncMock(),
+        add_group_mention_request=AsyncMock(),
+        add_group_normal_request=AsyncMock(),
+        add_superadmin_request=AsyncMock(),
+        add_private_request=AsyncMock(),
+    )
+    coordinator.config = SimpleNamespace(
+        superadmin_qq=99999,
+        chat_model=SimpleNamespace(model_name="chat-model"),
+    )
+    coordinator.queue_manager = queue_manager
+    coordinator.history_manager = SimpleNamespace()
+    coordinator.model_pool = SimpleNamespace(
+        select_chat_config=lambda chat_model, user_id: chat_model
+    )
+
+    group_items = [
+        BufferedMessage(
+            scope="group:12345",
+            sender_id=20001,
+            text="第一条",
+            message_content=[],
+            attachments=[],
+            sender_name="张三",
+            arrival_time=1_700_000_000,
+            is_private=False,
+            is_at_bot=False,
+            is_poke=False,
+            group_id=12345,
+            group_name="测试群",
+        ),
+        BufferedMessage(
+            scope="group:12345",
+            sender_id=20001,
+            text="第二条",
+            message_content=[],
+            attachments=[],
+            sender_name="张三",
+            arrival_time=1_700_000_003,
+            is_private=False,
+            is_at_bot=True,
+            is_poke=True,
+            group_id=12345,
+            group_name="测试群",
+        ),
+    ]
+
+    await AICoordinator._dispatch_grouped_request(coordinator, group_items)
+
+    group_req = queue_manager.add_group_mention_request.await_args.args[0]
+    batch_xml = group_req["current_batch_xml"]
+    assert batch_xml.count("<message ") == 2
+    assert "第一条" in batch_xml
+    assert "第二条" in batch_xml
+    assert "【连续消息说明】" in batch_xml
+    assert "【P0 上下文核对" not in batch_xml
+    assert group_req["is_poke"] is True
+
+    private_items = [
+        BufferedMessage(
+            scope="private:wechat:20001",
+            sender_id=20001,
+            text="私聊一",
+            message_content=[],
+            attachments=[],
+            sender_name="张三",
+            arrival_time=1_700_000_000,
+            is_private=True,
+            channel="wechat",
+            address="wechat:20001",
+        ),
+        BufferedMessage(
+            scope="private:wechat:20001",
+            sender_id=20001,
+            text="私聊二",
+            message_content=[],
+            attachments=[],
+            sender_name="张三",
+            arrival_time=1_700_000_002,
+            is_private=True,
+            channel="wechat",
+            address="wechat:20001",
+        ),
+    ]
+
+    await AICoordinator._dispatch_grouped_request(coordinator, private_items)
+
+    private_req = queue_manager.add_private_request.await_args.args[0]
+    private_batch_xml = private_req["current_batch_xml"]
+    assert private_batch_xml.count("<message ") == 2
+    assert "【连续消息说明】" in private_batch_xml
+    assert "【私聊消息】" not in private_batch_xml
+    assert "【微信投递硬约束" not in private_batch_xml

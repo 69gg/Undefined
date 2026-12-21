@@ -1,0 +1,607 @@
+"""静默记忆提取服务：在双评一致否决后提取可靠观察与极简备忘。"""
+
+from __future__ import annotations
+
+import asyncio
+from collections import deque
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+import html
+import logging
+import re
+import time
+from typing import Any, Final
+
+from Undefined.ai.prompts.current_input import drop_current_input_batch_if_duplicated
+from Undefined.end_summary_storage import (
+    EndSummaryLocation,
+    EndSummaryRecord,
+    EndSummaryStorage,
+    MAX_END_SUMMARIES,
+)
+from Undefined.services.standalone_agent_runtime import (
+    READONLY_SILENT_MEMORY_TOOL_NAMES,
+    build_standalone_context_messages,
+    collect_readonly_tools,
+    extract_current_batch_xml,
+    normalize_project_name_spelling,
+    run_standalone_tool_loop,
+)
+from Undefined.utils.coerce import safe_int
+from Undefined.utils.resources import read_text_resource
+from Undefined.utils.xml import (
+    XML_CONTENT_BODY_PATTERN,
+    decode_xml_content_text,
+    format_message_xml,
+)
+
+logger = logging.getLogger(__name__)
+
+_SUBMIT_TOOL_NAME: Final[str] = "submit_silent_memory"
+_DEFAULT_TIMEOUT_SECONDS: Final[float] = 45.0
+_DEFAULT_MAX_TOOL_ITERATIONS: Final[int] = 3
+_DEFAULT_RECENT_MESSAGES_LIMIT: Final[int] = 12
+_DEFAULT_MAX_RETRIES: Final[int] = 2
+_DEFAULT_MAX_TOKENS: Final[int] = 1024
+_MIN_MAX_TOKENS: Final[int] = 256
+_MAX_MAX_TOKENS: Final[int] = 4096
+
+_DEFAULT_HISTORIAN_TEXT_LEN: Final[int] = 800
+_MIN_HISTORIAN_TEXT_LEN: Final[int] = 16
+_MAX_HISTORIAN_TEXT_LEN: Final[int] = 4000
+_MIN_HISTORIAN_LINES: Final[int] = 0
+_MAX_HISTORIAN_LINES: Final[int] = 50
+
+_MESSAGE_TAG_RE = re.compile(
+    rf"<message\b(?P<attrs>[^>]*)>\s*"
+    rf"<content>(?P<content>{XML_CONTENT_BODY_PATTERN})</content>.*?</message>",
+    re.DOTALL | re.IGNORECASE,
+)
+_MESSAGE_ATTR_RE = re.compile(r'(?P<name>[\w:-]+)="(?P<value>[^"]*)"')
+
+_SILENT_MEMORY_TOOL: Final[dict[str, Any]] = {
+    "type": "function",
+    "function": {
+        "name": _SUBMIT_TOOL_NAME,
+        "description": "提交静默批次提取的结构化观察与可选备忘。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "observations": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "可靠、实质、值得日后检索的新观察列表；无事实时为 []。",
+                },
+                "memo": {
+                    "type": "string",
+                    "description": '可选的极简短期备忘；通常留空字符串 ""。',
+                },
+            },
+            "required": ["observations", "memo"],
+        },
+    },
+}
+
+
+@dataclass(frozen=True)
+class SilentMemoryExtractionResult:
+    """单次静默记忆提取结果。"""
+
+    observations: list[str]
+    memo: str
+    model_name: str
+    duration_seconds: float
+    enqueued_job_id: str | None = None
+    skipped: bool = False
+    skip_reason: str = ""
+    error: str | None = None
+
+
+SilentMemorySink = Callable[
+    [SilentMemoryExtractionResult, dict[str, Any]],
+    Awaitable[None],
+]
+
+
+def _clamp_int(value: int, min_value: int, max_value: int) -> int:
+    if value < min_value:
+        return min_value
+    if value > max_value:
+        return max_value
+    return value
+
+
+def _clip_text(value: Any, max_len: int) -> str:
+    text = str(value or "").strip()
+    if len(text) <= max_len:
+        return text
+    return text[: max_len - 3].rstrip() + "..."
+
+
+def _resolve_timeout_seconds(value: Any) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return _DEFAULT_TIMEOUT_SECONDS
+    if parsed <= 0:
+        return _DEFAULT_TIMEOUT_SECONDS
+    return parsed
+
+
+def _resolve_max_tokens(model_config: Any) -> int:
+    raw = getattr(model_config, "max_tokens", _DEFAULT_MAX_TOKENS)
+    parsed = safe_int(raw, _DEFAULT_MAX_TOKENS)
+    if parsed <= 0:
+        parsed = _DEFAULT_MAX_TOKENS
+    return max(_MIN_MAX_TOKENS, min(parsed, _MAX_MAX_TOKENS))
+
+
+def _resolve_historian_limits(config: Any, fallback_recent_k: int) -> tuple[int, int]:
+    max_source_len = _DEFAULT_HISTORIAN_TEXT_LEN
+    recent_k = fallback_recent_k
+
+    if config is not None and hasattr(config, "get_context_recent_messages_limit"):
+        try:
+            recent_k = int(config.get_context_recent_messages_limit())
+        except Exception:
+            pass
+
+    cognitive = getattr(config, "cognitive", None) if config is not None else None
+    if cognitive is not None:
+        max_source_len = safe_int(
+            getattr(cognitive, "historian_source_message_max_len", max_source_len),
+            max_source_len,
+        )
+
+    return (
+        _clamp_int(max_source_len, _MIN_HISTORIAN_TEXT_LEN, _MAX_HISTORIAN_TEXT_LEN),
+        _clamp_int(recent_k, _MIN_HISTORIAN_LINES, _MAX_HISTORIAN_LINES),
+    )
+
+
+def _parse_message_attrs(attrs_text: str) -> dict[str, str]:
+    return {
+        match.group("name"): html.unescape(match.group("value"))
+        for match in _MESSAGE_ATTR_RE.finditer(attrs_text)
+    }
+
+
+def _format_source_message_line(
+    index: int,
+    attrs: dict[str, str],
+    content: str,
+    *,
+    content_max_len: int,
+) -> str:
+    label_parts: list[str] = []
+    for key in (
+        "message_id",
+        "sender",
+        "sender_id",
+        "group_id",
+        "group_name",
+        "location",
+        "time",
+    ):
+        value = attrs.get(key)
+        if value:
+            label_parts.append(f"{key}={value}")
+    label = " ".join(label_parts) or "message"
+    return f"[{index}] {label}: {_clip_text(content, content_max_len)}"
+
+
+def _extract_current_input_batch_source(text_xml: str, *, max_len: int) -> str:
+    """将当前批次 XML 提取为适合史官消费的源文本（与 end 工具同构）。"""
+    text = str(text_xml or "").strip()
+    if not text:
+        return ""
+    matches = list(_MESSAGE_TAG_RE.finditer(text))
+    if matches:
+        if len(matches) == 1:
+            return _clip_text(
+                decode_xml_content_text(matches[0].group("content")),
+                max_len,
+            )
+        content_max_len = max(32, max_len // max(len(matches), 1))
+        lines = [
+            _format_source_message_line(
+                index,
+                _parse_message_attrs(match.group("attrs")),
+                decode_xml_content_text(match.group("content")),
+                content_max_len=content_max_len,
+            )
+            for index, match in enumerate(matches, start=1)
+        ]
+        return _clip_text("\n".join(lines), max_len)
+    return _clip_text(text, max_len)
+
+
+def _build_historian_recent_lines(
+    recent_messages: list[dict[str, Any]] | None,
+    *,
+    current_batch_xml: str,
+    recent_k: int,
+) -> list[str]:
+    if recent_k <= 0 or not recent_messages:
+        return []
+    records = [msg for msg in recent_messages if isinstance(msg, dict)]
+    if not records:
+        return []
+    if current_batch_xml:
+        records, _ = drop_current_input_batch_if_duplicated(records, current_batch_xml)
+    lines: list[str] = []
+    for msg in records:
+        if not str(msg.get("message", "") or "").strip():
+            continue
+        lines.append(format_message_xml(msg))
+    return lines[-recent_k:]
+
+
+def _build_location(context: dict[str, Any]) -> EndSummaryLocation | None:
+    request_type = context.get("request_type")
+    if request_type == "group":
+        group_name_raw = context.get("group_name")
+        if isinstance(group_name_raw, str) and group_name_raw.strip():
+            group_name = group_name_raw.strip()
+        else:
+            group_id = context.get("group_id")
+            group_name = f"群{group_id}" if group_id is not None else "未知群聊"
+        return {"type": "group", "name": group_name}
+
+    if request_type == "private":
+        sender_name_raw = context.get("sender_name")
+        if isinstance(sender_name_raw, str) and sender_name_raw.strip():
+            sender_name = sender_name_raw.strip()
+        else:
+            sender_id = context.get("sender_id")
+            user_id = context.get("user_id")
+            sender_name = str(sender_id or user_id or "未知用户")
+        return {"type": "private", "name": sender_name}
+
+    return None
+
+
+def _clean_observations(raw: Any) -> list[str]:
+    candidates: list[str]
+    if isinstance(raw, str):
+        candidates = [raw]
+    elif isinstance(raw, list):
+        candidates = [str(item) for item in raw]
+    else:
+        return []
+
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for item in candidates:
+        stripped = item.strip()
+        if not stripped or stripped in seen:
+            continue
+        seen.add(stripped)
+        cleaned.append(normalize_project_name_spelling(stripped))
+    return cleaned
+
+
+def _clean_memo(raw: Any) -> str:
+    if not isinstance(raw, str):
+        return ""
+    stripped = raw.strip()
+    if not stripped:
+        return ""
+    return normalize_project_name_spelling(stripped)
+
+
+class SilentMemoryService:
+    """在静默群聊批次上运行只读提取智能体，写入摘要、认知队列及自定义 sink。"""
+
+    def __init__(
+        self,
+        config_getter: Callable[[], Any],
+        requester: Any,
+        *,
+        tool_manager: Any = None,
+        memory_storage: Any = None,
+        end_summaries_getter: Callable[[], Any] | None = None,
+        prompt_path: str = "res/prompts/silent_memory.xml",
+    ) -> None:
+        self._config_getter = config_getter
+        self._requester = requester
+        self._tool_manager = tool_manager
+        self._memory_storage = memory_storage
+        self._end_summaries_getter = end_summaries_getter
+        self._prompt_path = prompt_path
+        self._cached_prompt: str | None = None
+        self._sinks: list[SilentMemorySink] = []
+
+    def register_sink(self, sink: SilentMemorySink) -> None:
+        """注册自定义静默记忆输出 sink（按对象身份去重）。"""
+        if not any(existing is sink for existing in self._sinks):
+            self._sinks.append(sink)
+
+    def unregister_sink(self, sink: SilentMemorySink) -> None:
+        """移除已注册的自定义 sink。"""
+        self._sinks = [existing for existing in self._sinks if existing is not sink]
+
+    def _load_prompt(self) -> str:
+        if self._cached_prompt is None:
+            self._cached_prompt = read_text_resource(self._prompt_path)
+        return self._cached_prompt
+
+    async def _write_end_summary(
+        self,
+        memo: str,
+        *,
+        context: dict[str, Any],
+        end_summary_storage: Any,
+        end_summaries: Any,
+    ) -> None:
+        location = _build_location(context)
+        record: EndSummaryRecord | None = None
+        if isinstance(end_summary_storage, EndSummaryStorage):
+            record = await end_summary_storage.append_summary(memo, location=location)
+        elif end_summary_storage is not None:
+            append_fn = getattr(end_summary_storage, "append_summary", None)
+            if callable(append_fn):
+                try:
+                    record = await append_fn(memo, location=location)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning("[静默记忆] 写入 end_summary_storage 失败: %s", exc)
+            else:
+                logger.warning(
+                    "[静默记忆] end_summary_storage 类型异常: %s",
+                    type(end_summary_storage),
+                )
+
+        if record is None:
+            record = EndSummaryStorage.make_record(memo, location=location)
+
+        if end_summaries is not None:
+            if isinstance(end_summaries, deque):
+                end_summaries.append(record)
+            elif isinstance(end_summaries, list):
+                end_summaries.append(record)
+                del end_summaries[:-MAX_END_SUMMARIES]
+            else:
+                logger.warning(
+                    "[静默记忆] end_summaries 类型异常: %s",
+                    type(end_summaries),
+                )
+
+    async def _dispatch_sinks(
+        self,
+        result: SilentMemoryExtractionResult,
+        context: dict[str, Any],
+    ) -> None:
+        for sink in list(self._sinks):
+            try:
+                await sink(result, dict(context))
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("[静默记忆] 自定义 sink 执行失败: %s", exc)
+
+    async def process_silent_batch(
+        self,
+        *,
+        current_batch_xml: str,
+        full_question: str,
+        recent_messages: list[dict[str, Any]] | None,
+        context: dict[str, Any],
+        cognitive_service: Any,
+        end_summary_storage: Any = None,
+        end_summaries: Any = None,
+    ) -> SilentMemoryExtractionResult:
+        """处理单个被双评静默的批次，提取观察与备忘并投递至已启用的 sink。"""
+        cognitive_enabled = bool(
+            cognitive_service and getattr(cognitive_service, "enabled", False)
+        )
+        if not cognitive_enabled and not self._sinks:
+            return SilentMemoryExtractionResult(
+                observations=[],
+                memo="",
+                model_name="",
+                duration_seconds=0.0,
+                skipped=True,
+                skip_reason="no_active_memory_sink",
+            )
+
+        config = self._config_getter()
+        cfg = getattr(config, "reply_judge", None)
+        timeout_seconds = _resolve_timeout_seconds(
+            getattr(cfg, "silent_memory_timeout_seconds", _DEFAULT_TIMEOUT_SECONDS)
+        )
+        max_tool_iterations = max(
+            0,
+            safe_int(
+                getattr(
+                    cfg,
+                    "silent_memory_max_tool_iterations",
+                    _DEFAULT_MAX_TOOL_ITERATIONS,
+                ),
+                _DEFAULT_MAX_TOOL_ITERATIONS,
+            ),
+        )
+        recent_messages_limit = max(
+            0,
+            safe_int(
+                getattr(cfg, "recent_messages_limit", _DEFAULT_RECENT_MESSAGES_LIMIT),
+                _DEFAULT_RECENT_MESSAGES_LIMIT,
+            ),
+        )
+        fallback_model = getattr(config, "agent_model", None)
+        model_config = getattr(config, "silent_memory_model", None) or fallback_model
+        model_name = str(getattr(model_config, "model_name", "") or "unknown")
+        max_retries = max(
+            0,
+            safe_int(
+                getattr(config, "ai_request_max_retries", _DEFAULT_MAX_RETRIES),
+                _DEFAULT_MAX_RETRIES,
+            ),
+        )
+
+        if model_config is None or self._requester is None:
+            logger.warning("[静默记忆] 模型或 requester 不可用，跳过提取")
+            result = SilentMemoryExtractionResult(
+                observations=[],
+                memo="",
+                model_name=model_name,
+                duration_seconds=0.0,
+                error="silent_memory_model_unavailable",
+            )
+            await self._dispatch_sinks(result, context)
+            return result
+
+        effective_batch_xml = str(current_batch_xml or "").strip() or (
+            extract_current_batch_xml(full_question)
+        )
+        bot_qq = safe_int(
+            context.get("bot_qq", getattr(config, "bot_qq", 0)),
+            0,
+        )
+        resolved_end_summaries = (
+            end_summaries
+            if end_summaries is not None
+            else (
+                self._end_summaries_getter()
+                if self._end_summaries_getter is not None
+                else None
+            )
+        )
+
+        system_prompt = self._load_prompt()
+        messages = build_standalone_context_messages(
+            system_prompt=system_prompt,
+            bot_qq=bot_qq,
+            current_batch_xml=effective_batch_xml,
+            recent_messages=recent_messages,
+            recent_messages_limit=recent_messages_limit,
+            memory_storage=self._memory_storage,
+            end_summaries=resolved_end_summaries,
+        )
+        readonly_tools = collect_readonly_tools(
+            self._tool_manager,
+            READONLY_SILENT_MEMORY_TOOL_NAMES,
+        )
+
+        started = time.monotonic()
+        try:
+            submitted, _ = await run_standalone_tool_loop(
+                requester=self._requester,
+                model_config=model_config,
+                messages=messages,
+                call_type="silent_memory",
+                max_tokens=_resolve_max_tokens(model_config),
+                max_retries=max_retries,
+                timeout_seconds=timeout_seconds,
+                max_tool_iterations=max_tool_iterations,
+                readonly_tools=readonly_tools,
+                tool_manager=self._tool_manager,
+                tool_context=dict(context),
+                submit_tool=_SILENT_MEMORY_TOOL,
+                submit_tool_name=_SUBMIT_TOOL_NAME,
+            )
+            if not isinstance(submitted, dict):
+                raise ValueError("未收到有效的 submit_silent_memory 参数对象")
+            observations = _clean_observations(submitted.get("observations"))
+            memo = _clean_memo(submitted.get("memo"))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            duration = time.monotonic() - started
+            error_text = str(exc).strip() or type(exc).__name__
+            logger.warning(
+                "[静默记忆] 提取失败，已安全忽略: model=%s %.2fs err=%s",
+                model_name,
+                duration,
+                error_text,
+            )
+            result = SilentMemoryExtractionResult(
+                observations=[],
+                memo="",
+                model_name=model_name,
+                duration_seconds=duration,
+                error=error_text,
+            )
+            await self._dispatch_sinks(result, context)
+            return result
+
+        duration = time.monotonic() - started
+        enqueued_job_id: str | None = None
+        post_error: str | None = None
+
+        if memo:
+            await self._write_end_summary(
+                memo,
+                context=context,
+                end_summary_storage=end_summary_storage,
+                end_summaries=resolved_end_summaries,
+            )
+
+        if cognitive_enabled and (memo or observations):
+            max_source_len, recent_k = _resolve_historian_limits(
+                config,
+                fallback_recent_k=recent_messages_limit,
+            )
+            job_context = dict(context)
+            job_context["current_question"] = full_question or effective_batch_xml
+            source_message = _extract_current_input_batch_source(
+                effective_batch_xml,
+                max_len=max_source_len,
+            )
+            if source_message:
+                job_context["historian_source_message"] = source_message
+            recent_lines = _build_historian_recent_lines(
+                recent_messages,
+                current_batch_xml=effective_batch_xml or full_question,
+                recent_k=recent_k,
+            )
+            if recent_lines:
+                job_context["historian_recent_messages"] = recent_lines
+
+            try:
+                raw_job_id = await cognitive_service.enqueue_job(
+                    memo=memo,
+                    observations=observations,
+                    context=job_context,
+                    force=True,
+                )
+                enqueued_job_id = str(raw_job_id) if raw_job_id is not None else None
+                logger.info(
+                    "[静默记忆] 认知任务已入队: job_id=%s obs=%d has_memo=%s %.2fs",
+                    enqueued_job_id or "",
+                    len(observations),
+                    bool(memo),
+                    duration,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                post_error = str(exc).strip() or type(exc).__name__
+                logger.warning("[静默记忆] 认知任务入队失败: %s", post_error)
+        else:
+            logger.info(
+                "[静默记忆] 提取完成（无须入队）: obs=%d has_memo=%s cognitive=%s %.2fs",
+                len(observations),
+                bool(memo),
+                cognitive_enabled,
+                duration,
+            )
+
+        result = SilentMemoryExtractionResult(
+            observations=observations,
+            memo=memo,
+            model_name=model_name,
+            duration_seconds=duration,
+            enqueued_job_id=enqueued_job_id,
+            error=post_error,
+        )
+        await self._dispatch_sinks(result, context)
+        return result
+
+
+__all__ = [
+    "SilentMemoryExtractionResult",
+    "SilentMemoryService",
+    "SilentMemorySink",
+]
