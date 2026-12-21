@@ -382,3 +382,35 @@ async def test_silent_memory_propagates_cancelled_error() -> None:
 
     with pytest.raises(asyncio.CancelledError):
         await task
+
+
+@pytest.mark.asyncio
+async def test_silent_memory_routes_through_queued_llm_call_in_background_lane() -> (
+    None
+):
+    queued_calls: list[dict[str, Any]] = []
+
+    async def _fake_queued_call(**kwargs: Any) -> dict[str, Any]:
+        queued_calls.append(kwargs)
+        return _submit_response(observations=[], memo="")
+
+    service = SilentMemoryService(
+        lambda: _make_config(),
+        None,
+        queued_llm_call=_fake_queued_call,
+    )
+    cognitive_service = SimpleNamespace(enabled=True, enqueue_job=AsyncMock())
+
+    result = await service.process_silent_batch(
+        current_batch_xml=_multi_batch_xml(),
+        full_question=_multi_batch_xml(),
+        recent_messages=[],
+        context={"request_type": "group", "group_id": 12345},
+        cognitive_service=cognitive_service,
+    )
+
+    assert result.skipped is False
+    assert len(queued_calls) == 1
+    assert queued_calls[0]["call_type"] == "silent_memory"
+    assert queued_calls[0]["queue_lane"] == "background"
+    assert queued_calls[0]["skip_prefetch_tools"] is True

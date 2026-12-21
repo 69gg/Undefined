@@ -389,3 +389,63 @@ async def test_run_standalone_tool_loop_propagates_cancelled_error() -> None:
             tool_manager=None,
             tool_context={},
         )
+
+
+@pytest.mark.asyncio
+async def test_run_standalone_tool_loop_prefers_queued_llm_call() -> None:
+    submit_tool = _make_schema("submit_judge")
+    requester = _ScriptedRequester([])
+    queued_calls: list[dict[str, Any]] = []
+
+    async def _fake_queued_call(**kwargs: Any) -> dict[str, Any]:
+        queued_calls.append(kwargs)
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": "call_q",
+                                "type": "function",
+                                "function": {
+                                    "name": "submit_judge",
+                                    "arguments": '{"should_reply": false}',
+                                },
+                            }
+                        ],
+                    }
+                }
+            ]
+        }
+
+    parsed, text = await run_standalone_tool_loop(
+        requester=requester,
+        model_config=_DummyModelConfig(),
+        messages=[{"role": "user", "content": "check"}],
+        call_type="reply_judge",
+        max_tokens=256,
+        max_retries=2,
+        timeout_seconds=10.0,
+        max_tool_iterations=1,
+        readonly_tools=[],
+        tool_manager=None,
+        tool_context={},
+        submit_tool=submit_tool,
+        submit_tool_name="submit_judge",
+        queued_llm_call=_fake_queued_call,
+        queue_lane="background",
+    )
+
+    assert parsed == {"should_reply": False}
+    assert text == ""
+    assert requester.calls == []
+    assert len(queued_calls) == 1
+    call = queued_calls[0]
+    assert call["call_type"] == "reply_judge"
+    assert call["max_tokens"] == 256
+    assert call["queue_lane"] == "background"
+    assert call["skip_prefetch_tools"] is True
+    assert call["tools"] == [submit_tool]
+    assert call["transport_state"] is None

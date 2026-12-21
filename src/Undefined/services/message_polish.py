@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 import logging
 import re
 from typing import Any, Final
@@ -150,6 +150,7 @@ class MessagePolishService:
         tool_manager: Any = None,
         memory_storage: Any = None,
         end_summaries_getter: Callable[[], Any] | None = None,
+        queued_llm_call: Callable[..., Awaitable[dict[str, Any]]] | None = None,
         prompt_path: str = DEFAULT_POLISH_PROMPT_PATH,
     ) -> None:
         self._config_getter = config_getter
@@ -157,6 +158,7 @@ class MessagePolishService:
         self._tool_manager = tool_manager
         self._memory_storage = memory_storage
         self._end_summaries_getter = end_summaries_getter
+        self._queued_llm_call = queued_llm_call
         self._prompt_path = prompt_path
 
     def _load_system_prompt(self) -> str:
@@ -308,6 +310,7 @@ class MessagePolishService:
                 tool_manager=self._tool_manager,
                 tool_context=tool_context,
                 submit_tool=None,
+                queued_llm_call=self._queued_llm_call,
             )
 
             polished_text = final_text.strip()

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 import logging
 import time
@@ -135,6 +135,7 @@ class ReplyJudgeService:
         tool_manager: Any = None,
         memory_storage: Any = None,
         end_summaries_getter: Callable[[], Any] | None = None,
+        queued_llm_call: Callable[..., Awaitable[dict[str, Any]]] | None = None,
         prompt_path: str = "res/prompts/reply_judge.xml",
     ) -> None:
         self._config_getter = config_getter
@@ -142,6 +143,7 @@ class ReplyJudgeService:
         self._tool_manager = tool_manager
         self._memory_storage = memory_storage
         self._end_summaries_getter = end_summaries_getter
+        self._queued_llm_call = queued_llm_call
         self._prompt_path = prompt_path
         self._cached_prompt: str | None = None
 
@@ -164,7 +166,9 @@ class ReplyJudgeService:
     ) -> JudgeVote:
         started = time.monotonic()
         model_name = str(getattr(model_config, "model_name", "") or "unknown")
-        if model_config is None or self._requester is None:
+        if model_config is None or (
+            self._requester is None and not callable(self._queued_llm_call)
+        ):
             error = "judge_model_or_requester_unavailable"
             logger.warning(
                 "[回复双评][%s] 模型或 requester 不可用，触发 Fail-Open",
@@ -197,6 +201,7 @@ class ReplyJudgeService:
                 tool_context=dict(tool_context),
                 submit_tool=_REPLY_JUDGE_TOOL,
                 submit_tool_name=_SUBMIT_TOOL_NAME,
+                queued_llm_call=self._queued_llm_call,
             )
             if not isinstance(submitted, dict):
                 raise ValueError("未收到有效的 submit_reply_judge_decision 参数对象")

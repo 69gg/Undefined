@@ -369,3 +369,82 @@ async def test_reply_judge_propagates_cancelled_error() -> None:
 
     with pytest.raises(asyncio.CancelledError):
         await task
+
+
+@pytest.mark.asyncio
+async def test_reply_judge_paces_same_model_calls_through_queued_llm_call() -> None:
+    dispatch_times: list[float] = []
+    min_interval = 0.05
+    gate = asyncio.Lock()
+    last_dispatch: float | None = None
+
+    async def _paced_queued_call(**kwargs: Any) -> dict[str, Any]:
+        nonlocal last_dispatch
+        assert kwargs["call_type"] == "reply_judge"
+        assert kwargs["skip_prefetch_tools"] is True
+        async with gate:
+            now = asyncio.get_running_loop().time()
+            if last_dispatch is not None:
+                wait = min_interval - (now - last_dispatch)
+                if wait > 0:
+                    await asyncio.sleep(wait)
+            last_dispatch = asyncio.get_running_loop().time()
+            dispatch_times.append(last_dispatch)
+        return _tool_call_response(
+            "submit_reply_judge_decision",
+            {"should_reply": False, "confidence": "high", "reason": "ok"},
+        )
+
+    cfg = _make_config(
+        primary_model_name="shared-model",
+        secondary_model_name="shared-model",
+    )
+    service = ReplyJudgeService(
+        lambda: cfg,
+        None,
+        queued_llm_call=_paced_queued_call,
+    )
+
+    result = await service.evaluate(
+        current_batch_xml=_make_batch_xml(),
+        recent_messages=[],
+        bot_qq=10000,
+        group_id=12345,
+        group_name="测试群",
+        sender_id=20001,
+        sender_name="张三",
+    )
+
+    assert result.should_reply is False
+    assert len(dispatch_times) == 2
+    assert dispatch_times[1] - dispatch_times[0] >= min_interval * 0.8
+
+
+def test_coordinator_wires_queued_llm_call_to_standalone_services() -> None:
+    from Undefined.services.coordinator import AICoordinator
+
+    async def _submit_queued(**_kwargs: Any) -> dict[str, Any]:
+        return {}
+
+    async def _noop_request(**_kwargs: Any) -> dict[str, Any]:
+        return {}
+
+    fake_ai = SimpleNamespace(
+        _requester=SimpleNamespace(request=_noop_request),
+        tool_manager=None,
+        memory_storage=None,
+        _prompt_builder=SimpleNamespace(end_summaries=[]),
+        submit_queued_llm_call=_submit_queued,
+    )
+    coordinator = AICoordinator(
+        config=SimpleNamespace(),  # type: ignore[arg-type]
+        ai=fake_ai,
+        queue_manager=SimpleNamespace(),  # type: ignore[arg-type]
+        history_manager=SimpleNamespace(),  # type: ignore[arg-type]
+        sender=SimpleNamespace(),  # type: ignore[arg-type]
+        onebot=SimpleNamespace(),
+        scheduler=SimpleNamespace(),  # type: ignore[arg-type]
+        security=SimpleNamespace(),  # type: ignore[arg-type]
+    )
+    assert coordinator.reply_judge_service._queued_llm_call is _submit_queued
+    assert coordinator.silent_memory_service._queued_llm_call is _submit_queued

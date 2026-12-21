@@ -66,6 +66,7 @@ class AICoordinator(
                 "end_summaries",
                 None,
             ),
+            queued_llm_call=getattr(ai, "submit_queued_llm_call", None),
         )
         self.silent_memory_service = SilentMemoryService(
             lambda: self.config,
@@ -77,6 +78,7 @@ class AICoordinator(
                 "end_summaries",
                 None,
             ),
+            queued_llm_call=getattr(ai, "submit_queued_llm_call", None),
         )
         # batcher 由外部（handlers/message_flow）创建并通过 set_batcher 注入；未注入时所有消息按单条流程直送。
         self._batcher: MessageBatcher | None = None

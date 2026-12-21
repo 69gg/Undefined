@@ -19,6 +19,7 @@ from Undefined.end_summary_storage import (
     EndSummaryStorage,
     MAX_END_SUMMARIES,
 )
+from Undefined.services.queue_manager import QUEUE_LANE_BACKGROUND
 from Undefined.services.standalone_agent_runtime import (
     READONLY_SILENT_MEMORY_TOOL_NAMES,
     build_standalone_context_messages,
@@ -301,6 +302,7 @@ class SilentMemoryService:
         tool_manager: Any = None,
         memory_storage: Any = None,
         end_summaries_getter: Callable[[], Any] | None = None,
+        queued_llm_call: Callable[..., Awaitable[dict[str, Any]]] | None = None,
         prompt_path: str = "res/prompts/silent_memory.xml",
     ) -> None:
         self._config_getter = config_getter
@@ -308,6 +310,7 @@ class SilentMemoryService:
         self._tool_manager = tool_manager
         self._memory_storage = memory_storage
         self._end_summaries_getter = end_summaries_getter
+        self._queued_llm_call = queued_llm_call
         self._prompt_path = prompt_path
         self._cached_prompt: str | None = None
         self._sinks: list[SilentMemorySink] = []
@@ -440,7 +443,9 @@ class SilentMemoryService:
             ),
         )
 
-        if model_config is None or self._requester is None:
+        if model_config is None or (
+            self._requester is None and not callable(self._queued_llm_call)
+        ):
             logger.warning("[静默记忆] 模型或 requester 不可用，跳过提取")
             result = SilentMemoryExtractionResult(
                 observations=[],
@@ -500,6 +505,8 @@ class SilentMemoryService:
                 tool_context=dict(context),
                 submit_tool=_SILENT_MEMORY_TOOL,
                 submit_tool_name=_SUBMIT_TOOL_NAME,
+                queued_llm_call=self._queued_llm_call,
+                queue_lane=QUEUE_LANE_BACKGROUND,
             )
             if not isinstance(submitted, dict):
                 raise ValueError("未收到有效的 submit_silent_memory 参数对象")

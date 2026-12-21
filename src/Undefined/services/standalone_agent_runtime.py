@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Collection
+from collections.abc import Awaitable, Callable, Collection
 from copy import copy
 from dataclasses import is_dataclass, replace
 from datetime import datetime
@@ -488,6 +488,8 @@ async def run_standalone_tool_loop(
     tool_context: dict[str, Any],
     submit_tool: dict[str, Any] | None = None,
     submit_tool_name: str | None = None,
+    queued_llm_call: Callable[..., Awaitable[dict[str, Any]]] | None = None,
+    queue_lane: str | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
     """运行受控多轮只读工具循环。
 
@@ -532,24 +534,37 @@ async def run_standalone_tool_loop(
                 tools_to_send = list(readonly_tools)
                 tool_choice = "auto"
 
-            call_kwargs: dict[str, Any] = dict(request_kwargs)
-            if transport_state is not None:
-                call_kwargs["transport_state"] = transport_state
-            if tools_to_send is not None:
-                call_kwargs["tools"] = tools_to_send
-                call_kwargs["tool_choice"] = tool_choice
+            if callable(queued_llm_call):
+                result = await queued_llm_call(
+                    model_config=effective_config,
+                    messages=working_messages,
+                    tools=tools_to_send,
+                    tool_choice=tool_choice if tools_to_send is not None else "auto",
+                    call_type=call_type,
+                    max_tokens=max_tokens,
+                    transport_state=transport_state,
+                    queue_lane=queue_lane,
+                    skip_prefetch_tools=True,
+                )
+            else:
+                call_kwargs: dict[str, Any] = dict(request_kwargs)
+                if transport_state is not None:
+                    call_kwargs["transport_state"] = transport_state
+                if tools_to_send is not None:
+                    call_kwargs["tools"] = tools_to_send
+                    call_kwargs["tool_choice"] = tool_choice
 
-            result = await request_with_http_retries(
-                requester.request,
-                model_config=effective_config,
-                messages=working_messages,
-                max_tokens=max_tokens,
-                call_type=call_type,
-                max_retries=max(0, int(max_retries)),
-                log_prefix=f"[独立智能体:{call_type}]",
-                log=logger,
-                **call_kwargs,
-            )
+                result = await request_with_http_retries(
+                    requester.request,
+                    model_config=effective_config,
+                    messages=working_messages,
+                    max_tokens=max_tokens,
+                    call_type=call_type,
+                    max_retries=max(0, int(max_retries)),
+                    log_prefix=f"[独立智能体:{call_type}]",
+                    log=logger,
+                    **call_kwargs,
+                )
 
             if not isinstance(result, dict):
                 raise ValueError(f"{call_type} 模型响应类型非法")

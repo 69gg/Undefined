@@ -341,3 +341,31 @@ async def test_polish_propagates_cancelled_error() -> None:
 
     with pytest.raises(asyncio.CancelledError):
         await service.polish("正常文本消息", context={"request_type": "group"})
+
+
+@pytest.mark.asyncio
+async def test_polish_routes_through_queued_llm_call() -> None:
+    queued_calls: list[dict[str, Any]] = []
+    requester = SimpleNamespace(request=AsyncMock())
+
+    async def _fake_queued_call(**kwargs: Any) -> dict[str, Any]:
+        queued_calls.append(kwargs)
+        return _make_response("已通过队列润色")
+
+    service = MessagePolishService(
+        lambda: _make_config(),
+        requester,
+        queued_llm_call=_fake_queued_call,
+    )
+
+    result = await service.polish(
+        "您好，已完成。",
+        context={"request_type": "group", "group_id": 10001},
+    )
+
+    assert result == "已通过队列润色"
+    requester.request.assert_not_awaited()
+    assert len(queued_calls) == 1
+    assert queued_calls[0]["call_type"] == "message_polish"
+    assert queued_calls[0]["skip_prefetch_tools"] is True
+    assert queued_calls[0]["queue_lane"] is None
