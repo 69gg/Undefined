@@ -182,7 +182,6 @@
       仅当需要确认对方最新昵称（如群名片）、或需要核实是否已记录本人明确的表达偏好（例如对方要求英文回复或特定称呼偏好）时，才按需进行小范围只读查询。
     </principle>
     <available_readonly_tools>
-      cognitive.get_profile、cognitive.search_events、cognitive.search_profiles、
       memory.list、group.get_member_info、messages.get_recent_messages
     </available_readonly_tools>
     <hard_boundary priority="P0">

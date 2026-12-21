@@ -43,7 +43,7 @@ _PROTECTED_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
 )
 
 _URL_CANDIDATE_RE: Final[re.Pattern[str]] = re.compile(
-    r"https?://[^\s<>\"'，。！？；：、\]】]+"
+    r"https?://[^\s<>\"'，。！？；：、\]】⟦⟧]+"
 )
 _URL_TRAILING_PUNCT: Final[str] = ".,;:!?"
 
@@ -122,6 +122,8 @@ def _is_structured_json_payload(text: str) -> bool:
         return False
     try:
         parsed = json.loads(stripped)
+    except RecursionError:
+        return True
     except (ValueError, TypeError):
         return False
     return isinstance(parsed, (dict, list))
@@ -308,57 +310,61 @@ class MessagePolishService:
         if not str(draft or "").strip():
             return draft
 
-        protected, tokens = protect_special_segments(draft)
-        if not has_polishable_prose(protected, tokens):
-            return draft
-        # 按源文本实际出现顺序记录占位符序列（不依赖分配编号大小）
-        expected_sequence = _TOKEN_RE.findall(protected)
-
         resolved_channel = (channel or infer_polish_channel(context)).strip() or (
             "qq_group"
         )
-        ctx = dict(context) if isinstance(context, dict) else {}
-
-        polish_cfg = getattr(cfg_root, "message_polish", None)
-        timeout_seconds = float(getattr(polish_cfg, "timeout_seconds", 30.0) or 30.0)
-        max_tool_iterations = int(
-            getattr(polish_cfg, "max_tool_iterations", 2)
-            if polish_cfg is not None
-            else 2
-        )
-        recent_messages_limit = int(
-            getattr(polish_cfg, "recent_messages_limit", 8)
-            if polish_cfg is not None
-            else 8
-        )
-        model_config = getattr(cfg_root, "message_polish_model", None) or getattr(
-            cfg_root, "chat_model", None
-        )
-        if model_config is None:
-            logger.warning("[消息润色] 未找到可用模型配置，回退原文")
-            return draft
-
-        max_retries = max(0, int(getattr(cfg_root, "ai_request_max_retries", 0) or 0))
-        max_tokens = max(
-            256,
-            min(int(getattr(model_config, "max_tokens", 2048) or 2048), 4096),
-        )
-        bot_qq = int(getattr(cfg_root, "bot_qq", 0) or 0)
-
-        current_batch_xml = self._resolve_current_batch_xml(ctx)
-        recent_messages = self._resolve_recent_messages(ctx, recent_messages_limit)
-        end_summaries = (
-            self._end_summaries_getter()
-            if callable(self._end_summaries_getter)
-            else ctx.get("end_summaries")
-        )
-        memory_storage = (
-            self._memory_storage
-            if self._memory_storage is not None
-            else ctx.get("memory_storage")
-        )
-
         try:
+            protected, tokens = protect_special_segments(draft)
+            if not has_polishable_prose(protected, tokens):
+                return draft
+            # 按源文本实际出现顺序记录占位符序列（不依赖分配编号大小）
+            expected_sequence = _TOKEN_RE.findall(protected)
+
+            ctx = dict(context) if isinstance(context, dict) else {}
+
+            polish_cfg = getattr(cfg_root, "message_polish", None)
+            timeout_seconds = float(
+                getattr(polish_cfg, "timeout_seconds", 30.0) or 30.0
+            )
+            max_tool_iterations = int(
+                getattr(polish_cfg, "max_tool_iterations", 2)
+                if polish_cfg is not None
+                else 2
+            )
+            recent_messages_limit = int(
+                getattr(polish_cfg, "recent_messages_limit", 8)
+                if polish_cfg is not None
+                else 8
+            )
+            model_config = getattr(cfg_root, "message_polish_model", None) or getattr(
+                cfg_root, "chat_model", None
+            )
+            if model_config is None:
+                logger.warning("[消息润色] 未找到可用模型配置，回退原文")
+                return draft
+
+            max_retries = max(
+                0, int(getattr(cfg_root, "ai_request_max_retries", 0) or 0)
+            )
+            max_tokens = max(
+                256,
+                min(int(getattr(model_config, "max_tokens", 2048) or 2048), 4096),
+            )
+            bot_qq = int(getattr(cfg_root, "bot_qq", 0) or 0)
+
+            current_batch_xml = self._resolve_current_batch_xml(ctx)
+            recent_messages = self._resolve_recent_messages(ctx, recent_messages_limit)
+            end_summaries = (
+                self._end_summaries_getter()
+                if callable(self._end_summaries_getter)
+                else ctx.get("end_summaries")
+            )
+            memory_storage = (
+                self._memory_storage
+                if self._memory_storage is not None
+                else ctx.get("memory_storage")
+            )
+
             system_prompt = self._load_system_prompt()
             user_content = _build_polish_user_content(
                 current_batch_xml=current_batch_xml,
@@ -380,6 +386,7 @@ class MessagePolishService:
             )
             tool_context = dict(ctx)
             tool_context.pop("polish_message_callback", None)
+            tool_context.pop("cognitive_service", None)
 
             _, final_text = await run_standalone_tool_loop(
                 requester=self._requester,

@@ -600,3 +600,270 @@ async def test_run_standalone_tool_loop_rejects_tool_call_on_final_round() -> No
             tool_context={},
         )
     assert manager.calls == []
+
+
+@pytest.mark.asyncio
+async def test_run_standalone_tool_loop_scopes_group_member_tools() -> None:
+    seen_onebot_calls: list[tuple[str, int]] = []
+    proxy_errors: list[str] = []
+
+    class _FakeOneBot:
+        async def get_group_member_info(
+            self, group_id: int, user_id: int, no_cache: bool = False
+        ) -> dict[str, Any]:
+            seen_onebot_calls.append(("info", group_id))
+            return {"user_id": user_id, "nickname": "ok", "no_cache": no_cache}
+
+        async def get_group_member_list(self, group_id: int) -> list[dict[str, Any]]:
+            seen_onebot_calls.append(("list", group_id))
+            return []
+
+    class _MemberToolManager:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, dict[str, Any]]] = []
+
+        def get_openai_tools(self) -> list[dict[str, Any]]:
+            return [
+                _make_schema("group.get_member_info"),
+                _make_schema("group.find_member"),
+            ]
+
+        async def execute_tool(
+            self, name: str, args: dict[str, Any], context: dict[str, Any]
+        ) -> str:
+            self.calls.append((name, args))
+            client = context["onebot_client"]
+            try:
+                await client.get_group_member_info(99999, 1)
+            except PermissionError:
+                proxy_errors.append("blocked_cross_group_proxy")
+            if name == "group.get_member_info":
+                await client.get_group_member_info(context["group_id"], 1)
+            else:
+                await client.get_group_member_list(context["group_id"])
+            return "ok"
+
+    manager = _MemberToolManager()
+    requester = _ScriptedRequester(
+        [
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [
+                                {
+                                    "id": "call_cross_info",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "group.get_member_info",
+                                        "arguments": '{"group_id": 99999, "user_id": 1}',
+                                    },
+                                },
+                                {
+                                    "id": "call_cross_find",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "group.find_member",
+                                        "arguments": '{"group_id": 88888, "nickname": "a"}',
+                                    },
+                                },
+                                {
+                                    "id": "call_same_info",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "group.get_member_info",
+                                        "arguments": '{"user_id": 1}',
+                                    },
+                                },
+                                {
+                                    "id": "call_same_find",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "group.find_member",
+                                        "arguments": '{"group_id": 100, "nickname": "a"}',
+                                    },
+                                },
+                            ],
+                        }
+                    }
+                ]
+            },
+            {"choices": [{"message": {"role": "assistant", "content": "done"}}]},
+        ]
+    )
+
+    _, text = await run_standalone_tool_loop(
+        requester=requester,
+        model_config=_DummyModelConfig(),
+        messages=[{"role": "user", "content": "check"}],
+        call_type="message_polish",
+        max_tokens=200,
+        max_retries=0,
+        timeout_seconds=10.0,
+        max_tool_iterations=1,
+        readonly_tools=manager.get_openai_tools(),
+        tool_manager=manager,
+        tool_context={
+            "request_type": "group",
+            "group_id": 100,
+            "onebot_client": _FakeOneBot(),
+        },
+    )
+    assert text == "done"
+    assert [c[0] for c in manager.calls] == [
+        "group.get_member_info",
+        "group.find_member",
+    ]
+    assert seen_onebot_calls == [("info", 100), ("list", 100)]
+    assert proxy_errors == ["blocked_cross_group_proxy", "blocked_cross_group_proxy"]
+
+    # 私聊上下文下必须拒绝群成员查询
+    private_manager = _MemberToolManager()
+    private_requester = _ScriptedRequester(
+        [
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [
+                                {
+                                    "id": "call_priv",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "group.get_member_info",
+                                        "arguments": '{"group_id": 100, "user_id": 1}',
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                ]
+            },
+            {"choices": [{"message": {"role": "assistant", "content": "done"}}]},
+        ]
+    )
+    await run_standalone_tool_loop(
+        requester=private_requester,
+        model_config=_DummyModelConfig(),
+        messages=[{"role": "user", "content": "check"}],
+        call_type="message_polish",
+        max_tokens=200,
+        max_retries=0,
+        timeout_seconds=10.0,
+        max_tool_iterations=1,
+        readonly_tools=private_manager.get_openai_tools(),
+        tool_manager=private_manager,
+        tool_context={
+            "request_type": "private",
+            "user_id": 123,
+            "onebot_client": _FakeOneBot(),
+        },
+    )
+    assert private_manager.calls == []
+
+
+@pytest.mark.asyncio
+async def test_run_standalone_tool_loop_restricts_forward_msg_to_registered_uid() -> (
+    None
+):
+    @dataclass
+    class _FakeRecord:
+        media_type: str
+        source_ref: str
+
+    class _FakeRegistry:
+        def __init__(self) -> None:
+            self._data: dict[tuple[str, str], _FakeRecord] = {
+                ("forward_ok", "group:100"): _FakeRecord("forward", "raw_100"),
+                ("forward_other", "group:999"): _FakeRecord("forward", "raw_999"),
+            }
+
+        def resolve(self, uid: str, scope_key: str) -> _FakeRecord | None:
+            return self._data.get((uid, scope_key))
+
+    executed_refs: list[tuple[str, str | None]] = []
+
+    class _ForwardToolManager:
+        def get_openai_tools(self) -> list[dict[str, Any]]:
+            return [_make_schema("messages.get_forward_msg")]
+
+        async def execute_tool(
+            self, _name: str, args: dict[str, Any], context: dict[str, Any]
+        ) -> str:
+            get_scope = context["get_scope_from_context"]
+            executed_refs.append((str(args.get("message_id")), get_scope(context)))
+            return "forward-content"
+
+    requester = _ScriptedRequester(
+        [
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [
+                                {
+                                    "id": "call_raw",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "messages.get_forward_msg",
+                                        "arguments": '{"message_id": "raw_999"}',
+                                    },
+                                },
+                                {
+                                    "id": "call_unreg",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "messages.get_forward_msg",
+                                        "arguments": '{"message_id": "forward_missing"}',
+                                    },
+                                },
+                                {
+                                    "id": "call_cross",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "messages.get_forward_msg",
+                                        "arguments": '{"message_id": "forward_other"}',
+                                    },
+                                },
+                                {
+                                    "id": "call_ok",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "messages.get_forward_msg",
+                                        "arguments": '{"message_id": "forward_ok"}',
+                                    },
+                                },
+                            ],
+                        }
+                    }
+                ]
+            },
+            {"choices": [{"message": {"role": "assistant", "content": "done"}}]},
+        ]
+    )
+
+    _, text = await run_standalone_tool_loop(
+        requester=requester,
+        model_config=_DummyModelConfig(),
+        messages=[{"role": "user", "content": "check"}],
+        call_type="reply_judge",
+        max_tokens=200,
+        max_retries=0,
+        timeout_seconds=10.0,
+        max_tool_iterations=1,
+        readonly_tools=[_make_schema("messages.get_forward_msg")],
+        tool_manager=_ForwardToolManager(),
+        tool_context={
+            "request_type": "group",
+            "group_id": 100,
+            "attachment_registry": _FakeRegistry(),
+        },
+    )
+    assert text == "done"
+    assert executed_refs == [("forward_ok", "group:100")]

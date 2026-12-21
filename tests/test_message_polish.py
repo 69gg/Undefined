@@ -431,3 +431,124 @@ async def test_polish_routes_through_queued_llm_call() -> None:
     assert queued_calls[0]["call_type"] == "message_polish"
     assert queued_calls[0]["skip_prefetch_tools"] is True
     assert queued_calls[0]["queue_lane"] is None
+
+
+def test_protect_url_stops_before_adjacent_inline_code_placeholder() -> None:
+    draft = (
+        "见 https://en.wikipedia.org/wiki/Python_(programming_language)`code`"
+        " 和 https://example.com/a`tag`"
+    )
+    protected, tokens = protect_special_segments(draft)
+    assert len(tokens) == 4
+    values = set(tokens.values())
+    assert "`code`" in values
+    assert "`tag`" in values
+    assert "https://en.wikipedia.org/wiki/Python_(programming_language)" in values
+    assert "https://example.com/a" in values
+    assert not any("⟦U_KEEP_" in val for val in values)
+    assert restore_special_segments(protected, tokens) == draft
+
+
+@pytest.mark.asyncio
+async def test_polish_deeply_nested_json_returns_draft_without_calling_model() -> None:
+    deep_json = "[" * 2000 + "]" * 2000
+    protected, tokens = protect_special_segments(deep_json)
+    assert has_polishable_prose(protected, tokens) is False
+
+    requester = SimpleNamespace(request=AsyncMock())
+    service = MessagePolishService(lambda: _make_config(enabled=True), requester)
+    result = await service.polish(deep_json, context={"request_type": "group"})
+
+    assert result == deep_json
+    requester.request.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_polish_excludes_cognitive_tools_and_strips_cognitive_service() -> None:
+    from Undefined.services.standalone_agent_runtime import READONLY_POLISH_TOOL_NAMES
+
+    assert not any(name.startswith("cognitive.") for name in READONLY_POLISH_TOOL_NAMES)
+
+    captured_tool_names: list[str] = []
+    captured_contexts: list[dict[str, Any]] = []
+    tool_schemas = [
+        {
+            "type": "function",
+            "function": {
+                "name": "cognitive.search_events",
+                "description": "search events",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "cognitive.get_profile",
+                "description": "get profile",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "cognitive.search_profiles",
+                "description": "search profiles",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "memory.list",
+                "description": "list memory",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        },
+    ]
+
+    async def _fake_execute_tool(
+        _name: str, _args: dict[str, Any], context: dict[str, Any]
+    ) -> str:
+        captured_contexts.append(dict(context))
+        return "ok"
+
+    tool_manager = SimpleNamespace(
+        get_openai_tools=lambda: tool_schemas,
+        execute_tool=AsyncMock(side_effect=_fake_execute_tool),
+    )
+
+    async def _fake_request(**kwargs: Any) -> dict[str, Any]:
+        tools = kwargs.get("tools") or []
+        if not captured_tool_names:
+            captured_tool_names.extend(t["function"]["name"] for t in tools)
+            return _make_response(
+                "",
+                tool_calls=[
+                    {
+                        "id": "c1",
+                        "type": "function",
+                        "function": {"name": "memory.list", "arguments": "{}"},
+                    }
+                ],
+            )
+        return _make_response("已润色")
+
+    requester = SimpleNamespace(request=AsyncMock(side_effect=_fake_request))
+    service = MessagePolishService(
+        lambda: _make_config(max_tool_iterations=2),
+        requester,
+        tool_manager=tool_manager,
+    )
+    result = await service.polish(
+        "这是一句需要润色的普通回复。",
+        context={
+            "request_type": "group",
+            "group_id": 10001,
+            "cognitive_service": object(),
+        },
+    )
+
+    assert result == "已润色"
+    assert captured_tool_names == ["memory.list"]
+    assert len(captured_contexts) == 1
+    assert "cognitive_service" not in captured_contexts[0]

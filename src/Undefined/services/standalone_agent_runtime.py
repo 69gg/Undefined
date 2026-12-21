@@ -19,6 +19,7 @@ from Undefined.ai.transports import (
     copy_transport_message_metadata,
     get_api_mode,
 )
+from Undefined.attachments.segments import build_attachment_scope, scope_from_context
 from Undefined.context import RequestContext
 from Undefined.utils.tool_calls import (
     extract_required_tool_call_arguments,
@@ -65,9 +66,6 @@ READONLY_SILENT_MEMORY_TOOL_NAMES: Final[frozenset[str]] = frozenset(
 
 READONLY_POLISH_TOOL_NAMES: Final[frozenset[str]] = frozenset(
     {
-        "cognitive.get_profile",
-        "cognitive.search_events",
-        "cognitive.search_profiles",
         "memory.list",
         "group.get_member_info",
         "messages.get_recent_messages",
@@ -423,6 +421,13 @@ _HISTORY_SCOPED_TOOL_NAMES: Final[frozenset[str]] = frozenset(
     }
 )
 
+_GROUP_SCOPED_TOOL_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "group.get_member_info",
+        "group.find_member",
+    }
+)
+
 
 def _resolve_authorized_history_scope(
     tool_context: dict[str, Any],
@@ -513,6 +518,73 @@ class _ScopedHistoryManagerProxy:
         return self._target.get_recent(
             self._expected_chat_id, self._expected_type, start, end
         )
+
+
+class _ScopedOneBotClientProxy:
+    """仅允许查询授权群聊成员信息的 OneBot 客户端轻量代理。"""
+
+    def __init__(self, target: Any, *, expected_group_id: str) -> None:
+        self._target = target
+        self._expected_group_id = expected_group_id
+
+    def _check_group_scope(self, group_id: Any) -> None:
+        if str(group_id).strip() != self._expected_group_id:
+            raise PermissionError(
+                f"拒绝跨群成员查询: group_id={group_id!r} "
+                f"expected={self._expected_group_id!r}"
+            )
+
+    async def get_group_member_info(
+        self,
+        group_id: Any,
+        user_id: Any,
+        no_cache: bool = False,
+    ) -> Any:
+        self._check_group_scope(group_id)
+        return await self._target.get_group_member_info(group_id, user_id, no_cache)
+
+    async def get_group_member_list(self, group_id: Any) -> Any:
+        self._check_group_scope(group_id)
+        return await self._target.get_group_member_list(group_id)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._target, name)
+
+
+def _resolve_authorized_attachment_scope(
+    exec_context: dict[str, Any],
+) -> str | None:
+    """解析当前独立智能体被授权的附件/合并转发作用域键。"""
+    ctx = RequestContext.current()
+    if ctx is not None:
+        return build_attachment_scope(
+            group_id=ctx.group_id,
+            user_id=ctx.user_id if ctx.user_id is not None else ctx.sender_id,
+            request_type=ctx.request_type,
+            webui_session=bool(
+                ctx.metadata.get("webui_session", False)
+                or exec_context.get("webui_session", False)
+            ),
+            logical_identity=ctx.logical_identity,
+            logical_conversation_id=(
+                str(
+                    ctx.metadata.get("logical_conversation_id")
+                    or exec_context.get("logical_conversation_id")
+                    or ""
+                ).strip()
+                or None
+            ),
+        )
+
+    get_scope = exec_context.get("get_scope_from_context")
+    if callable(get_scope):
+        try:
+            resolved = get_scope(exec_context)
+            if resolved:
+                return str(resolved).strip() or None
+        except Exception:
+            logger.debug("[独立智能体] 从上下文解析附件作用域失败", exc_info=True)
+    return scope_from_context(exec_context)
 
 
 def _bind_history_scope(
@@ -628,6 +700,90 @@ async def _execute_readonly_tool_call(
             expected_type=expected_type,
             expected_chat_id=expected_chat_id,
         )
+    elif internal_name in _GROUP_SCOPED_TOOL_NAMES:
+        scope = _resolve_authorized_history_scope(exec_context)
+        if scope is None or scope[0] != "group" or not scope[1]:
+            return {
+                "role": "tool",
+                "tool_call_id": call_id,
+                "name": api_name,
+                "content": "错误：当前会话不是已授权的群聊，拒绝查询群成员信息。",
+            }
+        expected_group_id = scope[1]
+        raw_group_id = parsed_args.get("group_id")
+        if (
+            raw_group_id is not None
+            and str(raw_group_id).strip() != ""
+            and str(raw_group_id).strip() != expected_group_id
+        ):
+            logger.warning(
+                "[独立智能体][%s] 拒绝跨群成员查询: tool=%s req_group=%r expected=%s",
+                call_type,
+                internal_name,
+                raw_group_id,
+                expected_group_id,
+            )
+            return {
+                "role": "tool",
+                "tool_call_id": call_id,
+                "name": api_name,
+                "content": "错误：仅允许查询当前授权群聊的成员信息。",
+            }
+        exec_context["group_id"] = (
+            int(expected_group_id) if expected_group_id.isdigit() else expected_group_id
+        )
+        original_onebot = exec_context.get("onebot_client")
+        if original_onebot is not None:
+            exec_context["onebot_client"] = _ScopedOneBotClientProxy(
+                original_onebot,
+                expected_group_id=expected_group_id,
+            )
+    elif internal_name == "messages.get_forward_msg":
+        ref = str(parsed_args.get("message_id") or parsed_args.get("uid") or "").strip()
+        if not ref.startswith("forward_"):
+            logger.warning(
+                "[独立智能体][%s] 拒绝未登记原始合并转发引用: ref=%r",
+                call_type,
+                ref,
+            )
+            return {
+                "role": "tool",
+                "tool_call_id": call_id,
+                "name": api_name,
+                "content": (
+                    "错误：独立智能体仅允许读取当前会话已登记的合并转发 UID（forward_...），"
+                    "拒绝使用未登记的原始转发引用。"
+                ),
+            }
+        scope_key = _resolve_authorized_attachment_scope(exec_context)
+        registry = exec_context.get("attachment_registry")
+        resolve_fn = getattr(registry, "resolve", None)
+        if not scope_key or not callable(resolve_fn):
+            return {
+                "role": "tool",
+                "tool_call_id": call_id,
+                "name": api_name,
+                "content": "错误：当前会话合并转发作用域或附件注册表不可用，拒绝读取。",
+            }
+        record = resolve_fn(ref, scope_key)
+        if (
+            record is None
+            or getattr(record, "media_type", "") != "forward"
+            or not str(getattr(record, "source_ref", "") or "").strip()
+        ):
+            logger.warning(
+                "[独立智能体][%s] 拒绝未授权合并转发 UID: ref=%r scope=%r",
+                call_type,
+                ref,
+                scope_key,
+            )
+            return {
+                "role": "tool",
+                "tool_call_id": call_id,
+                "name": api_name,
+                "content": "错误：合并转发 UID 不可用或不属于当前授权会话。",
+            }
+        exec_context["get_scope_from_context"] = lambda _ctx, _s=scope_key: _s
 
     if tool_manager is None or not callable(
         getattr(tool_manager, "execute_tool", None)

@@ -828,7 +828,7 @@ document_instruction = "passage: "
 
 - **覆盖范围**：所有 AI 生成的外发消息（`send_message`、`send_private_message`、`ask_loop` 回退与最终纯文本输出）；**不含**斜杠命令、关键词回复、复读与自动提取管线。
 - **锚点保护机制**：润色前将代码块、行内代码、链接、CQ 码与附件标签替换为受保护占位符（`⟦U_KEEP_*⟧`），润色后校验原样保留，防止破坏事实、格式与资源引用。
-- **共用运行时与只读工具**：共用 `src/Undefined/services/standalone_agent_runtime.py`（`READONLY_POLISH_TOOL_NAMES`，共 6 个只读工具：`cognitive.get_profile`、`cognitive.search_events`、`cognitive.search_profiles`、`memory.list`、`group.get_member_info`、`messages.get_recent_messages`）。
+- **共用运行时与只读工具**：共用 `src/Undefined/services/standalone_agent_runtime.py`（`READONLY_POLISH_TOOL_NAMES`，共 3 个只读工具：`memory.list`、`group.get_member_info`、`messages.get_recent_messages`）。
 - **热更新**：`[message_polish]` 全部字段支持热更新，无需重启（经 `apply_runtime_config` 刷新）。
 
 ---

@@ -828,7 +828,7 @@ Per-task `enabled=false` differs from the master switch: it immediately removes 
 
 - **Coverage**: Applies to all AI-generated outbound messages (`send_message`, `send_private_message`, `ask_loop` fallback, and final plain-text outputs). Does **not** touch slash commands, keyword replies, repeats, or auto-extraction pipelines.
 - **Anchor protection**: Code blocks, inline code, links, CQ codes, and attachment tags are replaced with protected placeholders (`⟦U_KEEP_*⟧`) during polishing and verified verbatim before sending, preventing factual or structural corruption.
-- **Shared runtime & read-only tools**: Shares `src/Undefined/services/standalone_agent_runtime.py` (`READONLY_POLISH_TOOL_NAMES`, 6 read-only tools: `cognitive.get_profile`, `cognitive.search_events`, `cognitive.search_profiles`, `memory.list`, `group.get_member_info`, and `messages.get_recent_messages`).
+- **Shared runtime & read-only tools**: Shares `src/Undefined/services/standalone_agent_runtime.py` (`READONLY_POLISH_TOOL_NAMES`, 3 read-only tools: `memory.list`, `group.get_member_info`, and `messages.get_recent_messages`).
 - **Hot reload**: All `[message_polish]` fields hot-apply without restarting (via `apply_runtime_config`).
 
 ---
