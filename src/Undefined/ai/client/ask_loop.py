@@ -416,6 +416,21 @@ class ClientAskLoopMixin(ClientQueueMixin):
                 CommandCatalog(command_registry, runtime_config),
             )
         tool_context.setdefault("current_question", question)
+        polish_outbound = getattr(self, "polish_outbound_message", None)
+        if callable(polish_outbound):
+            tool_context.setdefault("polish_message_callback", polish_outbound)
+        if recent_messages_snapshot is not None:
+            tool_context.setdefault(
+                "recent_messages_snapshot", recent_messages_snapshot
+            )
+        if not str(tool_context.get("current_input_batch_xml") or "").strip():
+            from Undefined.services.standalone_agent_runtime import (  # noqa: PLC0415
+                extract_current_batch_xml,
+            )
+
+            tool_context["current_input_batch_xml"] = extract_current_batch_xml(
+                question
+            )
         message_ids = tool_context.get("message_ids")
         if not isinstance(message_ids, list):
             message_ids = []
@@ -644,6 +659,22 @@ class ClientAskLoopMixin(ClientQueueMixin):
                 # 无 tool_calls 与有 tool_calls 走不同分支
                 if not tool_calls:
                     if conversation_ended:
+                        if content.strip():
+                            polish_fn = tool_context.get("polish_message_callback")
+                            if callable(polish_fn):
+                                try:
+                                    polished = await polish_fn(
+                                        content, context=tool_context
+                                    )
+                                    if isinstance(polished, str) and polished:
+                                        content = polished
+                                except asyncio.CancelledError:
+                                    raise
+                                except Exception as exc:
+                                    logger.warning(
+                                        "[AI回复] 最终文本润色失败，回退原文: %s",
+                                        exc,
+                                    )
                         await emit_webchat_stage("finalizing")
                         logger.info(
                             "[AI回复] 会话结束，返回最终内容: length=%s",
@@ -664,6 +695,22 @@ class ClientAskLoopMixin(ClientQueueMixin):
                             len(content),
                         )
                         fallback_content = last_missing_tool_call_content
+                        if fallback_content:
+                            polish_fn = tool_context.get("polish_message_callback")
+                            if callable(polish_fn):
+                                try:
+                                    polished = await polish_fn(
+                                        fallback_content, context=tool_context
+                                    )
+                                    if isinstance(polished, str) and polished:
+                                        fallback_content = polished
+                                except asyncio.CancelledError:
+                                    raise
+                                except Exception as exc:
+                                    logger.warning(
+                                        "[AI回复] fallback 文本润色失败，回退原文: %s",
+                                        exc,
+                                    )
                         if fallback_content and send_message_callback is not None:
                             try:
                                 await emit_webchat_stage("sending_message")

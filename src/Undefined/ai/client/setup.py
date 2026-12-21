@@ -345,6 +345,17 @@ class ClientSetupMixin:
             config_getter=self._get_runtime_config,
         )
         self._rebuild_summary_service()
+        from Undefined.services.message_polish import (  # noqa: PLC0415
+            MessagePolishService,
+        )
+
+        self._message_polish_service = MessagePolishService(
+            self._get_runtime_config,
+            self._requester,
+            tool_manager=self.tool_manager,
+            memory_storage=self.memory_storage,
+            end_summaries_getter=lambda: self._prompt_builder.end_summaries,
+        )
 
         async def init_mcp_async() -> None:
             try:
@@ -990,6 +1001,20 @@ class ClientSetupMixin:
     ) -> None:
         """保存一条多模态分析 Q&A 到历史记录并持久化到磁盘。"""
         await self._multimodal.save_history(media_key, question, answer)
+
+    async def polish_outbound_message(
+        self,
+        message: str,
+        *,
+        context: dict[str, Any] | None = None,
+        channel: str | None = None,
+    ) -> str:
+        """按人格与频道排版规则润色外发消息；跳过 __init__ 的测试 stub 安全回退原文。"""
+        service = getattr(self, "_message_polish_service", None)
+        if service is None:
+            return message
+        result: str = await service.polish(message, channel=channel, context=context)
+        return result
 
     async def summarize_chat(self, messages: str, context: str = "") -> str:
         return await self._summary_service.summarize_chat(messages, context)

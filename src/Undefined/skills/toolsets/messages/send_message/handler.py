@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any, Dict
 import logging
 
@@ -83,6 +84,20 @@ async def execute(args: Dict[str, Any], context: Dict[str, Any]) -> str:
         session_send = context.get("session_send_callback")
         if not callable(session_send):
             return "发送失败：当前逻辑会话不可用"
+        polish_cb = context.get("polish_message_callback")
+        if callable(polish_cb):
+            try:
+                polished = await polish_cb(message, context=context, channel="logical")
+                if isinstance(polished, str) and polished:
+                    message = polished
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning(
+                    "[逻辑会话] 消息润色回调失败，回退原文: request_id=%s err=%s",
+                    request_id,
+                    exc,
+                )
         try:
             await session_send(message)
         except Exception as exc:
@@ -90,28 +105,6 @@ async def execute(args: Dict[str, Any], context: Dict[str, Any]) -> str:
             return "发送失败：当前逻辑会话输出失败"
         mark_message_sent(context)
         return "消息已排队"
-
-    attachment_registry = context.get("attachment_registry")
-    scope_key = scope_from_context(context)
-    try:
-        rendered = await render_message_with_pic_placeholders(
-            message,
-            registry=attachment_registry,
-            scope_key=scope_key,
-            strict=True,
-        )
-    except Exception as exc:
-        logger.warning(
-            "[发送消息] 图片内嵌渲染失败: request_id=%s err=%s", request_id, exc
-        )
-        return f"发送失败：{exc}"
-    message = rendered.delivery_text
-    history_message = rendered.history_text
-    history_attachments = list(rendered.attachments)
-    has_delivery_message = bool(message.strip())
-    pending_file_count = len(rendered.pending_file_sends)
-    if not has_delivery_message and pending_file_count == 0:
-        return "消息内容不能为空"
 
     runtime_config = context.get("runtime_config")
 
@@ -146,6 +139,55 @@ async def execute(args: Dict[str, Any], context: Dict[str, Any]) -> str:
             target_id
         ):
             return private_access_error(runtime_config, target_id)
+
+    polish_cb = context.get("polish_message_callback")
+    if callable(polish_cb):
+        polish_channel = (
+            "wechat"
+            if target.channel == "wechat"
+            else ("qq_group" if target_type == "group" else "qq_private")
+        )
+        if (
+            context.get("webui_session")
+            and target.channel != "wechat"
+            and target_type == "private"
+            and _is_current_private_target(context, target_id)
+        ):
+            polish_channel = "webui"
+        try:
+            polished = await polish_cb(message, context=context, channel=polish_channel)
+            if isinstance(polished, str) and polished:
+                message = polished
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(
+                "[发送消息] 消息润色回调失败，回退原文: request_id=%s err=%s",
+                request_id,
+                exc,
+            )
+
+    attachment_registry = context.get("attachment_registry")
+    scope_key = scope_from_context(context)
+    try:
+        rendered = await render_message_with_pic_placeholders(
+            message,
+            registry=attachment_registry,
+            scope_key=scope_key,
+            strict=True,
+        )
+    except Exception as exc:
+        logger.warning(
+            "[发送消息] 图片内嵌渲染失败: request_id=%s err=%s", request_id, exc
+        )
+        return f"发送失败：{exc}"
+    message = rendered.delivery_text
+    history_message = rendered.history_text
+    history_attachments = list(rendered.attachments)
+    has_delivery_message = bool(message.strip())
+    pending_file_count = len(rendered.pending_file_sends)
+    if not has_delivery_message and pending_file_count == 0:
+        return "消息内容不能为空"
 
     if sender:
         try:
