@@ -1,4 +1,9 @@
-"""独立智能体提示词契约测试（reply_judge / silent_memory / message_polish）。"""
+"""独立智能体提示词结构契约测试（reply_judge / silent_memory / message_polish）。
+
+遵循 ``tests/test_prompt_structure.py`` 与 ``tests/test_source_assertion_budget.py`` 约定：
+断言解析提取后的结构（顶层小节、标签配对、回归案例 ID、工具/通道契约标识），
+而非对原文做脆弱的子串包含检测。
+"""
 
 from __future__ import annotations
 
@@ -11,78 +16,121 @@ import pytest
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parent.parent
 PROMPTS_DIR: Final[Path] = REPO_ROOT / "res" / "prompts"
 
-#: 与 tests/test_prompt_structure.py 保持一致的禁用文本工具协议标记。
-FORBIDDEN_TOOL_PROTOCOL_MARKERS: Final[tuple[str, ...]] = (
-    '{"tool"',
-    "<tool name=",
-    "<tool_execution>",
-    "<function_calls>",
-    "<invoke name=",
-    "<function=",
-    "<parameter=",
-    " params=",
-    " parameters=",
-)
+REPLY_JUDGE_PROMPT: Final[Path] = PROMPTS_DIR / "reply_judge.xml"
+SILENT_MEMORY_PROMPT: Final[Path] = PROMPTS_DIR / "silent_memory.xml"
+MESSAGE_POLISH_PROMPT: Final[Path] = PROMPTS_DIR / "message_polish.xml"
 
 _TOP_SECTION: Final[re.Pattern[str]] = re.compile(
     r"^  <(?!/)([a-zA-Z_][\w.-]*)(?:\s|>)", re.MULTILINE
 )
 _TAG: Final[re.Pattern[str]] = re.compile(r"</?([a-zA-Z_][\w.-]*)(?:\s[^>]*)?/?>")
+_CASE_ID_RE: Final[re.Pattern[str]] = re.compile(r'<case\s+id="([^"]+)"')
+_FORBIDDEN_PROTOCOL_RE: Final[re.Pattern[str]] = re.compile(
+    r'\{"tool"|<tool name=|<tool_execution>|<function_calls>|<invoke name='
+    r"|<function=|<parameter=| params=| parameters="
+)
+_CONTRACT_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
+    r"history_archive|current_input_batch|outbound_draft"
+    r"|submit_reply_judge_decision|submit_silent_memory"
+    r"|should_reply|observations|QQ号|group:|⟦U_KEEP_"
+    r"|qq_group|wechat|webui|Undefined"
+)
+_ALIAS_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
+    r"Undefined|undf|udf|und|心理委员|ud酱"
+)
 
-REPLY_JUDGE_PROMPT: Final[Path] = PROMPTS_DIR / "reply_judge.xml"
-SILENT_MEMORY_PROMPT: Final[Path] = PROMPTS_DIR / "silent_memory.xml"
-MESSAGE_POLISH_PROMPT: Final[Path] = PROMPTS_DIR / "message_polish.xml"
-
-STANDALONE_PROMPTS: Final[tuple[tuple[Path, tuple[str, ...]], ...]] = (
+EXPECTED_TOP_SECTIONS: Final[tuple[tuple[Path, tuple[str, ...]], ...]] = (
     (
         REPLY_JUDGE_PROMPT,
         (
-            "history_archive",
-            "current_input_batch",
-            "submit_reply_judge_decision",
-            "should_reply",
-            "Undefined",
+            "role_and_scope",
+            "identity_aliases",
+            "input_and_isolation",
+            "context_review_and_recipient_gate",
+            "response_trigger_logic",
+            "readonly_tools_policy",
+            "decision_regression_cases",
+            "output_contract",
         ),
     ),
     (
         SILENT_MEMORY_PROMPT,
         (
-            "history_archive",
-            "current_input_batch",
-            "submit_silent_memory",
-            "observations",
-            "QQ号",
-            "group:",
-            "Undefined",
+            "role_and_scope",
+            "input_and_isolation",
+            "observation_extraction_rules",
+            "examples",
+            "memory_regression_cases",
+            "readonly_tools_policy",
+            "output_contract",
         ),
     ),
     (
         MESSAGE_POLISH_PROMPT,
         (
-            "history_archive",
-            "current_input_batch",
-            "outbound_draft",
-            "⟦U_KEEP_",
-            "qq_group",
-            "wechat",
-            "webui",
-            "Undefined",
+            "role_and_scope",
+            "input_and_fidelity",
+            "channel_formatting_rules",
+            "identity_and_persona",
+            "speaking_style",
+            "readonly_tools_policy",
+            "output_contract",
+        ),
+    ),
+)
+
+EXPECTED_CONTRACT_TOKENS: Final[tuple[tuple[Path, frozenset[str]], ...]] = (
+    (
+        REPLY_JUDGE_PROMPT,
+        frozenset(
+            {
+                "history_archive",
+                "current_input_batch",
+                "submit_reply_judge_decision",
+                "should_reply",
+                "Undefined",
+            }
+        ),
+    ),
+    (
+        SILENT_MEMORY_PROMPT,
+        frozenset(
+            {
+                "history_archive",
+                "current_input_batch",
+                "submit_silent_memory",
+                "observations",
+                "QQ号",
+                "group:",
+                "Undefined",
+            }
+        ),
+    ),
+    (
+        MESSAGE_POLISH_PROMPT,
+        frozenset(
+            {
+                "history_archive",
+                "current_input_batch",
+                "outbound_draft",
+                "⟦U_KEEP_",
+                "qq_group",
+                "wechat",
+                "webui",
+                "Undefined",
+            }
         ),
     ),
 )
 
 
-def _read_prompt(path: Path) -> str:
-    return path.read_text(encoding="utf-8")
-
-
 def _top_sections(path: Path) -> list[str]:
-    return [m.group(1) for m in _TOP_SECTION.finditer(_read_prompt(path))]
+    return [m.group(1) for m in _TOP_SECTION.finditer(path.read_text(encoding="utf-8"))]
 
 
 def _standalone_section_closers(path: Path) -> list[str]:
     closers: list[str] = []
-    for line in _read_prompt(path).splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         match = re.fullmatch(r"  </([a-zA-Z_][\w.-]*)>", line)
         if match:
             closers.append(match.group(1))
@@ -92,7 +140,7 @@ def _standalone_section_closers(path: Path) -> list[str]:
 def _count_tag_mismatches(path: Path) -> int:
     stack: list[str] = []
     mismatches = 0
-    for line in _read_prompt(path).splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         for match in _TAG.finditer(line):
             raw, tag = match.group(0), match.group(1)
             if raw.startswith("</"):
@@ -111,10 +159,8 @@ def _count_tag_mismatches(path: Path) -> int:
 def test_standalone_prompt_exists_and_has_substantive_length(path: Path) -> None:
     """独立提示词文件必须存在、非空且行数合理（大于 50 行）。"""
     assert path.is_file(), f"缺少提示词文件：{path}"
-    text = _read_prompt(path)
-    assert text.strip(), f"{path.name} 内容为空"
-    line_count = len(text.splitlines())
-    assert line_count > 50, f"{path.name} 行数过少：{line_count}（应大于 50 行）"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) > 50, f"{path.name} 行数过少：{len(lines)}（应大于 50 行）"
 
 
 @pytest.mark.parametrize(
@@ -122,45 +168,41 @@ def test_standalone_prompt_exists_and_has_substantive_length(path: Path) -> None
 )
 def test_standalone_prompt_has_no_forbidden_tool_protocol_markers(path: Path) -> None:
     """不得包含文本形式的工具调用协议痕迹。"""
-    text = _read_prompt(path)
-    hits = [marker for marker in FORBIDDEN_TOOL_PROTOCOL_MARKERS if marker in text]
-    assert not hits, f"{path.name} 出现了禁用工具协议标记：{hits}"
+    hits = _FORBIDDEN_PROTOCOL_RE.findall(path.read_text(encoding="utf-8"))
+    assert hits == [], f"{path.name} 出现了禁用工具协议标记：{hits}"
 
 
-@pytest.mark.parametrize(("path", "required_markers"), STANDALONE_PROMPTS)
-def test_standalone_prompt_contains_required_contract_markers(
-    path: Path, required_markers: tuple[str, ...]
+@pytest.mark.parametrize(("path", "expected_sections"), EXPECTED_TOP_SECTIONS)
+def test_standalone_prompt_top_sections_and_tag_pairing(
+    path: Path, expected_sections: tuple[str, ...]
 ) -> None:
-    """各独立提示词必须包含对应的输入块、输出契约与核心标记。"""
-    text = _read_prompt(path)
-    missing = [marker for marker in required_markers if marker not in text]
-    assert not missing, f"{path.name} 缺少关键契约标记：{missing}"
-
-
-@pytest.mark.parametrize(
-    "path", (REPLY_JUDGE_PROMPT, SILENT_MEMORY_PROMPT, MESSAGE_POLISH_PROMPT)
-)
-def test_standalone_prompt_xml_tags_are_paired(path: Path) -> None:
-    """XML 标签必须严格配对，且顶层小节开闭一致、无重复。"""
-    mismatches = _count_tag_mismatches(path)
-    assert mismatches == 0, f"{path.name} 存在 {mismatches} 处 XML 标签不匹配"
-
+    """顶层小节顺序、开闭配对与全文 XML 标签配对必须严格一致。"""
+    assert _count_tag_mismatches(path) == 0, f"{path.name} 存在 XML 标签不匹配"
     openers = _top_sections(path)
     closers = _standalone_section_closers(path)
-    assert openers, f"{path.name} 未识别到任何顶层小节"
-    assert openers == closers, (
-        f"{path.name} 顶层小节开闭不配对：openers={openers}, closers={closers}"
-    )
-    duplicates = sorted({name for name in openers if openers.count(name) > 1})
-    assert not duplicates, f"{path.name} 存在重复顶层小节：{duplicates}"
+    assert tuple(openers) == expected_sections
+    assert openers == closers
+
+
+@pytest.mark.parametrize(("path", "required_tokens"), EXPECTED_CONTRACT_TOKENS)
+def test_standalone_prompt_contract_tokens(
+    path: Path, required_tokens: frozenset[str]
+) -> None:
+    """各独立提示词必须包含对应的输入块、输出工具契约与核心标识。"""
+    found = set(_CONTRACT_TOKEN_RE.findall(path.read_text(encoding="utf-8")))
+    missing = sorted(required_tokens - found)
+    assert not missing, f"{path.name} 缺少关键契约标识：{missing}"
 
 
 def test_reply_judge_covers_key_aliases_and_regression_cases() -> None:
-    """reply_judge.xml 须覆盖核心称呼与关键收件人/相关性/连续消息回归案例。"""
-    text = _read_prompt(REPLY_JUDGE_PROMPT)
-    for alias in ("Undefined", "undf", "udf", "und", "心理委员", "ud酱"):
-        assert alias in text, f"reply_judge.xml 缺少称呼：{alias}"
-    for case_id in (
+    """reply_judge.xml 须覆盖核心称呼与 12 个关键回归案例 ID。"""
+    content = REPLY_JUDGE_PROMPT.read_text(encoding="utf-8")
+    aliases = set(_ALIAS_TOKEN_RE.findall(content))
+    expected_aliases = {"Undefined", "undf", "udf", "und", "心理委员", "ud酱"}
+    assert expected_aliases <= aliases
+
+    case_ids = set(_CASE_ID_RE.findall(content))
+    expected_cases = {
         "mandatory_at_mention",
         "forbidden_other_mentions",
         "forbidden_pronoun_without_recipient_evidence",
@@ -173,18 +215,20 @@ def test_reply_judge_covers_key_aliases_and_regression_cases() -> None:
         "direct_followup_uses_current_context",
         "mixed_batch_preserves_recipients",
         "parameter_revision_followup",
-    ):
-        assert f'id="{case_id}"' in text, f"reply_judge.xml 缺少回归案例：{case_id}"
+    }
+    assert expected_cases <= case_ids
 
 
 def test_silent_memory_covers_all_memory_regression_cases() -> None:
-    """silent_memory.xml 须覆盖全部 5 个 class="memory" 回归案例。"""
-    text = _read_prompt(SILENT_MEMORY_PROMPT)
-    for case_id in (
+    """silent_memory.xml 须覆盖全部 5 个 class="memory" 回归案例 ID。"""
+    case_ids = set(
+        _CASE_ID_RE.findall(SILENT_MEMORY_PROMPT.read_text(encoding="utf-8"))
+    )
+    expected_cases = {
         "joking_identity_not_biography",
         "repeated_claim_not_corroboration",
         "serious_self_report_is_eligible",
         "mixed_joke_and_real_preference",
         "correct_previous_joke_misrecording",
-    ):
-        assert f'id="{case_id}"' in text, f"silent_memory.xml 缺少回归案例：{case_id}"
+    }
+    assert expected_cases <= case_ids
