@@ -155,6 +155,17 @@ async def _await_write_preserving_outcome(
             await asyncio.shield(task)
         except asyncio.CancelledError:
             cancelled = True
+        except Exception:
+            # 子任务异常交由循环结束后的 task.exception() 统一处理，
+            # 避免取消期间的写入异常跳过 cancelled 传播逻辑。
+            break
+    if task.cancelled():
+        raise asyncio.CancelledError
+    exc = task.exception()
+    if exc is not None:
+        if cancelled:
+            raise asyncio.CancelledError from exc
+        raise exc
     return task.result(), cancelled
 
 

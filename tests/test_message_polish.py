@@ -747,3 +747,37 @@ async def test_polish_selects_model_from_enabled_pool() -> None:
             assert tokens == 0
         else:
             assert tokens == 8192
+
+
+@pytest.mark.asyncio
+async def test_protect_url_preserves_balanced_cjk_parens_and_edge_cases() -> None:
+    url_only = "https://example.com/函数（数学）/说明"
+    protected, tokens = protect_special_segments(url_only)
+    assert len(tokens) == 1
+    assert list(tokens.values()) == [url_only]
+    assert has_polishable_prose(protected, tokens) is False
+    assert restore_special_segments(protected, tokens) == url_only
+
+    requester = SimpleNamespace(request=AsyncMock())
+    service = MessagePolishService(lambda: _make_config(enabled=True), requester)
+    assert await service.polish(url_only, context={"request_type": "group"}) == url_only
+    requester.request.assert_not_awaited()
+
+    mixed = (
+        "见https://example.com/x）下一句 "
+        "参考“https://example.com/y”再看 "
+        "[文档](https://en.wikipedia.org/wiki/Python_(programming_language)) "
+        "地址 https://example.com/a⟦name⟧ "
+        "紧邻 https://example.com/b`tag`"
+    )
+    mixed_protected, mixed_tokens = protect_special_segments(mixed)
+    values = set(mixed_tokens.values())
+    assert "https://example.com/x" in values
+    assert "https://example.com/y" in values
+    assert "https://en.wikipedia.org/wiki/Python_(programming_language)" in values
+    assert "https://example.com/a⟦name⟧" in values
+    assert "https://example.com/b" in values
+    assert "`tag`" in values
+    assert "）下一句" in mixed_protected
+    assert "”再看" in mixed_protected
+    assert restore_special_segments(mixed_protected, mixed_tokens) == mixed

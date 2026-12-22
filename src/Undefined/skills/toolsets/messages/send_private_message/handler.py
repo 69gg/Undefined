@@ -59,7 +59,26 @@ async def execute(args: Dict[str, Any], context: Dict[str, Any]) -> str:
         if not runtime_config.is_private_allowed(user_id):
             return private_access_error(runtime_config, user_id)
 
+    attachment_registry = context.get("attachment_registry")
+    scope_key = scope_from_context(context)
     polish_cb = context.get("polish_message_callback")
+    original_message = message
+    pre_rendered = None
+    if callable(polish_cb) and (
+        "<pic" in message.lower() or "<attachment" in message.lower()
+    ):
+        try:
+            pre_rendered = await render_message_with_pic_placeholders(
+                message,
+                registry=attachment_registry,
+                scope_key=scope_key,
+                strict=True,
+            )
+        except Exception as exc:
+            logger.warning(
+                "[私聊发送] 图片内嵌渲染失败: request_id=%s err=%s", request_id, exc
+            )
+            return f"发送失败：{exc}"
     if callable(polish_cb):
         polish_channel = "wechat" if target.channel == "wechat" else "qq_private"
         try:
@@ -75,20 +94,21 @@ async def execute(args: Dict[str, Any], context: Dict[str, Any]) -> str:
                 exc,
             )
 
-    attachment_registry = context.get("attachment_registry")
-    scope_key = scope_from_context(context)
-    try:
-        rendered = await render_message_with_pic_placeholders(
-            message,
-            registry=attachment_registry,
-            scope_key=scope_key,
-            strict=True,
-        )
-    except Exception as exc:
-        logger.warning(
-            "[私聊发送] 图片内嵌渲染失败: request_id=%s err=%s", request_id, exc
-        )
-        return f"发送失败：{exc}"
+    if message == original_message and pre_rendered is not None:
+        rendered = pre_rendered
+    else:
+        try:
+            rendered = await render_message_with_pic_placeholders(
+                message,
+                registry=attachment_registry,
+                scope_key=scope_key,
+                strict=True,
+            )
+        except Exception as exc:
+            logger.warning(
+                "[私聊发送] 图片内嵌渲染失败: request_id=%s err=%s", request_id, exc
+            )
+            return f"发送失败：{exc}"
     message = rendered.delivery_text
     history_message = rendered.history_text
     history_attachments = list(rendered.attachments)

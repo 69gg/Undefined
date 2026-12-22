@@ -394,3 +394,52 @@ async def test_send_message_compatible_without_polish_callback() -> None:
     assert result == "消息已发送（message_id=ok-1）"
     assert sender.send_address_message.await_args is not None
     assert sender.send_address_message.await_args.args[1] == "保持原样"
+
+
+@pytest.mark.asyncio
+async def test_send_tools_reject_unresolvable_attachment_before_polish() -> None:
+    class _EmptyRegistry:
+        async def resolve_async(self, _uid: str, _scope: str) -> None:
+            return None
+
+    polish_cb = AsyncMock(return_value="should not run")
+    sender = SimpleNamespace(send_address_message=AsyncMock())
+
+    group_context: dict[str, Any] = {
+        "mark_message_sent_this_turn": mark_message_sent_this_turn,
+        "request_type": "group",
+        "group_id": 10001,
+        "runtime_config": _runtime_config(allow_group=True),
+        "attachment_registry": _EmptyRegistry(),
+        "sender": sender,
+        "polish_message_callback": polish_cb,
+    }
+    group_result = await send_message_handler.execute(
+        {"message": '看这张图 <attachment uid="pic_missing"/>'},
+        group_context,
+    )
+    assert "发送失败：" in group_result
+    polish_cb.assert_not_awaited()
+    sender.send_address_message.assert_not_awaited()
+
+    private_context: dict[str, Any] = {
+        "mark_message_sent_this_turn": mark_message_sent_this_turn,
+        "resolve_delivery_address": resolve_delivery_address,
+        "parse_delivery_address": parse_delivery_address,
+        "request_type": "private",
+        "user_id": 20001,
+        "runtime_config": _runtime_config(allow_private=True),
+        "attachment_registry": _EmptyRegistry(),
+        "sender": sender,
+        "polish_message_callback": polish_cb,
+    }
+    private_result = await send_private_message_handler.execute(
+        {
+            "user_id": 20001,
+            "message": '私聊附件 <attachment uid="pic_missing"/>',
+        },
+        private_context,
+    )
+    assert "发送失败：" in private_result
+    polish_cb.assert_not_awaited()
+    sender.send_address_message.assert_not_awaited()

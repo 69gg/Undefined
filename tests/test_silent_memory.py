@@ -778,3 +778,64 @@ async def test_silent_memory_selects_model_from_enabled_pool() -> None:
             assert tokens == 0
         else:
             assert tokens == 8192
+
+
+@pytest.mark.asyncio
+async def test_silent_memory_propagates_cancel_even_when_write_fails() -> None:
+    from Undefined.context import RequestContext
+
+    enqueue_started = asyncio.Event()
+    summary_mock = AsyncMock()
+    sink_mock = AsyncMock()
+
+    async def _failing_enqueue(**_kwargs: Any) -> str:
+        enqueue_started.set()
+        await asyncio.sleep(0.05)
+        raise OSError("disk full")
+
+    async def _request(**_kwargs: Any) -> dict[str, Any]:
+        return _submit_response(
+            observations=["QQ号20001（昵称张三）喜欢 Go"],
+            memo="不应继续写入",
+        )
+
+    service = SilentMemoryService(
+        lambda: _make_config(),
+        SimpleNamespace(request=_request),
+    )
+    service.register_sink(sink_mock)
+
+    async with RequestContext(
+        request_type="group", group_id=12345, sender_id=20001
+    ) as ctx:
+        ctx_dict: dict[str, Any] = {"request_type": "group", "group_id": 12345}
+        task = asyncio.create_task(
+            service.process_silent_batch(
+                current_batch_xml=_multi_batch_xml(),
+                full_question=_multi_batch_xml(),
+                recent_messages=[],
+                context=ctx_dict,
+                cognitive_service=SimpleNamespace(
+                    enabled=True,
+                    enqueue_job=_failing_enqueue,
+                ),
+                end_summary_storage=SimpleNamespace(
+                    append_summary=summary_mock,
+                    make_record=lambda s, t=None, location=None: {
+                        "summary": s,
+                        "timestamp": t or "now",
+                    },
+                ),
+            )
+        )
+        await enqueue_started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert not ctx_dict.get("silent_memory_committed")
+        assert not ctx.get_resource("silent_memory_committed")
+        assert not ctx_dict.get("silent_memory_committing")
+        assert not ctx.get_resource("silent_memory_committing")
+        summary_mock.assert_not_awaited()
+        sink_mock.assert_not_awaited()

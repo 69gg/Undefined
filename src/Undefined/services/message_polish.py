@@ -44,8 +44,9 @@ _PROTECTED_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(r"\[CQ:[^\]]+\]|\[@\{?\d+\}?\]"),
 )
 
-_URL_CANDIDATE_RE: Final[re.Pattern[str]] = re.compile(
-    r"https?://(?:(?!⟦U_KEEP_\d+⟧)[^\s<>\"'，。！？；：、\]】）｝〕》」』”’])+"
+_URL_SCHEME_RE: Final[re.Pattern[str]] = re.compile(r"https?://")
+_URL_HARD_STOP_CHARS: Final[frozenset[str]] = frozenset(
+    "<>\"'，。！？；：、]】｝〕》」』”’"
 )
 _URL_TRAILING_PUNCT: Final[str] = ".,;:!?"
 
@@ -58,17 +59,52 @@ _TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"⟦U_KEEP_\d+⟧")
 
 
 def _trim_url_candidate(raw: str) -> str:
-    """裁剪 URL 候选串末尾的非 URL 标点及不匹配的右括号，保留成对平衡括号。"""
+    """裁剪 URL 候选串末尾的非 URL 标点及不匹配的括号，保留成对平衡的 ASCII/中文括号。"""
     candidate = raw
     while candidate:
-        if candidate[-1] in _URL_TRAILING_PUNCT:
+        last = candidate[-1]
+        if last in _URL_TRAILING_PUNCT:
             candidate = candidate[:-1]
             continue
-        if candidate[-1] == ")" and candidate.count(")") > candidate.count("("):
+        if last == ")" and candidate.count(")") > candidate.count("("):
+            candidate = candidate[:-1]
+            continue
+        if last == "）" and candidate.count("）") > candidate.count("（"):
+            candidate = candidate[:-1]
+            continue
+        if last in {"(", "（"}:
             candidate = candidate[:-1]
             continue
         break
     return candidate
+
+
+def _scan_url_end(text: str, start: int) -> int:
+    """从协议头之后扫描 URL 结束位置：保留成对平衡的 ASCII/中文括号，遇占位符或未配对右括号停止。"""
+    idx = start
+    length = len(text)
+    ascii_paren = 0
+    cjk_paren = 0
+    while idx < length:
+        if _TOKEN_RE.match(text, idx) is not None:
+            break
+        ch = text[idx]
+        if ch.isspace() or ch in _URL_HARD_STOP_CHARS:
+            break
+        if ch == "(":
+            ascii_paren += 1
+        elif ch == ")":
+            if ascii_paren == 0:
+                break
+            ascii_paren -= 1
+        elif ch == "（":
+            cjk_paren += 1
+        elif ch == "）":
+            if cjk_paren == 0:
+                break
+            cjk_paren -= 1
+        idx += 1
+    return idx
 
 
 def _protect_urls(
@@ -76,17 +112,24 @@ def _protect_urls(
     register_token: Callable[[str], str],
 ) -> str:
     parts: list[str] = []
-    last_end = 0
-    for match in _URL_CANDIDATE_RE.finditer(text):
-        raw_url = match.group(0)
+    pos = 0
+    while True:
+        scheme_match = _URL_SCHEME_RE.search(text, pos)
+        if scheme_match is None:
+            break
+        start = scheme_match.start()
+        end = _scan_url_end(text, scheme_match.end())
+        raw_url = text[start:end]
         trimmed = _trim_url_candidate(raw_url)
-        if not trimmed:
+        if len(trimmed) <= len(scheme_match.group(0)):
+            parts.append(text[pos:end])
+            pos = end
             continue
-        parts.append(text[last_end : match.start()])
+        parts.append(text[pos:start])
         parts.append(register_token(trimmed))
         parts.append(raw_url[len(trimmed) :])
-        last_end = match.end()
-    parts.append(text[last_end:])
+        pos = end
+    parts.append(text[pos:])
     return "".join(parts)
 
 
