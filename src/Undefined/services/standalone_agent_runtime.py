@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from copy import copy
 from dataclasses import fields, is_dataclass, replace
 from datetime import datetime
@@ -270,6 +270,7 @@ def build_standalone_context_messages(
     include_long_term_memory: bool = True,
     include_end_summaries: bool = True,
     end_summaries_limit: int = 8,
+    extra_system_blocks: Sequence[str] | None = None,
     now: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """构造与主模型 XML 序列一致、严格分隔历史上下文与当前输入批次的消息列表。"""
@@ -303,6 +304,11 @@ def build_standalone_context_messages(
     )
     if archive_block:
         messages.append({"role": "system", "content": archive_block})
+
+    for raw_block in extra_system_blocks or ():
+        block = raw_block.strip()
+        if block:
+            messages.append({"role": "system", "content": block})
 
     current_time = (now or datetime.now()).strftime("%Y-%m-%d %H:%M:%S")
     messages.append(

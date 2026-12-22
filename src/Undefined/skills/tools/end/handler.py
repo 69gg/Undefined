@@ -326,6 +326,25 @@ async def execute(args: Dict[str, Any], context: Dict[str, Any]) -> str:
             "若你获取到了新信息，应填写 observations 字段以保存这些信息，而不是放在 memo 里。"
         )
 
+    prior_bucket_memory = context.get("bucket_extracted_memory")
+    if isinstance(prior_bucket_memory, dict):
+        raw_prior_obs = prior_bucket_memory.get("observations") or ()
+        if not isinstance(raw_prior_obs, (str, bytes)):
+            prior_obs_set = {
+                str(item).strip() for item in raw_prior_obs if str(item).strip()
+            }
+            if prior_obs_set:
+                observations = [
+                    item for item in observations if item not in prior_obs_set
+                ]
+        raw_prior_memos = prior_bucket_memory.get("memos") or ()
+        if not isinstance(raw_prior_memos, (str, bytes)):
+            prior_memo_set = {
+                str(item).strip() for item in raw_prior_memos if str(item).strip()
+            }
+            if memo and memo in prior_memo_set:
+                memo = ""
+
     if memo:
         location = _build_location(context)
         record: EndSummaryRecord | None = None

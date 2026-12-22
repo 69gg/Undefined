@@ -7,9 +7,12 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from Undefined.ai.prompts.builder import PromptBuilder
+from Undefined.context import RequestContext
+from Undefined.end_summary_storage import EndSummaryStorage
 from Undefined.services.coordinator import AICoordinator
 from Undefined.services.coordinator import group as coordinator_group_module
-from Undefined.services.message_batcher import BufferedMessage
+from Undefined.services.message_batcher import BatchDispatchToken, BufferedMessage
 from Undefined.services.queue_manager import QUEUE_KEY_REPLY_JUDGE, QueueManager
 from Undefined.services.reply_judge import (
     DualJudgeResult,
@@ -17,6 +20,7 @@ from Undefined.services.reply_judge import (
     ReplyJudgeResult,
     ReplyJudgeService,
 )
+from Undefined.skills.tools.end import handler as end_handler
 
 
 def _make_dual_result(*, should_reply: bool) -> DualJudgeResult:
@@ -581,3 +585,479 @@ async def test_reply_judge_bundle_cancellation_queued_and_inflight() -> None:
         assert not second_ran.is_set()
     finally:
         await queue_manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_batching_dispatch_attaches_bucket_anchor_when_token_present() -> None:
+    coordinator: Any = object.__new__(AICoordinator)
+    queue_manager = SimpleNamespace(
+        add_group_superadmin_request=AsyncMock(),
+        add_group_mention_request=AsyncMock(),
+        add_group_normal_request=AsyncMock(),
+    )
+    coordinator.config = SimpleNamespace(
+        superadmin_qq=99999,
+        chat_model=SimpleNamespace(model_name="chat-model"),
+    )
+    coordinator.queue_manager = queue_manager
+    coordinator.history_manager = SimpleNamespace()
+    coordinator.model_pool = SimpleNamespace(
+        select_chat_config=lambda chat_model, user_id: chat_model
+    )
+
+    token = BatchDispatchToken(scope="group:12345", sender_id=20001, batch_id=1)
+    first = BufferedMessage(
+        scope="group:12345",
+        sender_id=20001,
+        text="第一条",
+        message_content=[],
+        attachments=[],
+        sender_name="张三",
+        arrival_time=1_700_000_000.5,
+        is_private=False,
+        trigger_message_id=501,
+        group_id=12345,
+        group_name="测试群",
+        batch_token=token,
+    )
+    second = BufferedMessage(
+        scope="group:12345",
+        sender_id=20001,
+        text="第二条",
+        message_content=[],
+        attachments=[],
+        sender_name="张三",
+        arrival_time=1_700_000_002.0,
+        is_private=False,
+        trigger_message_id=502,
+        group_id=12345,
+        group_name="测试群",
+        batch_token=BatchDispatchToken(
+            scope="group:12345", sender_id=20001, batch_id=2
+        ),
+    )
+
+    await AICoordinator._dispatch_grouped_request(coordinator, [first, second])
+
+    group_req = queue_manager.add_group_normal_request.await_args.args[0]
+    assert group_req["_message_batcher_token"] is token
+    assert group_req["_message_batcher_bucket_anchor"] == (
+        "group:12345",
+        20001,
+        1_700_000_000.5,
+        501,
+        id(first),
+    )
+
+
+@pytest.mark.asyncio
+async def test_bucket_memory_merges_across_silent_retries_and_passes_prior_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        coordinator_group_module,
+        "collect_context_resources",
+        lambda _vars: {},
+    )
+    silent_results = [
+        SimpleNamespace(
+            observations=["QQ号20001（张三）计划今晚升级服务"],
+            memo="张三提到计划升级服务",
+            enqueued_job_id="job-1",
+            summary_written=True,
+        ),
+        SimpleNamespace(
+            observations=[
+                "QQ号20001（张三）计划今晚升级服务",
+                "QQ号20001（张三）补充时间为22点",
+            ],
+            memo="张三补充时间为22点",
+            enqueued_job_id="job-2",
+            summary_written=True,
+        ),
+    ]
+    seen_prior_memories: list[Any] = []
+
+    async def _fake_silent_process(**kwargs: Any) -> Any:
+        seen_prior_memories.append(kwargs["context"].get("bucket_extracted_memory"))
+        return silent_results[len(seen_prior_memories) - 1]
+
+    coordinator, ask_mock, _judge_mock, _silent_mock = _make_coordinator(
+        reply_judge_enabled=True,
+        judge_evaluate=AsyncMock(return_value=_make_dual_result(should_reply=False)),
+        silent_process=_fake_silent_process,
+    )
+    anchor = ("group:12345", 20001, 1_700_000_000.0, 101, 42)
+
+    await coordinator._execute_auto_reply(
+        {
+            "group_id": 12345,
+            "sender_id": 20001,
+            "full_question": "m1",
+            "current_batch_xml": "<message>m1</message>",
+            "batched_count": 1,
+            "_message_batcher_bucket_anchor": anchor,
+        }
+    )
+    await coordinator._execute_auto_reply(
+        {
+            "group_id": 12345,
+            "sender_id": 20001,
+            "full_question": "m1 m2",
+            "current_batch_xml": "<message>m1</message><message>m2</message>",
+            "batched_count": 2,
+            "_message_batcher_bucket_anchor": anchor,
+        }
+    )
+
+    ask_mock.assert_not_awaited()
+    assert seen_prior_memories[0] is None
+    assert seen_prior_memories[1] == {
+        "observations": ["QQ号20001（张三）计划今晚升级服务"],
+        "memos": ["张三提到计划升级服务"],
+        "covered_message_count": 1,
+    }
+    merged = coordinator._get_bucket_extracted_memory(anchor)
+    assert merged == {
+        "observations": [
+            "QQ号20001（张三）计划今晚升级服务",
+            "QQ号20001（张三）补充时间为22点",
+        ],
+        "memos": ["张三提到计划升级服务", "张三补充时间为22点"],
+        "covered_message_count": 2,
+    }
+
+
+@pytest.mark.asyncio
+async def test_bucket_memory_passes_to_ai_ask_and_clears_after_message_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        coordinator_group_module,
+        "collect_context_resources",
+        lambda _vars: {},
+    )
+    anchor = ("group:12345", 20001, 1_700_000_000.0, 201, 99)
+    judge_mock = AsyncMock(
+        side_effect=[
+            _make_dual_result(should_reply=False),
+            _make_dual_result(should_reply=True),
+            _make_dual_result(should_reply=True),
+        ]
+    )
+    silent_mock = AsyncMock(
+        return_value=SimpleNamespace(
+            observations=["obs1"],
+            memo="memo1",
+            enqueued_job_id="job-1",
+            summary_written=True,
+        )
+    )
+    ask_extra_contexts: list[dict[str, Any]] = []
+    send_flags = [True, False]
+
+    async def _fake_ask(*_args: Any, **kwargs: Any) -> str:
+        ask_extra_contexts.append(dict(kwargs["extra_context"]))
+        should_mark_sent = send_flags[len(ask_extra_contexts) - 1]
+        if should_mark_sent:
+            ctx = RequestContext.current()
+            assert ctx is not None
+            ctx.set_resource("message_sent_this_turn", True)
+        return ""
+
+    coordinator, _ask_mock, _judge_mock, _silent_mock = _make_coordinator(
+        reply_judge_enabled=True,
+        judge_evaluate=judge_mock,
+        silent_process=silent_mock,
+    )
+    coordinator.ai.ask = _fake_ask
+
+    # 第一轮：静默提取并写入桶缓存
+    await coordinator._execute_auto_reply(
+        {
+            "group_id": 12345,
+            "sender_id": 20001,
+            "full_question": "m1",
+            "current_batch_xml": "<message>m1</message>",
+            "batched_count": 1,
+            "_message_batcher_bucket_anchor": anchor,
+        }
+    )
+    # 第二轮：双评放行，主 AI 收到已有记忆并在发送后清空桶缓存
+    await coordinator._execute_auto_reply(
+        {
+            "group_id": 12345,
+            "sender_id": 20001,
+            "full_question": "m1 m2",
+            "current_batch_xml": "<message>m1</message><message>m2</message>",
+            "batched_count": 2,
+            "_message_batcher_bucket_anchor": anchor,
+        }
+    )
+    # 第三轮：缓存已被清空，不应再次注入
+    await coordinator._execute_auto_reply(
+        {
+            "group_id": 12345,
+            "sender_id": 20001,
+            "full_question": "m3",
+            "current_batch_xml": "<message>m3</message>",
+            "batched_count": 1,
+            "_message_batcher_bucket_anchor": anchor,
+        }
+    )
+
+    assert ask_extra_contexts[0]["bucket_extracted_memory"] == {
+        "observations": ["obs1"],
+        "memos": ["memo1"],
+        "covered_message_count": 1,
+    }
+    assert "bucket_extracted_memory" not in ask_extra_contexts[1]
+    assert coordinator._get_bucket_extracted_memory(anchor) is None
+
+
+@pytest.mark.asyncio
+async def test_bucket_memory_not_cached_when_silent_write_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        coordinator_group_module,
+        "collect_context_resources",
+        lambda _vars: {},
+    )
+    anchor = ("group:12345", 20001, 1_700_000_000.0, 301, 77)
+    seen_prior_memories: list[Any] = []
+
+    async def _failing_silent(**kwargs: Any) -> Any:
+        seen_prior_memories.append(kwargs["context"].get("bucket_extracted_memory"))
+        return SimpleNamespace(
+            observations=["obs1"],
+            memo="memo1",
+            enqueued_job_id=None,
+            summary_written=False,
+        )
+
+    coordinator, _ask_mock, _judge_mock, _silent_mock = _make_coordinator(
+        reply_judge_enabled=True,
+        judge_evaluate=AsyncMock(return_value=_make_dual_result(should_reply=False)),
+        silent_process=_failing_silent,
+    )
+
+    await coordinator._execute_auto_reply(
+        {
+            "group_id": 12345,
+            "sender_id": 20001,
+            "full_question": "m1",
+            "current_batch_xml": "<message>m1</message>",
+            "_message_batcher_bucket_anchor": anchor,
+        }
+    )
+    await coordinator._execute_auto_reply(
+        {
+            "group_id": 12345,
+            "sender_id": 20001,
+            "full_question": "m1 m2",
+            "current_batch_xml": "<message>m1</message><message>m2</message>",
+            "_message_batcher_bucket_anchor": anchor,
+        }
+    )
+
+    assert seen_prior_memories == [None, None]
+    assert coordinator._get_bucket_extracted_memory(anchor) is None
+
+
+@pytest.mark.asyncio
+async def test_prompt_builder_injects_bucket_extracted_memory_only_when_present(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    storage = EndSummaryStorage()
+    builder = PromptBuilder(
+        bot_qq=10000,
+        memory_storage=None,
+        end_summary_storage=storage,
+    )
+    monkeypatch.setattr(
+        builder, "_load_system_prompt", AsyncMock(return_value="system-base")
+    )
+    monkeypatch.setattr(builder, "_load_each_rules", AsyncMock(return_value=""))
+    monkeypatch.setattr(builder, "_ensure_summaries_loaded", AsyncMock())
+
+    messages_without = await builder.build_messages(
+        "<message>hi</message>",
+        recent_messages_snapshot=[],
+        extra_context={"group_id": 12345, "user_id": 20001},
+    )
+    messages_with = await builder.build_messages(
+        "<message>hi</message>",
+        recent_messages_snapshot=[],
+        extra_context={
+            "group_id": 12345,
+            "user_id": 20001,
+            "bucket_extracted_memory": {
+                "observations": ["QQ号20001（张三）已确认上线时间"],
+                "memos": ["已记录上线时间"],
+                "covered_message_count": 1,
+            },
+        },
+    )
+
+    assert len(messages_with) == len(messages_without) + 1
+    injected_contents = [
+        str(msg.get("content", ""))
+        for msg in messages_with
+        if msg.get("role") == "system"
+    ]
+    assert any(
+        "QQ号20001（张三）已确认上线时间" in content and "已记录上线时间" in content
+        for content in injected_contents
+    )
+    baseline_contents = [
+        str(msg.get("content", ""))
+        for msg in messages_without
+        if msg.get("role") == "system"
+    ]
+    assert not any(
+        "QQ号20001（张三）已确认上线时间" in content for content in baseline_contents
+    )
+
+
+@pytest.mark.asyncio
+async def test_end_handler_deduplicates_bucket_extracted_memory() -> None:
+    enqueue_mock = AsyncMock(return_value="job-99")
+    cognitive_service = SimpleNamespace(enqueue_job=enqueue_mock)
+    end_summaries: list[dict[str, Any]] = []
+    context: dict[str, Any] = {
+        "request_type": "group",
+        "group_id": 12345,
+        "group_name": "测试群",
+        "message_sent_this_turn": True,
+        "cognitive_service": cognitive_service,
+        "end_summaries": end_summaries,
+        "bucket_extracted_memory": {
+            "observations": ["重复观察"],
+            "memos": ["重复备忘"],
+            "covered_message_count": 1,
+        },
+    }
+
+    result = await end_handler.execute(
+        {
+            "memo": "重复备忘",
+            "observations": ["重复观察", "新增观察"],
+        },
+        context,
+    )
+
+    assert result == "对话已结束"
+    assert end_summaries == []
+    enqueue_mock.assert_awaited_once()
+    assert enqueue_mock.await_args is not None
+    assert enqueue_mock.await_args.kwargs["memo"] == ""
+    assert enqueue_mock.await_args.kwargs["observations"] == ["新增观察"]
+
+    # 若备忘与观察都已提取过，则既不重复写摘要也不重复入队
+    enqueue_mock.reset_mock()
+    result_all_dup = await end_handler.execute(
+        {
+            "memo": "重复备忘",
+            "observations": ["重复观察"],
+        },
+        context,
+    )
+    assert result_all_dup == "对话已结束"
+    assert end_summaries == []
+    enqueue_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_execute_auto_reply_cancel_during_main_ai_and_silent_memory_unregisters_inflight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        coordinator_group_module,
+        "collect_context_resources",
+        lambda _vars: {},
+    )
+
+    # 1. 取消发生在主 AI 阶段（未发送前）
+    ai_started = asyncio.Event()
+
+    async def _blocking_ask(*_args: Any, **_kwargs: Any) -> str:
+        ai_started.set()
+        await asyncio.sleep(10.0)
+        return ""
+
+    batcher_ai = SimpleNamespace(
+        register_inflight=Mock(return_value=True),
+        unregister_inflight=Mock(),
+    )
+    coordinator_ai, _ask_mock, _judge_mock, silent_mock_ai = _make_coordinator(
+        reply_judge_enabled=True,
+        judge_evaluate=AsyncMock(return_value=_make_dual_result(should_reply=True)),
+        batcher=batcher_ai,
+    )
+    coordinator_ai.ai.ask = _blocking_ask
+    task_ai = asyncio.create_task(
+        coordinator_ai._execute_auto_reply(
+            {
+                "group_id": 12345,
+                "sender_id": 20001,
+                "full_question": "prompt",
+                "current_batch_xml": "<message>hi</message>",
+            }
+        )
+    )
+    await ai_started.wait()
+    task_ai.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task_ai
+    batcher_ai.register_inflight.assert_called_once()
+    batcher_ai.unregister_inflight.assert_called_once()
+    silent_mock_ai.assert_not_awaited()
+
+    # 2. 取消发生在静默记忆提取阶段
+    silent_started = asyncio.Event()
+
+    async def _blocking_silent(**_kwargs: Any) -> Any:
+        silent_started.set()
+        await asyncio.sleep(10.0)
+        return SimpleNamespace(
+            observations=["obs"],
+            memo="memo",
+            enqueued_job_id="job-1",
+            summary_written=True,
+        )
+
+    batcher_silent = SimpleNamespace(
+        register_inflight=Mock(return_value=True),
+        unregister_inflight=Mock(),
+    )
+    coordinator_silent, ask_mock_silent, _judge_mock2, _silent_mock2 = (
+        _make_coordinator(
+            reply_judge_enabled=True,
+            judge_evaluate=AsyncMock(
+                return_value=_make_dual_result(should_reply=False)
+            ),
+            silent_process=_blocking_silent,
+            batcher=batcher_silent,
+        )
+    )
+    anchor = ("group:12345", 20001, 1_700_000_000.0, 401, 88)
+    task_silent = asyncio.create_task(
+        coordinator_silent._execute_auto_reply(
+            {
+                "group_id": 12345,
+                "sender_id": 20001,
+                "full_question": "prompt",
+                "current_batch_xml": "<message>hi</message>",
+                "_message_batcher_bucket_anchor": anchor,
+            }
+        )
+    )
+    await silent_started.wait()
+    task_silent.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task_silent
+    batcher_silent.register_inflight.assert_called_once()
+    batcher_silent.unregister_inflight.assert_called_once()
+    ask_mock_silent.assert_not_awaited()
+    assert coordinator_silent._get_bucket_extracted_memory(anchor) is None

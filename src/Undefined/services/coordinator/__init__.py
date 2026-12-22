@@ -83,6 +83,8 @@ class AICoordinator(
         )
         # batcher 由外部（handlers/message_flow）创建并通过 set_batcher 注入；未注入时所有消息按单条流程直送。
         self._batcher: MessageBatcher | None = None
+        # 按消息桶锚点缓存投机静默批次已提交的记忆，供后续合并重试与主对话去重。
+        self._bucket_extracted_memories: dict[tuple[Any, ...], dict[str, Any]] = {}
 
     def set_batcher(self, batcher: MessageBatcher | None) -> None:
         """注入消息合并器；传 None 等同于禁用合并。"""

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock
@@ -8,6 +9,7 @@ import pytest
 
 from Undefined.ai.client import AIClient
 from Undefined.attachments import render_message_with_pic_placeholders
+from Undefined.attachments.models import AttachmentRecord
 from Undefined.config.models import ChatModelConfig
 from Undefined.skills.toolsets.messages.send_message import (
     handler as send_message_handler,
@@ -446,31 +448,47 @@ async def test_send_tools_reject_unresolvable_attachment_before_polish() -> None
 
 
 @pytest.mark.asyncio
-async def test_send_tools_rerender_after_polish_even_when_unchanged() -> None:
-    class _ExpiringRegistry:
-        def __init__(self) -> None:
-            self.available = True
+async def test_send_tools_rerender_after_polish_even_when_unchanged(
+    tmp_path: Path,
+) -> None:
+    image_path = tmp_path / "temp.png"
+    image_path.write_bytes(b"fake-png-bytes")
 
-        async def resolve_async(self, _uid: str, _scope: str) -> Any:
-            if not self.available:
+    class _ExpiringRegistry:
+        def __init__(self, scope_key: str) -> None:
+            self.available = True
+            self._scope_key = scope_key
+
+        async def resolve_async(
+            self, uid: str, scope_key: str
+        ) -> AttachmentRecord | None:
+            if not self.available or uid != "pic_temp":
                 return None
-            return SimpleNamespace(
+            return AttachmentRecord(
                 uid="pic_temp",
+                scope_key=scope_key or self._scope_key,
                 kind="image",
-                local_path="/tmp/temp.png",
-                source_ref="https://example.com/temp.png",
-                mime_type="image/png",
+                media_type="image",
                 display_name="temp.png",
-                size_bytes=123,
+                source_kind="remote",
+                source_ref="https://example.com/temp.png",
+                local_path=str(image_path),
+                mime_type="image/png",
+                sha256="0" * 64,
+                created_at="2026-12-22T00:00:00+00:00",
+                segment_data={},
             )
 
     # 1. send_message：润色返回原文，但期间附件已被淘汰
-    group_registry = _ExpiringRegistry()
+    group_registry = _ExpiringRegistry("group:10001")
+    group_polish_called = False
 
     async def _expire_and_return_same(
         text: str, *, context: dict[str, Any] | None = None, channel: str | None = None
     ) -> str:
+        nonlocal group_polish_called
         _ = (context, channel)
+        group_polish_called = True
         group_registry.available = False
         return text
 
@@ -488,16 +506,21 @@ async def test_send_tools_rerender_after_polish_even_when_unchanged() -> None:
         {"message": '看图 <attachment uid="pic_temp"/>'},
         group_context,
     )
+    assert group_polish_called is True
     assert "发送失败：" in group_result
+    assert "pic_temp" in group_result
     sender.send_address_message.assert_not_awaited()
 
     # 2. send_private_message：润色抛出异常回退原文，但期间附件已被淘汰
-    private_registry = _ExpiringRegistry()
+    private_registry = _ExpiringRegistry("private:20001")
+    private_polish_called = False
 
     async def _expire_and_fail(
         text: str, *, context: dict[str, Any] | None = None, channel: str | None = None
     ) -> str:
+        nonlocal private_polish_called
         _ = (text, context, channel)
+        private_polish_called = True
         private_registry.available = False
         raise RuntimeError("polish boom")
 
@@ -519,5 +542,7 @@ async def test_send_tools_rerender_after_polish_even_when_unchanged() -> None:
         },
         private_context,
     )
+    assert private_polish_called is True
     assert "发送失败：" in private_result
+    assert "pic_temp" in private_result
     sender.send_address_message.assert_not_awaited()

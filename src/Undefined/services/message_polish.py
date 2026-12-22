@@ -79,18 +79,6 @@ def _trim_url_candidate(raw: str) -> str:
     return candidate
 
 
-def _has_unclosed_ascii_paren(text: str, pos: int) -> bool:
-    """判断 URL 起始位置之前是否存在未闭合的外层 ASCII 左括号。"""
-    depth = 0
-    for idx in range(pos):
-        ch = text[idx]
-        if ch == "(":
-            depth += 1
-        elif ch == ")" and depth > 0:
-            depth -= 1
-    return depth > 0
-
-
 def _is_ascii_url_continuation(text: str, idx: int) -> bool:
     """判断右括号后紧邻的字符是否仍属于 URL 字面量主体。"""
     if idx >= len(text) or _TOKEN_RE.match(text, idx) is not None:
@@ -99,8 +87,6 @@ def _is_ascii_url_continuation(text: str, idx: int) -> bool:
     if not ch.isascii() or ch.isspace():
         return False
     if ch in _URL_HARD_STOP_CHARS or ch in _URL_TRAILING_PUNCT:
-        return False
-    if ch == ")":
         return False
     return True
 
@@ -112,9 +98,7 @@ def _scan_url_end(text: str, start: int, *, scheme_start: int | None = None) -> 
     ascii_paren = 0
     cjk_paren = 0
     enclosed_by_ascii_paren = (
-        _has_unclosed_ascii_paren(text, scheme_start)
-        if scheme_start is not None
-        else False
+        scheme_start is not None and scheme_start > 0 and text[scheme_start - 1] == "("
     )
     while idx < length:
         if _TOKEN_RE.match(text, idx) is not None:

@@ -249,6 +249,13 @@ class BatchingMixin:
         }
         if first.batch_token is not None:
             request_data["_message_batcher_token"] = first.batch_token
+            request_data["_message_batcher_bucket_anchor"] = (
+                first.scope,
+                first.sender_id,
+                first.arrival_time,
+                first.trigger_message_id,
+                id(first),
+            )
         logger.debug(
             "[自动回复] full_question_len=%s group=%s sender=%s batched=%s",
             len(full_question),

@@ -23,36 +23,6 @@ from Undefined.utils.coerce import was_message_sent
 logger = logging.getLogger(__name__)
 
 
-def _was_silent_memory_committed(source: Any) -> bool:
-    """判断本轮投机静默批次是否已成功提交记忆，防止后续新消息重放旧输入。"""
-    if source is None:
-        return False
-    try:
-        if isinstance(source, dict):
-            return bool(source.get("silent_memory_committed"))
-        get_resource = getattr(source, "get_resource", None)
-        if callable(get_resource):
-            return bool(get_resource("silent_memory_committed"))
-    except Exception:
-        return False
-    return False
-
-
-def _is_silent_memory_committing(source: Any) -> bool:
-    """判断本轮投机静默批次是否正在执行不可逆的持久化记忆写入。"""
-    if source is None:
-        return False
-    try:
-        if isinstance(source, dict):
-            return bool(source.get("silent_memory_committing"))
-        get_resource = getattr(source, "get_resource", None)
-        if callable(get_resource):
-            return bool(get_resource("silent_memory_committing"))
-    except Exception:
-        return False
-    return False
-
-
 class MessageBatcher:
     """同 sender 短时合并器（含 T2 投机预发送）。"""
 
@@ -156,17 +126,7 @@ class MessageBatcher:
                         if inflight is not None
                         else False
                     )
-                    memory_locked = (
-                        (
-                            _was_silent_memory_committed(inflight.request_context)
-                            or _is_silent_memory_committing(inflight.request_context)
-                        )
-                        if inflight is not None
-                        else False
-                    )
-                    allow_cancel = (
-                        (not already_sent) or cfg.allow_cancel_after_send
-                    ) and (not memory_locked)
+                    allow_cancel = (not already_sent) or cfg.allow_cancel_after_send
 
                     if inflight is not None and allow_cancel:
                         logger.info(
@@ -395,10 +355,7 @@ class MessageBatcher:
         if (
             state.phase is BatchPhase.SPECULATING
             and state.inflight is not None
-            and (
-                was_message_sent(state.inflight.request_context)
-                or _was_silent_memory_committed(state.inflight.request_context)
-            )
+            and was_message_sent(state.inflight.request_context)
         ):
             # 已回复且模型已结束，旧批次无需再等待 T1；完成后不能再取消，
             # 新消息必须开新桶，不能重放旧 items（与 allow_cancel_after_send 无关）。

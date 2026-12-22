@@ -832,6 +832,7 @@ document_instruction = "passage: "
 - **有效票静默百分比仲裁与 Fail-Open**：超时、异常或未返回有效判定的票会被剔除，仅按有效票计算判无需回复占比；占比 `>= silence_pass_percent` 时判定静默并跳过主对话回复。若全员失败（无有效票），则 Fail-Open 放行进入主对话流程。
 - **`count` 加和校验**：若任意 `[[models.reply_judge.reviewers]]` 项设置了 `count`，所有项之和（未设项按 `1` 计）必须严格等于 `reviewer_count`，否则配置加载与热更新会被驳回。
 - **静默记忆联动（`__silent_memory__`）**：与回复评审共用 `enabled` 开关；达到静默拦截阈值后，经隔离的 `__silent_memory__` 独立队列（间隔由 `silent_memory_queue_interval_seconds` 控制，缺省回退 `[models.silent_memory].queue_interval_seconds`），使用 `[models.silent_memory]` 与 `res/prompts/silent_memory.xml` 后台异步提取观察。
+- **`MessageBatcher` 协同与同桶去重**：回复评审与静默记忆完全遵循 `MessageBatcher` 原生的投机预发送与 `was_message_sent` 取消语义，不对合并器做任何特化豁免。若投机静默轮次在窗口结束前已成功提交记忆，随后同一发送者补发新消息触发合并重跑，协调器会把该桶已提取的记忆透传给下一轮静默记忆或主对话（提示注入 + `SilentMemoryService` / `end` 服务端精确去重），避免重复提取旧事实，同时继续提取新消息的新内容。
 - **共用运行时与只读工具**：两者共用 `src/Undefined/services/standalone_agent_runtime.py`（`READONLY_JUDGE_TOOL_NAMES` 与 `READONLY_SILENT_MEMORY_TOOL_NAMES`，共 9 个只读工具，涵盖 `cognitive.*`、`memory.list`、`messages.*` 与 `group.*`）。
 - **热更新**：`[reply_judge]` 全部字段支持热更新，无需重启（经 `apply_runtime_config` 刷新）。
 

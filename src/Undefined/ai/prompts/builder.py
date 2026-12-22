@@ -28,6 +28,7 @@ from Undefined.ai.prompts.cognitive import (
     build_cognitive_query,
     drop_current_message_if_duplicated,
 )
+from Undefined.ai.prompts.current_input import format_bucket_extracted_memory_block
 from Undefined.ai.prompts.file_includes import apply_prompt_file_includes
 from Undefined.ai.prompts.system_context import (
     build_model_config_info,
@@ -714,6 +715,20 @@ class PromptBuilder:
             logger.debug(
                 "[Prompt] 已注入当前发送者可用斜杠命令，长度=%s",
                 len(commands_prompt),
+            )
+
+        bucket_memory_prompt = (
+            format_bucket_extracted_memory_block(
+                extra_context.get("bucket_extracted_memory")
+            )
+            if isinstance(extra_context, dict)
+            else ""
+        )
+        if bucket_memory_prompt:
+            messages.append({"role": "system", "content": bucket_memory_prompt})
+            logger.debug(
+                "[Prompt] 已注入当前消息桶已提取记忆，长度=%s",
+                len(bucket_memory_prompt),
             )
 
         current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
