@@ -781,3 +781,38 @@ async def test_protect_url_preserves_balanced_cjk_parens_and_edge_cases() -> Non
     assert "）下一句" in mixed_protected
     assert "”再看" in mixed_protected
     assert restore_special_segments(mixed_protected, mixed_tokens) == mixed
+
+
+@pytest.mark.asyncio
+async def test_protect_url_preserves_internal_ascii_paren_and_delimiters() -> None:
+    internal_url = "https://example.com/a)b"
+    protected, tokens = protect_special_segments(internal_url)
+    assert list(tokens.values()) == [internal_url]
+    assert has_polishable_prose(protected, tokens) is False
+    assert restore_special_segments(protected, tokens) == internal_url
+
+    requester = SimpleNamespace(request=AsyncMock())
+    service = MessagePolishService(lambda: _make_config(enabled=True), requester)
+    assert (
+        await service.polish(internal_url, context={"request_type": "group"})
+        == internal_url
+    )
+    requester.request.assert_not_awaited()
+
+    mixed = (
+        "见https://example.com/a)b。 "
+        "还有https://example.com/c)d) "
+        "(https://example.com/e)和 "
+        "[文档](https://example.com/f)和 "
+        "见https://example.com/g)下一句"
+    )
+    mixed_protected, mixed_tokens = protect_special_segments(mixed)
+    values = set(mixed_tokens.values())
+    assert "https://example.com/a)b" in values
+    assert "https://example.com/c)d" in values
+    assert "https://example.com/e" in values
+    assert "https://example.com/f" in values
+    assert "https://example.com/g" in values
+    assert ")和" in mixed_protected
+    assert ")下一句" in mixed_protected
+    assert restore_special_segments(mixed_protected, mixed_tokens) == mixed

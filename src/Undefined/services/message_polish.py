@@ -79,12 +79,43 @@ def _trim_url_candidate(raw: str) -> str:
     return candidate
 
 
-def _scan_url_end(text: str, start: int) -> int:
-    """从协议头之后扫描 URL 结束位置：保留成对平衡的 ASCII/中文括号，遇占位符或未配对右括号停止。"""
+def _has_unclosed_ascii_paren(text: str, pos: int) -> bool:
+    """判断 URL 起始位置之前是否存在未闭合的外层 ASCII 左括号。"""
+    depth = 0
+    for idx in range(pos):
+        ch = text[idx]
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth > 0:
+            depth -= 1
+    return depth > 0
+
+
+def _is_ascii_url_continuation(text: str, idx: int) -> bool:
+    """判断右括号后紧邻的字符是否仍属于 URL 字面量主体。"""
+    if idx >= len(text) or _TOKEN_RE.match(text, idx) is not None:
+        return False
+    ch = text[idx]
+    if not ch.isascii() or ch.isspace():
+        return False
+    if ch in _URL_HARD_STOP_CHARS or ch in _URL_TRAILING_PUNCT:
+        return False
+    if ch == ")":
+        return False
+    return True
+
+
+def _scan_url_end(text: str, start: int, *, scheme_start: int | None = None) -> int:
+    """从协议头之后扫描 URL 结束位置：保留成对平衡的 ASCII/中文括号及 URL 内部字面量右括号。"""
     idx = start
     length = len(text)
     ascii_paren = 0
     cjk_paren = 0
+    enclosed_by_ascii_paren = (
+        _has_unclosed_ascii_paren(text, scheme_start)
+        if scheme_start is not None
+        else False
+    )
     while idx < length:
         if _TOKEN_RE.match(text, idx) is not None:
             break
@@ -95,6 +126,11 @@ def _scan_url_end(text: str, start: int) -> int:
             ascii_paren += 1
         elif ch == ")":
             if ascii_paren == 0:
+                if not enclosed_by_ascii_paren and _is_ascii_url_continuation(
+                    text, idx + 1
+                ):
+                    idx += 1
+                    continue
                 break
             ascii_paren -= 1
         elif ch == "（":
@@ -118,7 +154,7 @@ def _protect_urls(
         if scheme_match is None:
             break
         start = scheme_match.start()
-        end = _scan_url_end(text, scheme_match.end())
+        end = _scan_url_end(text, scheme_match.end(), scheme_start=start)
         raw_url = text[start:end]
         trimmed = _trim_url_candidate(raw_url)
         if len(trimmed) <= len(scheme_match.group(0)):

@@ -457,7 +457,7 @@ Defaults:
 
 - Optional model override for reply judging (used with `[reply_judge]`). Supports full `ChatModelConfig`-level parameters (including `request_params`) and `[models.reply_judge.pool]` model pools.
 - Fallback chain: falls back completely to `[models.agent]` (including `use_proxy` and `request_params`) when the section is absent and no `REPLY_JUDGE_MODEL_*` environment override is set.
-- When the section or any `REPLY_JUDGE_MODEL_*` override is present, unspecified fields inherit from `[models.agent]` (and `request_params` merges on top of fallback), **except** `use_proxy`, which defaults to `false`.
+- When the section or any `REPLY_JUDGE_MODEL_*` override is present, unspecified fields (including `use_proxy`) inherit from `[models.agent]` (and `request_params` merges on top of fallback); operators must explicitly set `use_proxy = false` to disable an inherited proxy.
 - `config.toml.example` defaults match the shared generation fields (`max_tokens=4096`, `context_window_tokens=32768`, `queue_interval_seconds=1.0`, `api_mode="openai.chat_completions"`, `thinking_enabled=false`, `thinking_budget_tokens=0`, `reasoning_enabled=false`, `reasoning_effort="medium"`, `thinking_param_enabled=true`, `thinking_include_budget=true`, `thinking_tool_call_compat=true`, `reasoning_content_replay=true`, `system_prompt_as_user=false`, `responses_tool_choice_compat=false`, `responses_force_stateless_replay=false`, `prompt_cache_enabled=true`, `stream_enabled=false`, `use_proxy=false`).
 - Environment variable prefix: `REPLY_JUDGE_MODEL_*` (all 21 common generation-model fields).
 
@@ -475,14 +475,14 @@ Defaults:
 
 - Optional model override for the secondary judge (used when `[[models.reply_judge.reviewers]]` is not configured); set a different model to enable heterogeneous judging. Supports full `ChatModelConfig`-level parameters (including `request_params`) and `[models.reply_judge_secondary.pool]` model pools.
 - Fallback chain: falls back to `[models.reply_judge]` (which itself falls back to `[models.agent]`) when the section is absent and no `REPLY_JUDGE_SECONDARY_MODEL_*` environment override is set.
-- When overridden, unspecified fields inherit from `[models.reply_judge]` (`request_params` merges), **except** `use_proxy`, which defaults to `false`.
+- When overridden, unspecified fields (including `use_proxy`) inherit from `[models.reply_judge]` (`request_params` merges); set `use_proxy = false` explicitly to disable an inherited proxy.
 - Environment variable prefix: `REPLY_JUDGE_SECONDARY_MODEL_*` (all 21 common generation-model fields).
 
 #### `[models.silent_memory]` Silent Memory Extraction Model
 
 - Optional model override for background silent memory extraction triggered via the dedicated `__silent_memory__` queue when reply judging reaches the silence threshold. Supports full `ChatModelConfig`-level parameters (including `request_params`) and `[models.silent_memory.pool]` model pools.
 - Fallback chain: falls back to `[models.agent]` when the section is absent and no `SILENT_MEMORY_MODEL_*` environment override is set.
-- When overridden, unspecified fields inherit from `[models.agent]` (`request_params` merges), **except** `use_proxy`, which defaults to `false`.
+- When overridden, unspecified fields (including `use_proxy`) inherit from `[models.agent]` (`request_params` merges); set `use_proxy = false` explicitly to disable an inherited proxy.
 - When `[reply_judge].silent_memory_queue_interval_seconds` is unset, the `__silent_memory__` queue falls back to `models.silent_memory.queue_interval_seconds`.
 - Environment variable prefix: `SILENT_MEMORY_MODEL_*` (all 21 common generation-model fields).
 
@@ -490,7 +490,7 @@ Defaults:
 
 - Optional model override for outbound message persona polishing (used with `[message_polish]` via the dedicated `__message_polish__` queue). Supports full `ChatModelConfig`-level parameters (including `request_params`) and `[models.message_polish.pool]` model pools.
 - Fallback chain: falls back to `[models.chat]` (converted via `chat_to_agent_model_config`) when the section is absent and no `MESSAGE_POLISH_MODEL_*` environment override is set.
-- When overridden, unspecified fields inherit from `[models.chat]` (`request_params` merges), **except** `use_proxy`, which defaults to `false`.
+- When overridden, unspecified fields (including `use_proxy`) inherit from `[models.chat]` (`request_params` merges); set `use_proxy = false` explicitly to disable an inherited proxy.
 - When `[message_polish].queue_interval_seconds` is unset, the `__message_polish__` queue falls back to `models.message_polish.queue_interval_seconds`.
 - Environment variable prefix: `MESSAGE_POLISH_MODEL_*` (all 21 common generation-model fields).
 

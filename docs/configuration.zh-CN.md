@@ -457,7 +457,7 @@ Prompt caching 补充：
 
 - 可选模型覆盖，用于回复评审（配合 `[reply_judge]` 使用）。支持全量 `ChatModelConfig` 级参数（含 `request_params`）与 `[models.reply_judge.pool]` 模型池。
 - 回退链：整个节缺失且无任何 `REPLY_JUDGE_MODEL_*` 环境变量覆盖时，完整回退到 `[models.agent]`（含 `use_proxy` 与 `request_params`）。
-- 节存在或存在任意 `REPLY_JUDGE_MODEL_*` 覆盖时，未填写字段逐项继承 `[models.agent]`（`request_params` 与回退项合并），**但** `use_proxy` 不继承、默认 `false`。
+- 节存在或存在任意 `REPLY_JUDGE_MODEL_*` 覆盖时，未填写字段（含 `use_proxy`）逐项继承 `[models.agent]`（`request_params` 与回退项合并）；如需关闭继承的代理，必须显式设置 `use_proxy = false`。
 - `config.toml.example` 默认值与通用生成字段一致（`max_tokens=4096`、`context_window_tokens=32768`、`queue_interval_seconds=1.0`、`api_mode="openai.chat_completions"`、`thinking_enabled=false`、`thinking_budget_tokens=0`、`reasoning_enabled=false`、`reasoning_effort="medium"`、`thinking_param_enabled=true`、`thinking_include_budget=true`、`thinking_tool_call_compat=true`、`reasoning_content_replay=true`、`system_prompt_as_user=false`、`responses_tool_choice_compat=false`、`responses_force_stateless_replay=false`、`prompt_cache_enabled=true`、`stream_enabled=false`、`use_proxy=false`）。
 - 环境变量前缀：`REPLY_JUDGE_MODEL_*`（覆盖全部 21 个通用生成模型字段）。
 
@@ -475,14 +475,14 @@ Prompt caching 补充：
 
 - 可选模型覆盖，用于未配置 `[[models.reply_judge.reviewers]]` 时的次评审；可配置异构模型实现差异化评审。支持全量 `ChatModelConfig` 级参数（含 `request_params`）与 `[models.reply_judge_secondary.pool]` 模型池。
 - 回退链：整个节缺失且无任何 `REPLY_JUDGE_SECONDARY_MODEL_*` 环境变量覆盖时，完整回退到 `[models.reply_judge]`（后者再回退到 `[models.agent]`）。
-- 存在覆盖时，未填写字段逐项继承 `[models.reply_judge]`（`request_params` 合并），**但** `use_proxy` 不继承、默认 `false`。
+- 存在覆盖时，未填写字段（含 `use_proxy`）逐项继承 `[models.reply_judge]`（`request_params` 合并）；如需关闭继承的代理，必须显式设置 `use_proxy = false`。
 - 环境变量前缀：`REPLY_JUDGE_SECONDARY_MODEL_*`（覆盖全部 21 个通用生成模型字段）。
 
 #### `[models.silent_memory]` 静默记忆提取模型
 
 - 可选模型覆盖，用于在回复评审达到静默阈值时经 `__silent_memory__` 独立队列异步提取值得记住的观察事实。支持全量 `ChatModelConfig` 级参数（含 `request_params`）与 `[models.silent_memory.pool]` 模型池。
 - 回退链：整个节缺失且无任何 `SILENT_MEMORY_MODEL_*` 环境变量覆盖时，完整回退到 `[models.agent]`。
-- 存在覆盖时，未填写字段逐项继承 `[models.agent]`（`request_params` 合并），**但** `use_proxy` 不继承、默认 `false`。
+- 存在覆盖时，未填写字段（含 `use_proxy`）逐项继承 `[models.agent]`（`request_params` 合并）；如需关闭继承的代理，必须显式设置 `use_proxy = false`。
 - 当 `[reply_judge].silent_memory_queue_interval_seconds` 未设置时，`__silent_memory__` 独立队列发车间隔回退到 `models.silent_memory.queue_interval_seconds`。
 - 环境变量前缀：`SILENT_MEMORY_MODEL_*`（覆盖全部 21 个通用生成模型字段）。
 
@@ -490,7 +490,7 @@ Prompt caching 补充：
 
 - 可选模型覆盖，用于外发消息人格润色（配合 `[message_polish]` 与 `__message_polish__` 独立队列使用）。支持全量 `ChatModelConfig` 级参数（含 `request_params`）与 `[models.message_polish.pool]` 模型池。
 - 回退链：整个节缺失且无任何 `MESSAGE_POLISH_MODEL_*` 环境变量覆盖时，完整回退到 `[models.chat]`（经 `chat_to_agent_model_config` 转换）。
-- 存在覆盖时，未填写字段逐项继承 `[models.chat]`（`request_params` 合并），**但** `use_proxy` 不继承、默认 `false`。
+- 存在覆盖时，未填写字段（含 `use_proxy`）逐项继承 `[models.chat]`（`request_params` 合并）；如需关闭继承的代理，必须显式设置 `use_proxy = false`。
 - 当 `[message_polish].queue_interval_seconds` 未设置时，`__message_polish__` 独立队列发车间隔回退到 `models.message_polish.queue_interval_seconds`。
 - 环境变量前缀：`MESSAGE_POLISH_MODEL_*`（覆盖全部 21 个通用生成模型字段）。
 

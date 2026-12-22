@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+import contextvars
 from dataclasses import dataclass
 import logging
 from typing import TYPE_CHECKING, Any, cast
@@ -136,12 +137,14 @@ class BackgroundMixin:
         event = asyncio.Event()
         result_holder: dict[str, Any] = {}
         bundle_state = QueuedBundleState()
+        caller_context = contextvars.copy_context()
         request: dict[str, Any] = {
             "type": "reply_judge_bundle",
             "runner": runner,
             "event": event,
             "result_holder": result_holder,
             "_bundle_state": bundle_state,
+            "_caller_context": caller_context,
         }
         if metadata:
             for key, value in metadata.items():
@@ -192,7 +195,13 @@ class BackgroundMixin:
         async def _invoke_runner() -> Any:
             return await runner()
 
-        task: asyncio.Task[Any] = asyncio.create_task(_invoke_runner())
+        caller_context = request.get("_caller_context")
+        if isinstance(caller_context, contextvars.Context):
+            task: asyncio.Task[Any] = asyncio.create_task(
+                _invoke_runner(), context=caller_context
+            )
+        else:
+            task = asyncio.create_task(_invoke_runner())
         if isinstance(bundle_state, QueuedBundleState):
             bundle_state.task = task
             if bundle_state.cancelled:

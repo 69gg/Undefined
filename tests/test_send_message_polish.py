@@ -443,3 +443,81 @@ async def test_send_tools_reject_unresolvable_attachment_before_polish() -> None
     assert "发送失败：" in private_result
     polish_cb.assert_not_awaited()
     sender.send_address_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_send_tools_rerender_after_polish_even_when_unchanged() -> None:
+    class _ExpiringRegistry:
+        def __init__(self) -> None:
+            self.available = True
+
+        async def resolve_async(self, _uid: str, _scope: str) -> Any:
+            if not self.available:
+                return None
+            return SimpleNamespace(
+                uid="pic_temp",
+                kind="image",
+                local_path="/tmp/temp.png",
+                source_ref="https://example.com/temp.png",
+                mime_type="image/png",
+                display_name="temp.png",
+                size_bytes=123,
+            )
+
+    # 1. send_message：润色返回原文，但期间附件已被淘汰
+    group_registry = _ExpiringRegistry()
+
+    async def _expire_and_return_same(
+        text: str, *, context: dict[str, Any] | None = None, channel: str | None = None
+    ) -> str:
+        _ = (context, channel)
+        group_registry.available = False
+        return text
+
+    sender = SimpleNamespace(send_address_message=AsyncMock())
+    group_context: dict[str, Any] = {
+        "mark_message_sent_this_turn": mark_message_sent_this_turn,
+        "request_type": "group",
+        "group_id": 10001,
+        "runtime_config": _runtime_config(allow_group=True),
+        "attachment_registry": group_registry,
+        "sender": sender,
+        "polish_message_callback": _expire_and_return_same,
+    }
+    group_result = await send_message_handler.execute(
+        {"message": '看图 <attachment uid="pic_temp"/>'},
+        group_context,
+    )
+    assert "发送失败：" in group_result
+    sender.send_address_message.assert_not_awaited()
+
+    # 2. send_private_message：润色抛出异常回退原文，但期间附件已被淘汰
+    private_registry = _ExpiringRegistry()
+
+    async def _expire_and_fail(
+        text: str, *, context: dict[str, Any] | None = None, channel: str | None = None
+    ) -> str:
+        _ = (text, context, channel)
+        private_registry.available = False
+        raise RuntimeError("polish boom")
+
+    private_context: dict[str, Any] = {
+        "mark_message_sent_this_turn": mark_message_sent_this_turn,
+        "resolve_delivery_address": resolve_delivery_address,
+        "parse_delivery_address": parse_delivery_address,
+        "request_type": "private",
+        "user_id": 20001,
+        "runtime_config": _runtime_config(allow_private=True),
+        "attachment_registry": private_registry,
+        "sender": sender,
+        "polish_message_callback": _expire_and_fail,
+    }
+    private_result = await send_private_message_handler.execute(
+        {
+            "user_id": 20001,
+            "message": '私聊看图 <attachment uid="pic_temp"/>',
+        },
+        private_context,
+    )
+    assert "发送失败：" in private_result
+    sender.send_address_message.assert_not_awaited()

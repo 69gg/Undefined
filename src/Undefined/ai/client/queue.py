@@ -162,6 +162,12 @@ class ClientQueueMixin(ClientSetupMixin):
                 lane=resolved_queue_lane,
                 model_name=resolved_queue_key,
             )
+            explicit_queue_key = bool((queue_key or "").strip())
+            queue_interval_seconds: float | None = None
+            if explicit_queue_key and hasattr(self._queue_manager, "get_interval"):
+                queue_interval_seconds = self._queue_manager.get_interval(
+                    resolved_queue_key
+                )
             wait_timeout = compute_queued_llm_timeout_seconds(
                 self._get_runtime_config(),
                 model_config,
@@ -173,6 +179,7 @@ class ClientQueueMixin(ClientSetupMixin):
                 ),
                 # 首次 dispatch 间隔已含在 estimated_wait 中，避免重复计入
                 include_first_dispatch_interval=False,
+                queue_interval_seconds=queue_interval_seconds,
             )
             try:
                 await asyncio.wait_for(event.wait(), timeout=wait_timeout)

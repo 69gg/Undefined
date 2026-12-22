@@ -440,3 +440,98 @@ async def test_submit_queued_llm_call_defaults_and_background_wrapper_compat() -
         QUEUE_LANE_BACKGROUND,
         QUEUE_LANE_BACKGROUND,
     ]
+
+
+@pytest.mark.asyncio
+async def test_submit_queued_llm_call_includes_explicit_queue_key_interval_in_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured_timeouts: list[float] = []
+    original_wait_for = asyncio.wait_for
+
+    async def _recording_wait_for(awaitable: Any, timeout: float | None = None) -> Any:
+        if timeout is not None:
+            captured_timeouts.append(timeout)
+        return await original_wait_for(awaitable, timeout=timeout)
+
+    monkeypatch.setattr(asyncio, "wait_for", _recording_wait_for)
+
+    class _IntervalQueueManager(_RecordingQueueManager):
+        def get_max_retries(self) -> int:
+            return 1
+
+        def get_interval(self, model_name: str) -> float:
+            if model_name == QUEUE_KEY_MESSAGE_POLISH:
+                return 1000.0
+            return 1.0
+
+    client = _DummyQueueClient()
+    client._queue_manager = _IntervalQueueManager(client)
+    model_config = SimpleNamespace(
+        model_name="polish-model",
+        max_tokens=128,
+        queue_interval_seconds=1.0,
+    )
+
+    await client.submit_queued_llm_call(
+        model_config=model_config,
+        messages=[{"role": "user", "content": "hi"}],
+        queue_lane=QUEUE_LANE_BACKGROUND,
+        queue_key=QUEUE_KEY_MESSAGE_POLISH,
+    )
+    await client.submit_queued_llm_call(
+        model_config=model_config,
+        messages=[{"role": "user", "content": "default"}],
+        queue_lane=QUEUE_LANE_BACKGROUND,
+    )
+
+    assert len(captured_timeouts) == 2
+    # 2 * 480 + 1000 + 30 = 1990.0 (uses explicit queue_key interval)
+    assert captured_timeouts[0] == pytest.approx(1990.0)
+    # 2 * 480 + 1 + 30 = 991.0 (keeps model-name default without explicit queue_key)
+    assert captured_timeouts[1] == pytest.approx(991.0)
+
+
+@pytest.mark.asyncio
+async def test_reply_judge_bundle_preserves_submitting_request_context() -> None:
+    from Undefined.context import RequestContext
+    from Undefined.services.coordinator.background import BackgroundMixin
+
+    class _DummyCoordinator(BackgroundMixin):
+        def __init__(self, queue_manager: QueueManager) -> None:
+            self.queue_manager = queue_manager
+
+    qm = QueueManager(model_intervals={QUEUE_KEY_REPLY_JUDGE: 0.0})
+    coord = _DummyCoordinator(qm)
+
+    async def _handler(req: dict[str, Any]) -> None:
+        if req.get("type") == "reply_judge_bundle":
+            await coord._execute_reply_judge_bundle(req)
+
+    qm.start(_handler)
+    try:
+        observed_groups: list[int | None] = []
+
+        async def _submit_for_group(group_id: int) -> int | None:
+            async with RequestContext(
+                request_type="group", group_id=group_id, user_id=100 + group_id
+            ):
+
+                async def _runner() -> int | None:
+                    current = RequestContext.current()
+                    gid = current.group_id if current is not None else None
+                    observed_groups.append(gid)
+                    return gid
+
+                res = await coord._submit_reply_judge_bundle(
+                    _runner, queue_lane=QUEUE_LANE_GROUP_NORMAL
+                )
+                return res if isinstance(res, int) else None
+
+        first = await _submit_for_group(11111)
+        second = await _submit_for_group(22222)
+        assert first == 11111
+        assert second == 22222
+        assert observed_groups == [11111, 22222]
+    finally:
+        await qm.stop()
