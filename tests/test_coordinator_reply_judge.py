@@ -58,6 +58,7 @@ def _make_coordinator(
         ask=ask_mock,
         memory_storage=SimpleNamespace(),
         runtime_config=SimpleNamespace(),
+        attachment_registry=SimpleNamespace(name="fake-registry"),
         _cognitive_service=SimpleNamespace(enabled=True),
         _end_summary_storage=SimpleNamespace(),
         _prompt_builder=SimpleNamespace(end_summaries=[]),
@@ -169,10 +170,19 @@ async def test_execute_auto_reply_silent_decision_runs_silent_memory(
     )
 
     judge_mock.assert_awaited_once()
+    assert judge_mock.await_args is not None
+    assert (
+        judge_mock.await_args.kwargs["tool_context"]["attachment_registry"]
+        is coordinator.ai.attachment_registry
+    )
     ask_mock.assert_not_awaited()
     silent_mock.assert_awaited_once()
     assert silent_mock.await_args is not None
     silent_kwargs = silent_mock.await_args.kwargs
+    assert (
+        silent_kwargs["context"]["attachment_registry"]
+        is coordinator.ai.attachment_registry
+    )
     assert silent_kwargs["current_batch_xml"] == "<message>你们吃了吗</message>"
     assert silent_kwargs["full_question"] == "full-prompt"
     assert silent_kwargs["recent_messages"] == snapshot

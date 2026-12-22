@@ -483,3 +483,57 @@ async def test_silent_memory_reports_cognitive_enqueue_error_and_still_runs_sink
     assert result.enqueued_job_id is None
     assert result.error == "cognitive_enqueue_failed:queue unavailable"
     assert seen == ["cognitive_enqueue_failed:queue unavailable"]
+
+
+@pytest.mark.asyncio
+async def test_silent_memory_marks_committed_only_when_persisted() -> None:
+    from Undefined.context import RequestContext
+
+    async def _enqueue_request(**_kwargs: Any) -> dict[str, Any]:
+        return _submit_response(
+            observations=["QQ号20001（昵称张三）喜欢 Rust"],
+            memo="",
+        )
+
+    async def _empty_request(**_kwargs: Any) -> dict[str, Any]:
+        return _submit_response(observations=[], memo="")
+
+    svc_commit = SilentMemoryService(
+        lambda: _make_config(),
+        SimpleNamespace(request=_enqueue_request),
+    )
+    async with RequestContext(
+        request_type="group", group_id=12345, sender_id=20001
+    ) as ctx:
+        ctx_dict: dict[str, Any] = {"request_type": "group", "group_id": 12345}
+        result = await svc_commit.process_silent_batch(
+            current_batch_xml=_multi_batch_xml(),
+            full_question=_multi_batch_xml(),
+            recent_messages=[],
+            context=ctx_dict,
+            cognitive_service=SimpleNamespace(
+                enabled=True,
+                enqueue_job=AsyncMock(return_value="job-42"),
+            ),
+        )
+        assert result.enqueued_job_id == "job-42"
+        assert ctx_dict.get("silent_memory_committed") is True
+        assert ctx.get_resource("silent_memory_committed") is True
+
+    svc_empty = SilentMemoryService(
+        lambda: _make_config(),
+        SimpleNamespace(request=_empty_request),
+    )
+    async with RequestContext(
+        request_type="group", group_id=12345, sender_id=20001
+    ) as ctx_empty:
+        empty_dict: dict[str, Any] = {"request_type": "group", "group_id": 12345}
+        await svc_empty.process_silent_batch(
+            current_batch_xml=_multi_batch_xml(),
+            full_question=_multi_batch_xml(),
+            recent_messages=[],
+            context=empty_dict,
+            cognitive_service=SimpleNamespace(enabled=True, enqueue_job=AsyncMock()),
+        )
+        assert not empty_dict.get("silent_memory_committed")
+        assert not ctx_empty.get_resource("silent_memory_committed")

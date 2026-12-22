@@ -13,6 +13,7 @@ import time
 from typing import Any, Final
 
 from Undefined.ai.prompts.current_input import drop_current_input_batch_if_duplicated
+from Undefined.context import RequestContext
 from Undefined.end_summary_storage import (
     EndSummaryLocation,
     EndSummaryRecord,
@@ -110,6 +111,14 @@ def _clamp_int(value: int, min_value: int, max_value: int) -> int:
     if value > max_value:
         return max_value
     return value
+
+
+def _mark_silent_memory_committed(context: dict[str, Any]) -> None:
+    """标记本轮投机批次已向持久化记忆存储提交工作，防止后续重放。"""
+    context["silent_memory_committed"] = True
+    req_ctx = RequestContext.current()
+    if req_ctx is not None:
+        req_ctx.set_resource("silent_memory_committed", True)
 
 
 def _clip_text(value: Any, max_len: int) -> str:
@@ -582,6 +591,8 @@ class SilentMemoryService:
                     force=True,
                 )
                 enqueued_job_id = str(raw_job_id) if raw_job_id is not None else None
+                if enqueued_job_id:
+                    _mark_silent_memory_committed(context)
                 logger.info(
                     "[静默记忆] 认知任务已入队: job_id=%s obs=%d has_memo=%s %.2fs",
                     enqueued_job_id or "",
@@ -605,12 +616,14 @@ class SilentMemoryService:
             )
 
         if memo:
-            _, summary_err = await self._write_end_summary(
+            summary_written, summary_err = await self._write_end_summary(
                 memo,
                 context=context,
                 end_summary_storage=end_summary_storage,
                 end_summaries=resolved_end_summaries,
             )
+            if summary_written:
+                _mark_silent_memory_committed(context)
             if summary_err:
                 errors.append(summary_err)
 

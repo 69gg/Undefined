@@ -38,17 +38,17 @@ _PROTECTED_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
         r"<attachment\b[^>]*?/?>|<pic\b[^>]*?/?>|<forward\b[^>]*?/?>",
         re.IGNORECASE,
     ),
-    # 4. CQ codes and @ mentions
-    re.compile(r"\[CQ:[^\]]+\]|\[@\d+\]"),
+    # 4. CQ codes and @ mentions (including brace-compatible [@{qq}])
+    re.compile(r"\[CQ:[^\]]+\]|\[@\{?\d+\}?\]"),
 )
 
 _URL_CANDIDATE_RE: Final[re.Pattern[str]] = re.compile(
-    r"https?://[^\s<>\"'，。！？；：、\]】⟦⟧]+"
+    r"https?://(?:(?!⟦U_KEEP_\d+⟧)[^\s<>\"'，。！？；：、\]】])+"
 )
 _URL_TRAILING_PUNCT: Final[str] = ".,;:!?"
 
 _ACTIVE_TRANSPORT_SYNTAX_RE: Final[re.Pattern[str]] = re.compile(
-    r"<attachment\b[^>]*?/?>|<pic\b[^>]*?/?>|<forward\b[^>]*?/?>|\[CQ:[^\]]+\]|\[@\d+\]",
+    r"<attachment\b[^>]*?/?>|<pic\b[^>]*?/?>|<forward\b[^>]*?/?>|\[CQ:[^\]]+\]|\[@\{?\d+\}?\]",
     re.IGNORECASE,
 )
 

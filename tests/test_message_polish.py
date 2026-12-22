@@ -552,3 +552,37 @@ async def test_polish_excludes_cognitive_tools_and_strips_cognitive_service() ->
     assert captured_tool_names == ["memory.list"]
     assert len(captured_contexts) == 1
     assert "cognitive_service" not in captured_contexts[0]
+
+
+def test_protect_url_preserves_literal_corner_brackets_and_stops_at_token() -> None:
+    draft = (
+        "地址 https://example.com/a⟦name⟧ 以及紧邻行内代码 https://example.com/b`tag`"
+    )
+    protected, tokens = protect_special_segments(draft)
+    assert len(tokens) == 3
+    values = set(tokens.values())
+    assert "https://example.com/a⟦name⟧" in values
+    assert "https://example.com/b" in values
+    assert "`tag`" in values
+    assert not any("⟦U_KEEP_" in val for val in values)
+    assert restore_special_segments(protected, tokens) == draft
+
+
+def test_protect_and_reject_brace_compatible_at_mentions() -> None:
+    draft = "提醒 [@{123456}] 看一下文档"
+    protected, tokens = protect_special_segments(draft)
+    assert len(tokens) == 1
+    assert "[@{123456}]" in tokens.values()
+    assert restore_special_segments(protected, tokens) == draft
+
+    plain_draft = "请看这段说明"
+    plain_protected, plain_tokens = protect_special_segments(plain_draft)
+    for injected in ("[@{123456}]", "[@{123456]", "[@123456}]", "[@123456]"):
+        assert (
+            restore_special_segments(
+                f"{plain_protected} {injected}",
+                plain_tokens,
+                expected_sequence=[],
+            )
+            is None
+        )

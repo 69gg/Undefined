@@ -275,6 +275,7 @@ class GroupReplyMixin:
             async def send_like_cb(uid: int, times: int = 1) -> None:
                 await self.onebot.send_like(uid, times)
 
+            attachment_registry = getattr(self.ai, "attachment_registry", None)
             ai_client = self.ai
             memory_storage = self.ai.memory_storage
             runtime_config = self.ai.runtime_config
@@ -295,6 +296,8 @@ class GroupReplyMixin:
             for key, value in resources.items():
                 if value is not None:
                     ctx.set_resource(key, value)
+            if attachment_registry is not None:
+                ctx.set_resource("attachment_registry", attachment_registry)
             if trigger_message_id is not None:
                 ctx.set_resource("trigger_message_id", trigger_message_id)
             if message_ids:
