@@ -4,9 +4,11 @@ from __future__ import annotations
 
 
 import logging
-from dataclasses import dataclass, field as dataclass_field, fields
+from dataclasses import dataclass, field as dataclass_field, fields, replace
 from pathlib import Path
 from typing import Any, Optional
+
+from Undefined.utils.request_params import merge_request_params
 
 from .admin import load_local_admins, save_local_admins
 from .domain_parsers import _update_dataclass
@@ -23,14 +25,19 @@ from .models import (
     ImageGenModelConfig,
     MemeConfig,
     MessageBatcherConfig,
+    MessagePolishConfig,
     NagaConfig,
     PromptSystemInfoConfig,
     RenderCacheConfig,
+    ReplyJudgeConfig,
+    ReplyJudgeReviewerEntry,
     RerankModelConfig,
     SecurityModelConfig,
     VisionModelConfig,
     WeixinConfig,
 )
+from .parsers.message_polish import chat_to_agent_model_config
+from .parsers.reply_judge import validate_reply_judge_config
 from .toml_io import _load_env, load_toml_data
 from .onebot import FileSendMode
 
@@ -282,6 +289,19 @@ class Config:
     models_image_edit: ImageGenModelConfig
     # 条件驱动自动化（带默认值，避免手工构造 Config 的测试缺字段）
     automations: AutomationsConfig = dataclass_field(default_factory=AutomationsConfig)
+    # 回复双评与静默记忆提取
+    reply_judge: ReplyJudgeConfig = dataclass_field(default_factory=ReplyJudgeConfig)
+    # 外发消息人格润色
+    message_polish: MessagePolishConfig = dataclass_field(
+        default_factory=MessagePolishConfig
+    )
+    reply_judge_model: AgentModelConfig | None = None
+    reply_judge_secondary_model: AgentModelConfig | None = None
+    reply_judge_reviewers: list[ReplyJudgeReviewerEntry] = dataclass_field(
+        default_factory=list
+    )
+    silent_memory_model: AgentModelConfig | None = None
+    message_polish_model: AgentModelConfig | None = None
     _allowed_group_ids_set: set[int] = dataclass_field(
         default_factory=set,
         init=False,
@@ -359,6 +379,26 @@ class Config:
     )
 
     def __post_init__(self) -> None:
+        if self.reply_judge_model is None:
+            self.reply_judge_model = replace(
+                self.agent_model,
+                request_params=merge_request_params(self.agent_model.request_params),
+            )
+        if self.reply_judge_secondary_model is None:
+            self.reply_judge_secondary_model = replace(
+                self.reply_judge_model,
+                request_params=merge_request_params(
+                    self.reply_judge_model.request_params
+                ),
+            )
+        if self.silent_memory_model is None:
+            self.silent_memory_model = replace(
+                self.agent_model,
+                request_params=merge_request_params(self.agent_model.request_params),
+            )
+        if self.message_polish_model is None:
+            self.message_polish_model = chat_to_agent_model_config(self.chat_model)
+        validate_reply_judge_config(self.reply_judge, self.reply_judge_reviewers)
         self._refresh_runtime_sets()
 
     def _refresh_runtime_sets(self) -> None:
@@ -647,6 +687,16 @@ class Config:
 
         return bool(self.security_model_enabled)
 
+    def reply_judge_enabled(self) -> bool:
+        """是否启用回复双评与静默记忆提取。"""
+
+        return bool(self.reply_judge.enabled)
+
+    def message_polish_enabled(self) -> bool:
+        """是否启用外发消息人格润色。"""
+
+        return bool(self.message_polish.enabled)
+
     def resolve_embedding_model(self, feature: str) -> EmbeddingModelConfig:
         """返回指定功能实际生效的 embedding 配置。
 
@@ -689,6 +739,8 @@ class Config:
                         # WeixinService 等组件在构造时持有该对象，替换身份会导致
                         # 热更新后仍读到旧值，因此同样原地展开更新
                         WeixinConfig,
+                        ReplyJudgeConfig,
+                        MessagePolishConfig,
                     ),
                 ):
                     changes.update(_update_dataclass(old_value, new_value, prefix=name))

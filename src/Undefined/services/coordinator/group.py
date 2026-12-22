@@ -6,8 +6,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Sequence
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Literal, Optional
+from typing import TYPE_CHECKING, Any, Final, Literal, Optional
 
 from Undefined.attachments import attachment_refs_to_xml
 from Undefined.context import RequestContext
@@ -18,6 +19,8 @@ from Undefined.services.message_batcher import (
     BufferedMessage,
     make_scope,
 )
+from Undefined.services.standalone_agent_runtime import extract_current_batch_xml
+from Undefined.utils.coerce import was_message_sent
 from Undefined.utils.recent_messages import get_recent_messages_prefer_local
 from Undefined.utils.xml import (
     escape_xml_attr,
@@ -28,12 +31,18 @@ from Undefined.utils.message_targets import DeliveryAddress
 if TYPE_CHECKING:
     from Undefined.config import Config
     from Undefined.services.message_batcher import BufferedMessage
+    from Undefined.services.reply_judge import ReplyJudgeService
     from Undefined.services.security import SecurityService
+    from Undefined.services.silent_memory import SilentMemoryService
     from Undefined.utils.history import MessageHistoryManager
     from Undefined.automations.service import AutomationService
     from Undefined.utils.sender import MessageSender
 
 logger = logging.getLogger(__name__)
+
+_BUCKET_MEMORY_TTL_SECONDS: Final[float] = 600.0
+_BUCKET_MEMORY_MAX_ENTRIES: Final[int] = 256
+_PENDING_BUCKET_WRITE_WAIT_SECONDS: Final[float] = 5.0
 
 
 _GROUP_STRATEGY_FOOTER = """
@@ -105,14 +114,288 @@ class GroupReplyMixin:
         config: Config
         history_manager: MessageHistoryManager
         onebot: Any
+        reply_judge_service: ReplyJudgeService
         scheduler: AutomationService
         security: SecurityService
         sender: MessageSender
+        silent_memory_service: SilentMemoryService
+        _bucket_extracted_memories: dict[tuple[Any, ...], dict[str, Any]]
+        _pending_bucket_writes: dict[
+            tuple[Any, ...], dict[asyncio.Task[Any], dict[str, Any]]
+        ]
 
         async def _dispatch_grouped_request(
             self, items: list[BufferedMessage]
         ) -> None: ...
         async def _send_media(self, tid: int, mtype: str, path: str) -> None: ...
+
+    def _get_bucket_memory_ttl_seconds(self) -> float:
+        """动态计算桶记忆缓存 TTL：至少 600s，且覆盖配置的批处理窗口上限。"""
+        ttl = _BUCKET_MEMORY_TTL_SECONDS
+        batcher_cfg = getattr(getattr(self, "config", None), "message_batcher", None)
+        if batcher_cfg is not None:
+            for attr in ("window_seconds", "max_window_seconds"):
+                raw_value = getattr(batcher_cfg, attr, 0.0)
+                if isinstance(raw_value, bool):
+                    continue
+                try:
+                    parsed = float(raw_value)
+                except (TypeError, ValueError):
+                    continue
+                if parsed > 0:
+                    ttl = max(ttl, parsed + 60.0)
+        return ttl
+
+    def _get_bucket_memory_store(self) -> dict[tuple[Any, ...], dict[str, Any]]:
+        """获取并清理按消息桶锚点索引的已提取记忆缓存。"""
+        store = getattr(self, "_bucket_extracted_memories", None)
+        if not isinstance(store, dict):
+            store = {}
+            setattr(self, "_bucket_extracted_memories", store)
+        ttl_seconds = self._get_bucket_memory_ttl_seconds()
+        now = time.monotonic()
+        expired_keys = [
+            key
+            for key, entry in store.items()
+            if not isinstance(entry, dict)
+            or now - float(entry.get("updated_at", 0.0) or 0.0) > ttl_seconds
+        ]
+        for key in expired_keys:
+            store.pop(key, None)
+        if len(store) > _BUCKET_MEMORY_MAX_ENTRIES:
+            overflow = len(store) - _BUCKET_MEMORY_MAX_ENTRIES
+            oldest_keys = [
+                key
+                for key, _ in sorted(
+                    store.items(),
+                    key=lambda pair: float(pair[1].get("updated_at", 0.0) or 0.0),
+                )[:overflow]
+            ]
+            for key in oldest_keys:
+                store.pop(key, None)
+        return store
+
+    def _get_bucket_extracted_memory(
+        self, anchor: tuple[Any, ...] | None
+    ) -> dict[str, Any] | None:
+        """读取指定消息桶已提交记忆的拷贝快照（含仍在途写入的只读合并）；无内容时返回 None。"""
+        if anchor is None:
+            return None
+        entry = self._get_bucket_memory_store().get(anchor)
+
+        def _append_unique(target: list[str], raw: Any) -> None:
+            if isinstance(raw, (str, bytes, bytearray)):
+                return
+            for item in raw or ():
+                text = str(item).strip()
+                if text and text not in target:
+                    target.append(text)
+
+        observations: list[str] = []
+        summary_memos: list[str] = []
+        cognitive_memos: list[str] = []
+        memos: list[str] = []
+        covered_count = 0
+        if isinstance(entry, dict):
+            _append_unique(observations, entry.get("observations"))
+            _append_unique(summary_memos, entry.get("summary_memos"))
+            _append_unique(cognitive_memos, entry.get("cognitive_memos"))
+            _append_unique(memos, entry.get("memos"))
+            covered_count = int(entry.get("covered_message_count", 0) or 0)
+
+        # 若前序写入超时仍在途，仅并入当轮只读快照避免并发重入队，不污染持久化已提交缓存。
+        pending_map = self._get_pending_bucket_writes_store().get(anchor)
+        if isinstance(pending_map, dict):
+            for task, meta in list(pending_map.items()):
+                if task.done() or not isinstance(meta, dict):
+                    continue
+                destination = str(meta.get("destination") or "")
+                memo_text = str(meta.get("memo") or "").strip()
+                if destination == "cognitive":
+                    _append_unique(observations, meta.get("observations"))
+                    if memo_text and memo_text not in cognitive_memos:
+                        cognitive_memos.append(memo_text)
+                    if memo_text and memo_text not in memos:
+                        memos.append(memo_text)
+                elif destination == "summary":
+                    if memo_text and memo_text not in summary_memos:
+                        summary_memos.append(memo_text)
+                    if memo_text and memo_text not in memos:
+                        memos.append(memo_text)
+
+        if not observations and not memos and not summary_memos and not cognitive_memos:
+            return None
+        return {
+            "observations": observations,
+            "memos": memos,
+            "summary_memos": summary_memos,
+            "cognitive_memos": cognitive_memos,
+            "covered_message_count": covered_count,
+        }
+
+    def _record_bucket_extracted_memory(
+        self,
+        anchor: tuple[Any, ...] | None,
+        *,
+        observations: Sequence[str],
+        memo: str = "",
+        summary_memo: str = "",
+        cognitive_memo: str = "",
+        covered_message_count: int,
+    ) -> None:
+        """合并记录当前消息桶已实际提交的观察与备忘（按写入目标分别记录）。"""
+        if anchor is None:
+            return
+        cleaned_obs: list[str] = []
+        for item in observations:
+            text = str(item).strip()
+            if text and text not in cleaned_obs:
+                cleaned_obs.append(text)
+        cleaned_memo = str(memo or "").strip()
+        cleaned_summary_memo = str(summary_memo or cleaned_memo).strip()
+        cleaned_cognitive_memo = str(cognitive_memo or cleaned_memo).strip()
+        if not cleaned_obs and not cleaned_summary_memo and not cleaned_cognitive_memo:
+            return
+
+        store = self._get_bucket_memory_store()
+        existing = store.get(anchor)
+        merged_obs: list[str] = []
+        merged_summary_memos: list[str] = []
+        merged_cognitive_memos: list[str] = []
+        merged_memos: list[str] = []
+        existing_count = 0
+
+        def _extend_unique(target: list[str], raw: Any) -> None:
+            if isinstance(raw, (str, bytes, bytearray)):
+                return
+            for item in raw or ():
+                text = str(item).strip()
+                if text and text not in target:
+                    target.append(text)
+
+        if isinstance(existing, dict):
+            _extend_unique(merged_obs, existing.get("observations"))
+            _extend_unique(merged_summary_memos, existing.get("summary_memos"))
+            _extend_unique(merged_cognitive_memos, existing.get("cognitive_memos"))
+            _extend_unique(merged_memos, existing.get("memos"))
+            existing_count = int(existing.get("covered_message_count", 0) or 0)
+
+        for item in cleaned_obs:
+            if item not in merged_obs:
+                merged_obs.append(item)
+        if cleaned_summary_memo and cleaned_summary_memo not in merged_summary_memos:
+            merged_summary_memos.append(cleaned_summary_memo)
+        if (
+            cleaned_cognitive_memo
+            and cleaned_cognitive_memo not in merged_cognitive_memos
+        ):
+            merged_cognitive_memos.append(cleaned_cognitive_memo)
+        for item in (cleaned_summary_memo, cleaned_cognitive_memo):
+            if item and item not in merged_memos:
+                merged_memos.append(item)
+
+        store[anchor] = {
+            "observations": merged_obs,
+            "memos": merged_memos,
+            "summary_memos": merged_summary_memos,
+            "cognitive_memos": merged_cognitive_memos,
+            "covered_message_count": max(
+                existing_count, int(covered_message_count or 0)
+            ),
+            "updated_at": time.monotonic(),
+        }
+        if len(store) > _BUCKET_MEMORY_MAX_ENTRIES:
+            self._get_bucket_memory_store()
+
+    def _clear_bucket_extracted_memory(self, anchor: tuple[Any, ...] | None) -> None:
+        """移除指定消息桶的已提取记忆缓存。"""
+        if anchor is None:
+            return
+        store = getattr(self, "_bucket_extracted_memories", None)
+        if isinstance(store, dict):
+            store.pop(anchor, None)
+
+    def _get_pending_bucket_writes_store(
+        self,
+    ) -> dict[tuple[Any, ...], dict[asyncio.Task[Any], dict[str, Any]]]:
+        """获取按消息桶锚点追踪的在途静默记忆写入任务与元信息。"""
+        store = getattr(self, "_pending_bucket_writes", None)
+        if not isinstance(store, dict):
+            store = {}
+            setattr(self, "_pending_bucket_writes", store)
+        return store
+
+    def _track_bucket_write_task(
+        self,
+        anchor: tuple[Any, ...] | None,
+        task: asyncio.Task[Any],
+        destination: str = "",
+        observations: Sequence[str] = (),
+        memo: str = "",
+    ) -> None:
+        """登记某消息桶的在途静默写入任务，完成时自动清理。"""
+        if anchor is None:
+            return
+        store = self._get_pending_bucket_writes_store()
+        bucket_tasks = store.setdefault(anchor, {})
+        bucket_tasks[task] = {
+            "destination": destination,
+            "observations": tuple(
+                str(item).strip() for item in observations if str(item).strip()
+            ),
+            "memo": str(memo or "").strip(),
+        }
+
+        def _cleanup(done_task: asyncio.Task[Any]) -> None:
+            current_tasks = store.get(anchor)
+            if current_tasks is None:
+                return
+            current_tasks.pop(done_task, None)
+            if not current_tasks:
+                store.pop(anchor, None)
+
+        task.add_done_callback(_cleanup)
+
+    async def _await_pending_bucket_writes(
+        self,
+        anchor: tuple[Any, ...] | None,
+        *,
+        timeout: float = _PENDING_BUCKET_WRITE_WAIT_SECONDS,
+    ) -> None:
+        """等待同桶前序已取消轮次尚未收敛的静默记忆写入及其完成回调，避免漏去重竞态。"""
+        if anchor is None:
+            return
+        store = self._get_pending_bucket_writes_store()
+        pending = list(store.get(anchor, ()))
+        if not pending:
+            return
+        deadline = time.monotonic() + timeout
+        try:
+            while pending:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise asyncio.TimeoutError
+                unfinished = [task for task in pending if not task.done()]
+                if unfinished:
+                    await asyncio.wait_for(
+                        asyncio.gather(
+                            *(asyncio.shield(task) for task in unfinished),
+                            return_exceptions=True,
+                        ),
+                        timeout=remaining,
+                    )
+                # CPython 中 task.done() 在 done_callback 执行前即变为 True；
+                # _cleanup 注册在 _on_done 之后，让出事件循环直到完成回调清空集合。
+                if store.get(anchor):
+                    await asyncio.sleep(0)
+                pending = list(store.get(anchor, ()))
+        except asyncio.CancelledError:
+            raise
+        except asyncio.TimeoutError:
+            logger.debug(
+                "[静默记忆] 等待同桶在途写入超时，继续执行当前轮次: count=%s",
+                len(pending),
+            )
 
     async def handle_auto_reply(
         self,
@@ -204,6 +487,12 @@ class GroupReplyMixin:
         sender_name = str(request.get("sender_name") or "未知用户")
         group_name = str(request.get("group_name") or "未知群聊")
         full_question = request["full_question"]
+        is_at_bot = bool(request.get("is_at_bot", False))
+        is_poke = bool(request.get("is_poke", False))
+        current_batch_xml = str(
+            request.get("current_batch_xml") or extract_current_batch_xml(full_question)
+        )
+        batched_count = int(request.get("batched_count", 1) or 1)
         trigger_message_id = request.get("trigger_message_id")
         message_ids = [
             str(item).strip()
@@ -222,6 +511,11 @@ class GroupReplyMixin:
         batch_token = (
             batch_token_raw if isinstance(batch_token_raw, BatchDispatchToken) else None
         )
+        bucket_anchor_raw = request.get("_message_batcher_bucket_anchor")
+        bucket_anchor = (
+            bucket_anchor_raw if isinstance(bucket_anchor_raw, tuple) else None
+        )
+        prior_bucket_memory = self._get_bucket_extracted_memory(bucket_anchor)
 
         async with RequestContext(
             request_type="group",
@@ -264,6 +558,7 @@ class GroupReplyMixin:
             async def send_like_cb(uid: int, times: int = 1) -> None:
                 await self.onebot.send_like(uid, times)
 
+            attachment_registry = getattr(self.ai, "attachment_registry", None)
             ai_client = self.ai
             memory_storage = self.ai.memory_storage
             runtime_config = self.ai.runtime_config
@@ -284,6 +579,8 @@ class GroupReplyMixin:
             for key, value in resources.items():
                 if value is not None:
                     ctx.set_resource(key, value)
+            if attachment_registry is not None:
+                ctx.set_resource("attachment_registry", attachment_registry)
             if trigger_message_id is not None:
                 ctx.set_resource("trigger_message_id", trigger_message_id)
             if message_ids:
@@ -311,6 +608,199 @@ class GroupReplyMixin:
                 ):
                     registered_task = current_task
                 try:
+                    judge_enabled_fn = getattr(self.config, "reply_judge_enabled", None)
+                    reply_judge_enabled = (
+                        bool(judge_enabled_fn())
+                        if callable(judge_enabled_fn)
+                        else False
+                    )
+                    reply_judge_service = getattr(self, "reply_judge_service", None)
+                    if (
+                        reply_judge_enabled
+                        and not is_at_bot
+                        and not is_poke
+                        and reply_judge_service is not None
+                    ):
+                        judge_result = await reply_judge_service.evaluate(
+                            current_batch_xml=current_batch_xml,
+                            recent_messages=recent_messages_snapshot,
+                            bot_qq=int(getattr(self.config, "bot_qq", 0) or 0),
+                            group_id=group_id,
+                            group_name=group_name,
+                            sender_id=sender_id,
+                            sender_name=sender_name,
+                            is_batched=batched_count > 1,
+                            tool_context=dict(ctx.get_resources()),
+                        )
+                        if not judge_result.should_reply:
+                            logger.info(
+                                "[回复双评] 判定静默，跳过主对话并启动静默记忆提取: group=%s sender=%s",
+                                group_id,
+                                sender_id,
+                            )
+                            silent_memory_service = getattr(
+                                self, "silent_memory_service", None
+                            )
+                            if silent_memory_service is not None:
+                                await self._await_pending_bucket_writes(bucket_anchor)
+                                prior_bucket_memory = self._get_bucket_extracted_memory(
+                                    bucket_anchor
+                                )
+                                silent_context: dict[str, Any] = dict(
+                                    ctx.get_resources()
+                                )
+                                silent_context.update(
+                                    {
+                                        "request_type": "group",
+                                        "group_id": group_id,
+                                        "group_name": group_name,
+                                        "sender_id": sender_id,
+                                        "user_id": sender_id,
+                                        "sender_name": sender_name,
+                                        "bot_qq": int(
+                                            getattr(self.config, "bot_qq", 0) or 0
+                                        ),
+                                        "message_ids": list(message_ids),
+                                        "batched_count": batched_count,
+                                        "current_input_is_batched": batched_count > 1,
+                                    }
+                                )
+                                if trigger_message_id is not None:
+                                    silent_context["trigger_message_id"] = (
+                                        trigger_message_id
+                                    )
+                                if prior_bucket_memory is not None:
+                                    silent_context["bucket_extracted_memory"] = (
+                                        prior_bucket_memory
+                                    )
+
+                                def _record_committed(
+                                    destination: str,
+                                    obs: Sequence[str],
+                                    memo_text: str,
+                                ) -> None:
+                                    if destination == "cognitive":
+                                        self._record_bucket_extracted_memory(
+                                            bucket_anchor,
+                                            observations=obs,
+                                            cognitive_memo=memo_text,
+                                            covered_message_count=batched_count,
+                                        )
+                                    elif destination == "summary":
+                                        self._record_bucket_extracted_memory(
+                                            bucket_anchor,
+                                            observations=(),
+                                            summary_memo=memo_text,
+                                            covered_message_count=batched_count,
+                                        )
+
+                                def _track_write(
+                                    task: asyncio.Task[Any],
+                                    destination: str,
+                                    obs: Sequence[str],
+                                    memo_text: str,
+                                ) -> None:
+                                    self._track_bucket_write_task(
+                                        bucket_anchor,
+                                        task,
+                                        destination=destination,
+                                        observations=obs,
+                                        memo=memo_text,
+                                    )
+
+                                extraction_result = (
+                                    await silent_memory_service.process_silent_batch(
+                                        current_batch_xml=current_batch_xml,
+                                        full_question=full_question,
+                                        recent_messages=recent_messages_snapshot,
+                                        context=silent_context,
+                                        cognitive_service=getattr(
+                                            self.ai, "_cognitive_service", None
+                                        ),
+                                        end_summary_storage=getattr(
+                                            self.ai, "_end_summary_storage", None
+                                        ),
+                                        end_summaries=getattr(
+                                            getattr(self.ai, "_prompt_builder", None),
+                                            "end_summaries",
+                                            None,
+                                        ),
+                                        on_destination_committed=(
+                                            _record_committed
+                                            if bucket_anchor is not None
+                                            else None
+                                        ),
+                                        track_write_task=(
+                                            _track_write
+                                            if bucket_anchor is not None
+                                            else None
+                                        ),
+                                    )
+                                )
+                                enqueued_job_id = getattr(
+                                    extraction_result, "enqueued_job_id", None
+                                )
+                                summary_written = bool(
+                                    getattr(extraction_result, "summary_written", False)
+                                )
+                                raw_obs = (
+                                    getattr(extraction_result, "observations", ()) or ()
+                                )
+                                raw_memo = str(
+                                    getattr(extraction_result, "memo", "") or ""
+                                ).strip()
+                                committed_obs = (
+                                    tuple(
+                                        str(item).strip()
+                                        for item in raw_obs
+                                        if str(item).strip()
+                                    )
+                                    if enqueued_job_id
+                                    and not isinstance(raw_obs, (str, bytes))
+                                    else ()
+                                )
+                                committed_summary_memo = (
+                                    raw_memo if summary_written else ""
+                                )
+                                committed_cognitive_memo = (
+                                    raw_memo if enqueued_job_id else ""
+                                )
+                                if (
+                                    committed_obs
+                                    or committed_summary_memo
+                                    or committed_cognitive_memo
+                                ):
+                                    self._record_bucket_extracted_memory(
+                                        bucket_anchor,
+                                        observations=committed_obs,
+                                        summary_memo=committed_summary_memo,
+                                        cognitive_memo=committed_cognitive_memo,
+                                        covered_message_count=batched_count,
+                                    )
+                            return
+
+                    await self._await_pending_bucket_writes(bucket_anchor)
+                    prior_bucket_memory = self._get_bucket_extracted_memory(
+                        bucket_anchor
+                    )
+                    ask_extra_context: dict[str, Any] = {
+                        "render_html_to_image": render_html_to_image,
+                        "render_markdown_to_html": render_markdown_to_html,
+                        "group_id": group_id,
+                        "user_id": sender_id,
+                        "is_at_bot": is_at_bot,
+                        "sender_name": sender_name,
+                        "group_name": group_name,
+                        "message_ids": list(message_ids),
+                        "batched_count": batched_count,
+                        "current_input_is_batched": batched_count > 1,
+                        "current_input_batch_xml": current_batch_xml,
+                        "recent_messages_snapshot": recent_messages_snapshot,
+                    }
+                    if prior_bucket_memory is not None:
+                        ask_extra_context["bucket_extracted_memory"] = (
+                            prior_bucket_memory
+                        )
                     await self.ai.ask(
                         full_question,
                         send_message_callback=send_msg_cb,
@@ -323,21 +813,7 @@ class GroupReplyMixin:
                         history_manager=self.history_manager,
                         onebot_client=self.onebot,
                         scheduler=self.scheduler,
-                        extra_context={
-                            "render_html_to_image": render_html_to_image,
-                            "render_markdown_to_html": render_markdown_to_html,
-                            "group_id": group_id,
-                            "user_id": sender_id,
-                            "is_at_bot": bool(request.get("is_at_bot", False)),
-                            "sender_name": sender_name,
-                            "group_name": group_name,
-                            "message_ids": list(message_ids),
-                            "batched_count": int(request.get("batched_count", 1) or 1),
-                            "current_input_is_batched": int(
-                                request.get("batched_count", 1) or 1
-                            )
-                            > 1,
-                        },
+                        extra_context=ask_extra_context,
                     )
                 finally:
                     if (
@@ -348,6 +824,12 @@ class GroupReplyMixin:
                         batcher.unregister_inflight(
                             batcher_scope, sender_id, registered_task, token=batch_token
                         )
+                    if (
+                        bucket_anchor is not None
+                        and was_message_sent(ctx)
+                        and not (batch_token is not None and batch_token.cancelled)
+                    ):
+                        self._clear_bucket_extracted_memory(bucket_anchor)
             except asyncio.CancelledError:
                 # 投机预发送被新消息抢占取消：不写错误日志、不重试
                 logger.info(

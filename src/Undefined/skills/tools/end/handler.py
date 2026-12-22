@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Iterable
 import html
 from typing import Any, Dict
 import logging
@@ -311,6 +312,48 @@ async def execute(args: Dict[str, Any], context: Dict[str, Any]) -> str:
             context.get("request_id", "-"),
         )
 
+    def _extract_prior_set(prior: dict[str, Any], key: str) -> set[str]:
+        raw = prior.get(key)
+        if not isinstance(raw, Iterable) or isinstance(raw, (str, bytes, bytearray)):
+            return set()
+        result_set: set[str] = set()
+        for entry in raw:
+            if not isinstance(entry, str):
+                continue
+            cleaned = entry.strip()
+            if cleaned:
+                result_set.add(_normalize_project_name_spelling(cleaned))
+        return result_set
+
+    memo_for_summary = memo
+    memo_for_cognitive = memo
+    prior_bucket_memory = context.get("bucket_extracted_memory")
+    if isinstance(prior_bucket_memory, dict):
+        prior_obs_set = _extract_prior_set(prior_bucket_memory, "observations")
+        if prior_obs_set:
+            observations = [item for item in observations if item not in prior_obs_set]
+        has_per_dest_memos = (
+            "summary_memos" in prior_bucket_memory
+            or "cognitive_memos" in prior_bucket_memory
+        )
+        if has_per_dest_memos:
+            prior_summary_memo_set = _extract_prior_set(
+                prior_bucket_memory, "summary_memos"
+            )
+            prior_cognitive_memo_set = _extract_prior_set(
+                prior_bucket_memory, "cognitive_memos"
+            )
+        else:
+            legacy_memo_set = _extract_prior_set(prior_bucket_memory, "memos")
+            prior_summary_memo_set = legacy_memo_set
+            prior_cognitive_memo_set = legacy_memo_set
+        if memo_for_summary and memo_for_summary in prior_summary_memo_set:
+            memo_for_summary = ""
+        if memo_for_cognitive and memo_for_cognitive in prior_cognitive_memo_set:
+            memo_for_cognitive = ""
+        if memo and not memo_for_summary and not memo_for_cognitive:
+            memo = ""
+
     # memo 非空且本轮未发送消息时拒绝（force=true 可跳过）
     if memo and not force and not _was_message_sent_this_turn(context):
         logger.warning(
@@ -326,19 +369,21 @@ async def execute(args: Dict[str, Any], context: Dict[str, Any]) -> str:
             "若你获取到了新信息，应填写 observations 字段以保存这些信息，而不是放在 memo 里。"
         )
 
-    if memo:
+    if memo_for_summary:
         location = _build_location(context)
         record: EndSummaryRecord | None = None
         end_summary_storage = context.get("end_summary_storage")
         if isinstance(end_summary_storage, EndSummaryStorage):
-            record = await end_summary_storage.append_summary(memo, location=location)
+            record = await end_summary_storage.append_summary(
+                memo_for_summary, location=location
+            )
         elif end_summary_storage is not None:
             logger.warning(
                 "[end工具] end_summary_storage 类型异常: %s", type(end_summary_storage)
             )
 
         if record is None:
-            record = EndSummaryStorage.make_record(memo, location=location)
+            record = EndSummaryStorage.make_record(memo_for_summary, location=location)
 
         end_summaries = context.get("end_summaries")
         if end_summaries is not None:
@@ -352,7 +397,7 @@ async def execute(args: Dict[str, Any], context: Dict[str, Any]) -> str:
                     "[end工具] end_summaries 类型异常: %s", type(end_summaries)
                 )
 
-        logger.info("保存end记录: %s...", memo[:50])
+        logger.info("保存end记录: %s...", memo_for_summary[:50])
     else:
         logger.info("[end工具] memo 为空，跳过 end 摘要写入")
 
@@ -360,10 +405,10 @@ async def execute(args: Dict[str, Any], context: Dict[str, Any]) -> str:
     cognitive_service = context.get("cognitive_service")
     if perspective:
         context["memory_perspective"] = perspective
-    if cognitive_service and (memo or observations):
+    if cognitive_service and (memo_for_cognitive or observations):
         _inject_historian_reference_context(context)
         job_id = await cognitive_service.enqueue_job(
-            memo=memo,
+            memo=memo_for_cognitive,
             observations=observations,
             context=context,
             force=force,

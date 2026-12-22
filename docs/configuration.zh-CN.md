@@ -453,6 +453,47 @@ Prompt caching 补充：
 - `thinking_param_enabled` 默认继承 agent，也可在 summary 节或 `SUMMARY_MODEL_THINKING_PARAM_ENABLED` 中独立覆盖。
 - `use_proxy` 不继承 agent；`[models.summary]` 存在时未显式配置仍默认 `false`。
 
+#### `[models.reply_judge]` 回复评审主评审模型
+
+- 可选模型覆盖，用于回复评审（配合 `[reply_judge]` 使用）。支持全量 `ChatModelConfig` 级参数（含 `request_params`）与 `[models.reply_judge.pool]` 模型池。
+- 回退链：整个节缺失且无任何 `REPLY_JUDGE_MODEL_*` 环境变量覆盖时，完整回退到 `[models.agent]`（含 `use_proxy` 与 `request_params`）。
+- 节存在或存在任意 `REPLY_JUDGE_MODEL_*` 覆盖时，未填写字段（含 `use_proxy`）逐项继承 `[models.agent]`（`request_params` 与回退项合并）；如需关闭继承的代理，必须显式设置 `use_proxy = false`。
+- `config.toml.example` 默认值与通用生成字段一致（`max_tokens=4096`、`context_window_tokens=32768`、`queue_interval_seconds=1.0`、`api_mode="openai.chat_completions"`、`thinking_enabled=false`、`thinking_budget_tokens=0`、`reasoning_enabled=false`、`reasoning_effort="medium"`、`thinking_param_enabled=true`、`thinking_include_budget=true`、`thinking_tool_call_compat=true`、`reasoning_content_replay=true`、`system_prompt_as_user=false`、`responses_tool_choice_compat=false`、`responses_force_stateless_replay=false`、`prompt_cache_enabled=true`、`stream_enabled=false`、`use_proxy=false`）。
+- 环境变量前缀：`REPLY_JUDGE_MODEL_*`（覆盖全部 21 个通用生成模型字段）。
+
+#### `[[models.reply_judge.reviewers]]` 评审员列表
+
+- 可选表数组，用于配置每次 `__reply_judge__` 打包批次内并发执行的评审员。
+- 每项均支持全量 `ChatModelConfig` 级参数（含 `request_params`、`pool` 与 `use_proxy` 继承等）；未填写字段继承 `[models.reply_judge]`。
+- 席位分配方式：
+  - 仅配置 1 项：每次评审将该模型并发调用 `reviewer_count` 次。
+  - 配置多项且未设 `count`：按列表顺序循环补齐至 `reviewer_count` 位。
+  - 显式设置 `count`（正整数）：指定该评审员在每次评审中被并发调用的次数。
+- **加和校验规则**：若**任意**项设置了 `count`，所有项的 `count` 之和（未设项按 `1` 计）必须严格等于 `[reply_judge].reviewer_count`，否则配置加载与热更新会被驳回。
+
+#### `[models.reply_judge_secondary]` 回复评审次评审模型
+
+- 可选模型覆盖，用于未配置 `[[models.reply_judge.reviewers]]` 时的次评审；可配置异构模型实现差异化评审。支持全量 `ChatModelConfig` 级参数（含 `request_params`）与 `[models.reply_judge_secondary.pool]` 模型池。
+- 回退链：整个节缺失且无任何 `REPLY_JUDGE_SECONDARY_MODEL_*` 环境变量覆盖时，完整回退到 `[models.reply_judge]`（后者再回退到 `[models.agent]`）。
+- 存在覆盖时，未填写字段（含 `use_proxy`）逐项继承 `[models.reply_judge]`（`request_params` 合并）；如需关闭继承的代理，必须显式设置 `use_proxy = false`。
+- 环境变量前缀：`REPLY_JUDGE_SECONDARY_MODEL_*`（覆盖全部 21 个通用生成模型字段）。
+
+#### `[models.silent_memory]` 静默记忆提取模型
+
+- 可选模型覆盖，用于在回复评审达到静默阈值时经 `__silent_memory__` 独立队列异步提取值得记住的观察事实。支持全量 `ChatModelConfig` 级参数（含 `request_params`）与 `[models.silent_memory.pool]` 模型池。
+- 回退链：整个节缺失且无任何 `SILENT_MEMORY_MODEL_*` 环境变量覆盖时，完整回退到 `[models.agent]`。
+- 存在覆盖时，未填写字段（含 `use_proxy`）逐项继承 `[models.agent]`（`request_params` 合并）；如需关闭继承的代理，必须显式设置 `use_proxy = false`。
+- 当 `[reply_judge].silent_memory_queue_interval_seconds` 未设置时，`__silent_memory__` 独立队列发车间隔回退到 `models.silent_memory.queue_interval_seconds`。
+- 环境变量前缀：`SILENT_MEMORY_MODEL_*`（覆盖全部 21 个通用生成模型字段）。
+
+#### `[models.message_polish]` 外发消息人格润色模型
+
+- 可选模型覆盖，用于外发消息人格润色（配合 `[message_polish]` 与 `__message_polish__` 独立队列使用）。支持全量 `ChatModelConfig` 级参数（含 `request_params`）与 `[models.message_polish.pool]` 模型池。
+- 回退链：整个节缺失且无任何 `MESSAGE_POLISH_MODEL_*` 环境变量覆盖时，完整回退到 `[models.chat]`（经 `chat_to_agent_model_config` 转换）。
+- 存在覆盖时，未填写字段（含 `use_proxy`）逐项继承 `[models.chat]`（`request_params` 合并）；如需关闭继承的代理，必须显式设置 `use_proxy = false`。
+- 当 `[message_polish].queue_interval_seconds` 未设置时，`__message_polish__` 独立队列发车间隔回退到 `models.message_polish.queue_interval_seconds`。
+- 环境变量前缀：`MESSAGE_POLISH_MODEL_*`（覆盖全部 21 个通用生成模型字段）。
+
 ### 4.4.8 `[models.grok]` Grok 搜索模型
 
 用途：
@@ -482,10 +523,12 @@ Prompt caching 补充：
 ### 4.4.9 模型池
 
 相关节：
-- `[models.chat.pool]`
-- `[models.agent.pool]`
-- `[[models.chat.pool.models]]`
-- `[[models.agent.pool.models]]`
+- `[models.chat.pool]` / `[[models.chat.pool.models]]`
+- `[models.agent.pool]` / `[[models.agent.pool.models]]`
+- `[models.reply_judge.pool]` / `[[models.reply_judge.pool.models]]`（以及 `[[models.reply_judge.reviewers]]` 内嵌 `pool`）
+- `[models.reply_judge_secondary.pool]` / `[[models.reply_judge_secondary.pool.models]]`
+- `[models.silent_memory.pool]` / `[[models.silent_memory.pool.models]]`
+- `[models.message_polish.pool]` / `[[models.message_polish.pool.models]]`
 
 字段：
 
@@ -506,7 +549,7 @@ Prompt caching 补充：
 - `queue_interval_seconds<=0` 表示事件驱动立即发车；`>0` 时按间隔扫描。
 
 `request_params` 继承规则：
-- `[[models.chat.pool.models]]` 与 `[[models.agent.pool.models]]` 的 `request_params` 会与主模型按顶层键浅合并。
+- `[[models.<key>.pool.models]]` 的 `request_params` 会与主模型按顶层键浅合并。
 - 同名键由池条目覆盖；嵌套对象按整键替换，不做深合并。
 
 生效条件（全部满足才启用池）：
@@ -766,6 +809,50 @@ document_instruction = "passage: "
 | `default_cooldown_seconds` | `0` | 事件工作流默认冷却秒数 | `0` 表示不冷却，任务自身配置优先 |
 
 任务级 `enabled=false` 与总开关不同：它会立即移除该任务的 APScheduler 时间 job，重新启用时先校验工作流再恢复 job。图结构、时间格式、消息快照和模板变量详见 [条件驱动自动化](automations.zh-CN.md)。
+
+---
+
+### 4.10.4 `[reply_judge]` 打包并发 N 评与静默记忆提取
+
+| 字段 | 默认值 | 最小值 / 范围 | 说明 | 环境变量 |
+|---|---:|---:|---|---|
+| `enabled` | `false` | — | 回复评审与静默记忆提取共用总开关 | `REPLY_JUDGE_ENABLED` |
+| `reviewer_count` | `2` | `1` | 每次 `__reply_judge__` 打包批次内并发执行的评审员总数 | `REPLY_JUDGE_REVIEWER_COUNT` |
+| `silence_pass_percent` | `100.0` | `(0, 100]` | 静默拦截通过百分比；仅按**有效票**计算判无需回复占比（全员失败 Fail-Open） | `REPLY_JUDGE_SILENCE_PASS_PERCENT` |
+| `queue_interval_seconds` | `1.0` | — | `__reply_judge__` 独立打包队列的包间发车间隔（秒；`<=0` 到达即发车，包内 N 位评审员并发执行） | `REPLY_JUDGE_QUEUE_INTERVAL` |
+| `timeout_seconds` | `30.0` | `1.0` | 单次回复评审请求超时（秒） | `REPLY_JUDGE_TIMEOUT_SECONDS` |
+| `max_tool_iterations` | `2` | `0` | 回复评审最大只读工具调用轮次 | `REPLY_JUDGE_MAX_TOOL_ITERATIONS` |
+| `recent_messages_limit` | `12` | `0` | 评审注入 `<history_archive readonly="true">` 的最近消息条数上限 | `REPLY_JUDGE_RECENT_MESSAGES_LIMIT` |
+| `silent_memory_queue_interval_seconds` | `1.0` | — | `__silent_memory__` 独立队列的发车间隔（秒；不设置时回退到 `[models.silent_memory].queue_interval_seconds`） | `REPLY_JUDGE_SILENT_MEMORY_QUEUE_INTERVAL` |
+| `silent_memory_timeout_seconds` | `45.0` | `1.0` | 静默记忆提取请求超时（秒） | `REPLY_JUDGE_SILENT_MEMORY_TIMEOUT_SECONDS` |
+| `silent_memory_max_tool_iterations` | `3` | `0` | 静默记忆提取最大只读工具调用轮次 | `REPLY_JUDGE_SILENT_MEMORY_MAX_TOOL_ITERATIONS` |
+
+- **触发范围**：仅作用于群聊普通消息（在安全审查与 `MessageBatcher` 之后、主对话 `ai.ask()` 之前），跳过 `@bot`、拍一拍、私聊与 WebChat。
+- **独立打包队列（`__reply_judge__`）**：评审请求进入隔离的 `__reply_judge__` 队列并按 `queue_interval_seconds` 控制包间发车间隔；排队等待默认上限 `60s`，超时自动 Fail-Open 放行进入主对话（取消仍原样传播），已取消/超时的作业包出队时立即跳过且不占用发车间隔。单包发车后，包内 `reviewer_count` 位评审员并发执行（优先使用 `[[models.reply_judge.reviewers]]`，未配置时回退 `[models.reply_judge]` / `[models.reply_judge_secondary]`）。
+- **有效票静默百分比仲裁与 Fail-Open**：超时、异常或未返回有效判定的票会被剔除，仅按有效票计算判无需回复占比；占比 `>= silence_pass_percent` 时判定静默并跳过主对话回复。若全员失败（无有效票），则 Fail-Open 放行进入主对话流程。
+- **`count` 加和校验**：若任意 `[[models.reply_judge.reviewers]]` 项设置了 `count`，所有项之和（未设项按 `1` 计）必须严格等于 `reviewer_count`，否则配置加载与热更新会被驳回。
+- **静默记忆联动（`__silent_memory__`）**：与回复评审共用 `enabled` 开关；达到静默拦截阈值后，经隔离的 `__silent_memory__` 独立队列（间隔由 `silent_memory_queue_interval_seconds` 控制，缺省回退 `[models.silent_memory].queue_interval_seconds`），使用 `[models.silent_memory]` 与 `res/prompts/silent_memory.xml` 后台异步提取观察。
+- **`MessageBatcher` 协同与同桶去重**：回复评审与静默记忆完全遵循 `MessageBatcher` 原生的投机预发送与 `was_message_sent` 取消语义，不对合并器做任何特化豁免。若投机静默轮次在窗口结束前已成功提交记忆，随后同一发送者补发新消息触发合并重跑，协调器会把该桶已提取的记忆透传给下一轮静默记忆或主对话（提示注入 + `SilentMemoryService` / `end` 服务端精确去重），避免重复提取旧事实，同时继续提取新消息的新内容。
+- **共用运行时与只读工具**：两者共用 `src/Undefined/services/standalone_agent_runtime.py`（`READONLY_JUDGE_TOOL_NAMES` 与 `READONLY_SILENT_MEMORY_TOOL_NAMES`，共 9 个只读工具，涵盖 `cognitive.*`、`memory.list`、`messages.*` 与 `group.*`）。
+- **热更新**：`[reply_judge]` 全部字段支持热更新，无需重启（经 `apply_runtime_config` 刷新）。
+
+---
+
+### 4.10.5 `[message_polish]` 外发消息人格润色
+
+| 字段 | 默认值 | 最小值 | 说明 | 环境变量 |
+|---|---:|---:|---|---|
+| `enabled` | `false` | — | 外发消息人格润色独立开关 | `MESSAGE_POLISH_ENABLED` |
+| `queue_interval_seconds` | `1.0` | — | `__message_polish__` 独立队列的发车间隔（秒；不设置时回退到 `[models.message_polish].queue_interval_seconds`） | `MESSAGE_POLISH_QUEUE_INTERVAL` |
+| `timeout_seconds` | `30.0` | `1.0` | 单次润色请求超时（秒） | `MESSAGE_POLISH_TIMEOUT_SECONDS` |
+| `max_tool_iterations` | `2` | `0` | 润色最大只读工具调用轮次 | `MESSAGE_POLISH_MAX_TOOL_ITERATIONS` |
+| `recent_messages_limit` | `8` | `0` | 润色注入 `<history_archive readonly="true">` 的最近消息条数上限 | `MESSAGE_POLISH_RECENT_MESSAGES_LIMIT` |
+
+- **独立队列（`__message_polish__`）**：润色请求经隔离的 `__message_polish__` 独立队列调度，发车间隔由 `queue_interval_seconds` 控制（缺省回退 `[models.message_polish].queue_interval_seconds`）。
+- **覆盖范围**：所有 AI 生成的外发消息（`send_message`、`send_private_message`、`ask_loop` 回退与最终纯文本输出）；**不含**斜杠命令、关键词回复、复读与自动提取管线。
+- **锚点保护机制**：润色前将代码块、行内代码、链接、CQ 码与附件标签替换为受保护占位符（`⟦U_KEEP_*⟧`），润色后校验原样保留，防止破坏事实、格式与资源引用。
+- **共用运行时与只读工具**：共用 `src/Undefined/services/standalone_agent_runtime.py`（`READONLY_POLISH_TOOL_NAMES`，共 3 个只读工具：`memory.list`、`group.get_member_info`、`messages.get_recent_messages`）。
+- **热更新**：`[message_polish]` 全部字段支持热更新，无需重启（经 `apply_runtime_config` 刷新）。
 
 ---
 
@@ -1506,6 +1593,7 @@ Management 的 WebUI 配置按 [§4.23](#423-webui) 的时机生效：密码和�
 - 模型发车间隔 / 模型名 / 模型池变更（队列间隔刷新）
 - `models.grok.model_name` / `models.grok.queue_interval_seconds`（队列间隔刷新）
 - `models.summary` / `models.historian` / `models.grok` 的非队列字段会刷新 AI 运行时配置，但不会重建聊天、视觉或 Agent 模型客户端；其中 `models.summary` 热更新会重建摘要服务，`/summary`/`/sum`、SummaryService（如 `/bugfix`）会立即使用专用 summary 模型配置；主 AI 调用的 `summary_agent` 始终走 `models.agent`（及 agent 模型池）。
+- `[reply_judge]` / `[message_polish]` 以及 4 个可选模型覆盖段（`models.reply_judge`、`models.reply_judge_secondary`、`models.silent_memory`、`models.message_polish`）均支持经 `apply_runtime_config` 热应用，无需重启；其中 `queue_interval_seconds` 或 `model_name` 变更同时会刷新队列间隔。
 
 #### 消息总结模型路由（易混淆）
 
@@ -1876,6 +1964,135 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 | `models.summary.reasoning_content_replay` | `SUMMARY_MODEL_REASONING_CONTENT_REPLAY` |
 | `models.summary.system_prompt_as_user` | `SUMMARY_MODEL_SYSTEM_PROMPT_AS_USER` |
 | `models.summary.thinking_param_enabled` | `SUMMARY_MODEL_THINKING_PARAM_ENABLED` |
+
+#### `message_polish`
+
+| TOML 路径 | 环境变量 |
+|-----------|----------|
+| `message_polish.enabled` | `MESSAGE_POLISH_ENABLED` |
+| `message_polish.max_tool_iterations` | `MESSAGE_POLISH_MAX_TOOL_ITERATIONS` |
+| `message_polish.queue_interval_seconds` | `MESSAGE_POLISH_QUEUE_INTERVAL` |
+| `message_polish.recent_messages_limit` | `MESSAGE_POLISH_RECENT_MESSAGES_LIMIT` |
+| `message_polish.timeout_seconds` | `MESSAGE_POLISH_TIMEOUT_SECONDS` |
+
+#### `models.message_polish`
+
+| TOML 路径 | 环境变量 |
+|-----------|----------|
+| `models.message_polish.api_key` | `MESSAGE_POLISH_MODEL_API_KEY` |
+| `models.message_polish.api_mode` | `MESSAGE_POLISH_MODEL_API_MODE` |
+| `models.message_polish.api_url` | `MESSAGE_POLISH_MODEL_API_URL` |
+| `models.message_polish.context_window_tokens` | `MESSAGE_POLISH_MODEL_CONTEXT_WINDOW_TOKENS` |
+| `models.message_polish.max_tokens` | `MESSAGE_POLISH_MODEL_MAX_TOKENS` |
+| `models.message_polish.model_name` | `MESSAGE_POLISH_MODEL_NAME` |
+| `models.message_polish.prompt_cache_enabled` | `MESSAGE_POLISH_MODEL_PROMPT_CACHE_ENABLED` |
+| `models.message_polish.queue_interval_seconds` | `MESSAGE_POLISH_MODEL_QUEUE_INTERVAL` |
+| `models.message_polish.reasoning_content_replay` | `MESSAGE_POLISH_MODEL_REASONING_CONTENT_REPLAY` |
+| `models.message_polish.reasoning_effort` | `MESSAGE_POLISH_MODEL_REASONING_EFFORT` |
+| `models.message_polish.reasoning_enabled` | `MESSAGE_POLISH_MODEL_REASONING_ENABLED` |
+| `models.message_polish.responses_force_stateless_replay` | `MESSAGE_POLISH_MODEL_RESPONSES_FORCE_STATELESS_REPLAY` |
+| `models.message_polish.responses_tool_choice_compat` | `MESSAGE_POLISH_MODEL_RESPONSES_TOOL_CHOICE_COMPAT` |
+| `models.message_polish.stream_enabled` | `MESSAGE_POLISH_MODEL_STREAM_ENABLED` |
+| `models.message_polish.system_prompt_as_user` | `MESSAGE_POLISH_MODEL_SYSTEM_PROMPT_AS_USER` |
+| `models.message_polish.thinking_budget_tokens` | `MESSAGE_POLISH_MODEL_THINKING_BUDGET_TOKENS` |
+| `models.message_polish.thinking_enabled` | `MESSAGE_POLISH_MODEL_THINKING_ENABLED` |
+| `models.message_polish.thinking_include_budget` | `MESSAGE_POLISH_MODEL_THINKING_INCLUDE_BUDGET` |
+| `models.message_polish.thinking_param_enabled` | `MESSAGE_POLISH_MODEL_THINKING_PARAM_ENABLED` |
+| `models.message_polish.thinking_tool_call_compat` | `MESSAGE_POLISH_MODEL_THINKING_TOOL_CALL_COMPAT` |
+| `models.message_polish.use_proxy` | `MESSAGE_POLISH_MODEL_USE_PROXY` |
+
+#### `models.reply_judge`
+
+| TOML 路径 | 环境变量 |
+|-----------|----------|
+| `models.reply_judge.api_key` | `REPLY_JUDGE_MODEL_API_KEY` |
+| `models.reply_judge.api_mode` | `REPLY_JUDGE_MODEL_API_MODE` |
+| `models.reply_judge.api_url` | `REPLY_JUDGE_MODEL_API_URL` |
+| `models.reply_judge.context_window_tokens` | `REPLY_JUDGE_MODEL_CONTEXT_WINDOW_TOKENS` |
+| `models.reply_judge.max_tokens` | `REPLY_JUDGE_MODEL_MAX_TOKENS` |
+| `models.reply_judge.model_name` | `REPLY_JUDGE_MODEL_NAME` |
+| `models.reply_judge.prompt_cache_enabled` | `REPLY_JUDGE_MODEL_PROMPT_CACHE_ENABLED` |
+| `models.reply_judge.queue_interval_seconds` | `REPLY_JUDGE_MODEL_QUEUE_INTERVAL` |
+| `models.reply_judge.reasoning_content_replay` | `REPLY_JUDGE_MODEL_REASONING_CONTENT_REPLAY` |
+| `models.reply_judge.reasoning_effort` | `REPLY_JUDGE_MODEL_REASONING_EFFORT` |
+| `models.reply_judge.reasoning_enabled` | `REPLY_JUDGE_MODEL_REASONING_ENABLED` |
+| `models.reply_judge.responses_force_stateless_replay` | `REPLY_JUDGE_MODEL_RESPONSES_FORCE_STATELESS_REPLAY` |
+| `models.reply_judge.responses_tool_choice_compat` | `REPLY_JUDGE_MODEL_RESPONSES_TOOL_CHOICE_COMPAT` |
+| `models.reply_judge.stream_enabled` | `REPLY_JUDGE_MODEL_STREAM_ENABLED` |
+| `models.reply_judge.system_prompt_as_user` | `REPLY_JUDGE_MODEL_SYSTEM_PROMPT_AS_USER` |
+| `models.reply_judge.thinking_budget_tokens` | `REPLY_JUDGE_MODEL_THINKING_BUDGET_TOKENS` |
+| `models.reply_judge.thinking_enabled` | `REPLY_JUDGE_MODEL_THINKING_ENABLED` |
+| `models.reply_judge.thinking_include_budget` | `REPLY_JUDGE_MODEL_THINKING_INCLUDE_BUDGET` |
+| `models.reply_judge.thinking_param_enabled` | `REPLY_JUDGE_MODEL_THINKING_PARAM_ENABLED` |
+| `models.reply_judge.thinking_tool_call_compat` | `REPLY_JUDGE_MODEL_THINKING_TOOL_CALL_COMPAT` |
+| `models.reply_judge.use_proxy` | `REPLY_JUDGE_MODEL_USE_PROXY` |
+
+#### `models.reply_judge_secondary`
+
+| TOML 路径 | 环境变量 |
+|-----------|----------|
+| `models.reply_judge_secondary.api_key` | `REPLY_JUDGE_SECONDARY_MODEL_API_KEY` |
+| `models.reply_judge_secondary.api_mode` | `REPLY_JUDGE_SECONDARY_MODEL_API_MODE` |
+| `models.reply_judge_secondary.api_url` | `REPLY_JUDGE_SECONDARY_MODEL_API_URL` |
+| `models.reply_judge_secondary.context_window_tokens` | `REPLY_JUDGE_SECONDARY_MODEL_CONTEXT_WINDOW_TOKENS` |
+| `models.reply_judge_secondary.max_tokens` | `REPLY_JUDGE_SECONDARY_MODEL_MAX_TOKENS` |
+| `models.reply_judge_secondary.model_name` | `REPLY_JUDGE_SECONDARY_MODEL_NAME` |
+| `models.reply_judge_secondary.prompt_cache_enabled` | `REPLY_JUDGE_SECONDARY_MODEL_PROMPT_CACHE_ENABLED` |
+| `models.reply_judge_secondary.queue_interval_seconds` | `REPLY_JUDGE_SECONDARY_MODEL_QUEUE_INTERVAL` |
+| `models.reply_judge_secondary.reasoning_content_replay` | `REPLY_JUDGE_SECONDARY_MODEL_REASONING_CONTENT_REPLAY` |
+| `models.reply_judge_secondary.reasoning_effort` | `REPLY_JUDGE_SECONDARY_MODEL_REASONING_EFFORT` |
+| `models.reply_judge_secondary.reasoning_enabled` | `REPLY_JUDGE_SECONDARY_MODEL_REASONING_ENABLED` |
+| `models.reply_judge_secondary.responses_force_stateless_replay` | `REPLY_JUDGE_SECONDARY_MODEL_RESPONSES_FORCE_STATELESS_REPLAY` |
+| `models.reply_judge_secondary.responses_tool_choice_compat` | `REPLY_JUDGE_SECONDARY_MODEL_RESPONSES_TOOL_CHOICE_COMPAT` |
+| `models.reply_judge_secondary.stream_enabled` | `REPLY_JUDGE_SECONDARY_MODEL_STREAM_ENABLED` |
+| `models.reply_judge_secondary.system_prompt_as_user` | `REPLY_JUDGE_SECONDARY_MODEL_SYSTEM_PROMPT_AS_USER` |
+| `models.reply_judge_secondary.thinking_budget_tokens` | `REPLY_JUDGE_SECONDARY_MODEL_THINKING_BUDGET_TOKENS` |
+| `models.reply_judge_secondary.thinking_enabled` | `REPLY_JUDGE_SECONDARY_MODEL_THINKING_ENABLED` |
+| `models.reply_judge_secondary.thinking_include_budget` | `REPLY_JUDGE_SECONDARY_MODEL_THINKING_INCLUDE_BUDGET` |
+| `models.reply_judge_secondary.thinking_param_enabled` | `REPLY_JUDGE_SECONDARY_MODEL_THINKING_PARAM_ENABLED` |
+| `models.reply_judge_secondary.thinking_tool_call_compat` | `REPLY_JUDGE_SECONDARY_MODEL_THINKING_TOOL_CALL_COMPAT` |
+| `models.reply_judge_secondary.use_proxy` | `REPLY_JUDGE_SECONDARY_MODEL_USE_PROXY` |
+
+#### `models.silent_memory`
+
+| TOML 路径 | 环境变量 |
+|-----------|----------|
+| `models.silent_memory.api_key` | `SILENT_MEMORY_MODEL_API_KEY` |
+| `models.silent_memory.api_mode` | `SILENT_MEMORY_MODEL_API_MODE` |
+| `models.silent_memory.api_url` | `SILENT_MEMORY_MODEL_API_URL` |
+| `models.silent_memory.context_window_tokens` | `SILENT_MEMORY_MODEL_CONTEXT_WINDOW_TOKENS` |
+| `models.silent_memory.max_tokens` | `SILENT_MEMORY_MODEL_MAX_TOKENS` |
+| `models.silent_memory.model_name` | `SILENT_MEMORY_MODEL_NAME` |
+| `models.silent_memory.prompt_cache_enabled` | `SILENT_MEMORY_MODEL_PROMPT_CACHE_ENABLED` |
+| `models.silent_memory.queue_interval_seconds` | `SILENT_MEMORY_MODEL_QUEUE_INTERVAL` |
+| `models.silent_memory.reasoning_content_replay` | `SILENT_MEMORY_MODEL_REASONING_CONTENT_REPLAY` |
+| `models.silent_memory.reasoning_effort` | `SILENT_MEMORY_MODEL_REASONING_EFFORT` |
+| `models.silent_memory.reasoning_enabled` | `SILENT_MEMORY_MODEL_REASONING_ENABLED` |
+| `models.silent_memory.responses_force_stateless_replay` | `SILENT_MEMORY_MODEL_RESPONSES_FORCE_STATELESS_REPLAY` |
+| `models.silent_memory.responses_tool_choice_compat` | `SILENT_MEMORY_MODEL_RESPONSES_TOOL_CHOICE_COMPAT` |
+| `models.silent_memory.stream_enabled` | `SILENT_MEMORY_MODEL_STREAM_ENABLED` |
+| `models.silent_memory.system_prompt_as_user` | `SILENT_MEMORY_MODEL_SYSTEM_PROMPT_AS_USER` |
+| `models.silent_memory.thinking_budget_tokens` | `SILENT_MEMORY_MODEL_THINKING_BUDGET_TOKENS` |
+| `models.silent_memory.thinking_enabled` | `SILENT_MEMORY_MODEL_THINKING_ENABLED` |
+| `models.silent_memory.thinking_include_budget` | `SILENT_MEMORY_MODEL_THINKING_INCLUDE_BUDGET` |
+| `models.silent_memory.thinking_param_enabled` | `SILENT_MEMORY_MODEL_THINKING_PARAM_ENABLED` |
+| `models.silent_memory.thinking_tool_call_compat` | `SILENT_MEMORY_MODEL_THINKING_TOOL_CALL_COMPAT` |
+| `models.silent_memory.use_proxy` | `SILENT_MEMORY_MODEL_USE_PROXY` |
+
+#### `reply_judge`
+
+| TOML 路径 | 环境变量 |
+|-----------|----------|
+| `reply_judge.enabled` | `REPLY_JUDGE_ENABLED` |
+| `reply_judge.max_tool_iterations` | `REPLY_JUDGE_MAX_TOOL_ITERATIONS` |
+| `reply_judge.queue_interval_seconds` | `REPLY_JUDGE_QUEUE_INTERVAL` |
+| `reply_judge.recent_messages_limit` | `REPLY_JUDGE_RECENT_MESSAGES_LIMIT` |
+| `reply_judge.reviewer_count` | `REPLY_JUDGE_REVIEWER_COUNT` |
+| `reply_judge.silence_pass_percent` | `REPLY_JUDGE_SILENCE_PASS_PERCENT` |
+| `reply_judge.silent_memory_max_tool_iterations` | `REPLY_JUDGE_SILENT_MEMORY_MAX_TOOL_ITERATIONS` |
+| `reply_judge.silent_memory_queue_interval_seconds` | `REPLY_JUDGE_SILENT_MEMORY_QUEUE_INTERVAL` |
+| `reply_judge.silent_memory_timeout_seconds` | `REPLY_JUDGE_SILENT_MEMORY_TIMEOUT_SECONDS` |
+| `reply_judge.timeout_seconds` | `REPLY_JUDGE_TIMEOUT_SECONDS` |
 
 #### `messages`
 

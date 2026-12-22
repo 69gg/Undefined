@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import fields
 from typing import Any
 
@@ -14,6 +15,7 @@ from .coercers import (
     _coerce_int_list,
     _coerce_str_list,
     _get_value,
+    _normalize_queue_interval,
 )
 from .models import (
     APIConfig,
@@ -22,10 +24,12 @@ from .models import (
     HISTORIAN_MIN_POLL_INTERVAL_SECONDS,
     MemeConfig,
     MessageBatcherConfig,
+    MessagePolishConfig,
     NagaConfig,
     PROMPT_FILE_INCLUDE_SLOTS,
     PromptSystemInfoConfig,
     RenderCacheConfig,
+    ReplyJudgeConfig,
     WeixinConfig,
 )
 
@@ -269,6 +273,222 @@ def _parse_automations_config(data: dict[str, Any]) -> AutomationsConfig:
         blank_llm_max_iterations=blank_iters,
         loop_max_iterations=loop_iters,
         default_cooldown_seconds=cooldown,
+    )
+
+
+def _parse_strict_positive_int(value: Any, default: int, *, field_name: str) -> int:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        raise ValueError(f"{field_name} 不能是布尔值，当前值: {value!r}")
+    if isinstance(value, int):
+        parsed = value
+    elif isinstance(value, str):
+        try:
+            parsed = int(value.strip())
+        except ValueError as exc:
+            raise ValueError(
+                f"{field_name} 必须是 >= 1 的整数，当前值: {value!r}"
+            ) from exc
+    else:
+        raise ValueError(f"{field_name} 必须是 >= 1 的整数，当前值: {value!r}")
+    if parsed <= 0:
+        raise ValueError(f"{field_name} 必须是 >= 1 的整数，当前值: {value!r}")
+    return parsed
+
+
+def _parse_strict_percent(value: Any, default: float, *, field_name: str) -> float:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        raise ValueError(f"{field_name} 不能是布尔值，当前值: {value!r}")
+    if isinstance(value, (int, float)):
+        parsed = float(value)
+    elif isinstance(value, str):
+        try:
+            parsed = float(value.strip())
+        except ValueError as exc:
+            raise ValueError(
+                f"{field_name} 必须是 (0, 100] 范围内的有限数值，当前值: {value!r}"
+            ) from exc
+    else:
+        raise ValueError(
+            f"{field_name} 必须是 (0, 100] 范围内的有限数值，当前值: {value!r}"
+        )
+    if not math.isfinite(parsed) or not (0.0 < parsed <= 100.0):
+        raise ValueError(
+            f"{field_name} 必须是 (0, 100] 范围内的有限数值，当前值: {value!r}"
+        )
+    return parsed
+
+
+def _parse_optional_queue_interval(value: Any) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, str) and not value.strip():
+        return None
+    return _normalize_queue_interval(_coerce_float(value, 0.0))
+
+
+def _parse_reply_judge_config(data: dict[str, Any]) -> ReplyJudgeConfig:
+    enabled = _coerce_bool(
+        _get_value(data, ("reply_judge", "enabled"), "REPLY_JUDGE_ENABLED"), False
+    )
+    reviewer_count = _parse_strict_positive_int(
+        _get_value(
+            data,
+            ("reply_judge", "reviewer_count"),
+            "REPLY_JUDGE_REVIEWER_COUNT",
+        ),
+        2,
+        field_name="reply_judge.reviewer_count",
+    )
+    silence_pass_percent = _parse_strict_percent(
+        _get_value(
+            data,
+            ("reply_judge", "silence_pass_percent"),
+            "REPLY_JUDGE_SILENCE_PASS_PERCENT",
+        ),
+        100.0,
+        field_name="reply_judge.silence_pass_percent",
+    )
+    queue_interval_seconds = _normalize_queue_interval(
+        _coerce_float(
+            _get_value(
+                data,
+                ("reply_judge", "queue_interval_seconds"),
+                "REPLY_JUDGE_QUEUE_INTERVAL",
+            ),
+            1.0,
+        )
+    )
+    timeout_seconds = max(
+        1.0,
+        _coerce_float(
+            _get_value(
+                data,
+                ("reply_judge", "timeout_seconds"),
+                "REPLY_JUDGE_TIMEOUT_SECONDS",
+            ),
+            30.0,
+        ),
+    )
+    max_tool_iterations = max(
+        0,
+        _coerce_int(
+            _get_value(
+                data,
+                ("reply_judge", "max_tool_iterations"),
+                "REPLY_JUDGE_MAX_TOOL_ITERATIONS",
+            ),
+            2,
+        ),
+    )
+    recent_messages_limit = max(
+        0,
+        _coerce_int(
+            _get_value(
+                data,
+                ("reply_judge", "recent_messages_limit"),
+                "REPLY_JUDGE_RECENT_MESSAGES_LIMIT",
+            ),
+            12,
+        ),
+    )
+    silent_memory_queue_interval_seconds = _parse_optional_queue_interval(
+        _get_value(
+            data,
+            ("reply_judge", "silent_memory_queue_interval_seconds"),
+            "REPLY_JUDGE_SILENT_MEMORY_QUEUE_INTERVAL",
+        )
+    )
+    silent_memory_timeout_seconds = max(
+        1.0,
+        _coerce_float(
+            _get_value(
+                data,
+                ("reply_judge", "silent_memory_timeout_seconds"),
+                "REPLY_JUDGE_SILENT_MEMORY_TIMEOUT_SECONDS",
+            ),
+            45.0,
+        ),
+    )
+    silent_memory_max_tool_iterations = max(
+        0,
+        _coerce_int(
+            _get_value(
+                data,
+                ("reply_judge", "silent_memory_max_tool_iterations"),
+                "REPLY_JUDGE_SILENT_MEMORY_MAX_TOOL_ITERATIONS",
+            ),
+            3,
+        ),
+    )
+    return ReplyJudgeConfig(
+        enabled=enabled,
+        reviewer_count=reviewer_count,
+        silence_pass_percent=silence_pass_percent,
+        queue_interval_seconds=queue_interval_seconds,
+        timeout_seconds=timeout_seconds,
+        max_tool_iterations=max_tool_iterations,
+        recent_messages_limit=recent_messages_limit,
+        silent_memory_queue_interval_seconds=silent_memory_queue_interval_seconds,
+        silent_memory_timeout_seconds=silent_memory_timeout_seconds,
+        silent_memory_max_tool_iterations=silent_memory_max_tool_iterations,
+    )
+
+
+def _parse_message_polish_config(data: dict[str, Any]) -> MessagePolishConfig:
+    enabled = _coerce_bool(
+        _get_value(data, ("message_polish", "enabled"), "MESSAGE_POLISH_ENABLED"),
+        False,
+    )
+    queue_interval_seconds = _parse_optional_queue_interval(
+        _get_value(
+            data,
+            ("message_polish", "queue_interval_seconds"),
+            "MESSAGE_POLISH_QUEUE_INTERVAL",
+        )
+    )
+    timeout_seconds = max(
+        1.0,
+        _coerce_float(
+            _get_value(
+                data,
+                ("message_polish", "timeout_seconds"),
+                "MESSAGE_POLISH_TIMEOUT_SECONDS",
+            ),
+            30.0,
+        ),
+    )
+    max_tool_iterations = max(
+        0,
+        _coerce_int(
+            _get_value(
+                data,
+                ("message_polish", "max_tool_iterations"),
+                "MESSAGE_POLISH_MAX_TOOL_ITERATIONS",
+            ),
+            2,
+        ),
+    )
+    recent_messages_limit = max(
+        0,
+        _coerce_int(
+            _get_value(
+                data,
+                ("message_polish", "recent_messages_limit"),
+                "MESSAGE_POLISH_RECENT_MESSAGES_LIMIT",
+            ),
+            8,
+        ),
+    )
+    return MessagePolishConfig(
+        enabled=enabled,
+        queue_interval_seconds=queue_interval_seconds,
+        timeout_seconds=timeout_seconds,
+        max_tool_iterations=max_tool_iterations,
+        recent_messages_limit=recent_messages_limit,
     )
 
 

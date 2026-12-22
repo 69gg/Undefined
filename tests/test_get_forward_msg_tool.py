@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -254,3 +255,62 @@ async def test_get_forward_msg_parses_standard_onebot_message_nodes() -> None:
     assert 'sender="StandardBot"' in result
     assert 'sender_id="20002"' in result
     assert "标准节点正文" in result
+
+
+@pytest.mark.asyncio
+async def test_readonly_forward_lookup_skips_snapshot_and_attachment_persistence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import Undefined.skills.toolsets.messages.get_forward_msg.handler as handler_mod
+
+    save_mock = AsyncMock()
+    tree_mock = AsyncMock()
+    register_mock = AsyncMock()
+    monkeypatch.setattr(
+        handler_mod, "load_forward_snapshot", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(handler_mod, "save_forward_snapshot", save_mock)
+    monkeypatch.setattr(handler_mod, "snapshot_forward_tree", tree_mock)
+    monkeypatch.setattr(handler_mod, "register_message_attachments", register_mock)
+
+    class _FakeRecord:
+        media_type = "forward"
+        source_ref = "raw-ro-1"
+
+    class _FakeRegistry:
+        def resolve(self, uid: str, scope_key: str) -> Any:
+            if uid == "forward_ro1" and scope_key == "group:100":
+                return _FakeRecord()
+            return None
+
+    async def _callback(_forward_id: str) -> list[dict[str, Any]]:
+        return [
+            {
+                "type": "node",
+                "data": {
+                    "user_id": "20002",
+                    "nickname": "ReadOnlyBot",
+                    "content": [
+                        {"type": "text", "data": {"text": "只读转发正文"}},
+                        {"type": "image", "data": {"file": "img.png"}},
+                    ],
+                },
+            }
+        ]
+
+    result = await execute(
+        {"message_id": "forward_ro1"},
+        {
+            "group_id": 100,
+            "request_type": "group",
+            "attachment_registry": _FakeRegistry(),
+            "get_forward_msg_callback": _callback,
+            "readonly_forward_lookup": True,
+        },
+    )
+
+    assert "只读转发正文" in result
+    assert "[图片]" in result
+    save_mock.assert_not_awaited()
+    tree_mock.assert_not_awaited()
+    register_mock.assert_not_awaited()

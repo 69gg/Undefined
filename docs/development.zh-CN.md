@@ -54,8 +54,12 @@ src/Undefined/
 │   ├── commands/          # 命令注册表、命令元数据与目录（catalog / registry / context）
 │   ├── message_batcher/   # 同 sender 短时合并
 │   ├── command.py         # 命令分发主体（斜杠指令解析、权限与限流）
+│   ├── message_polish.py  # 外发消息人格润色
 │   ├── queue_manager.py   # 车站-列车队列
-│   └── security.py        # 注入检测与速率限制
+│   ├── reply_judge.py     # 群聊普通消息回复双评
+│   ├── security.py        # 注入检测与速率限制
+│   ├── silent_memory.py   # 双评不回复时的静默记忆提取
+│   └── standalone_agent_runtime.py # 独立智能体共用运行时（XML 批次上下文与只读工具循环）
 ├── utils/         # 通用支持工具组 (__init__.py 聚合 io/paths/resources；io.py 异步原子读写, history.py, coerce.py 类型强转)
 ├── deploy/        # 容器化一键部署（`uv run deploy`，不参与运行时）：
 │   │              #   catalog.py 服务/端口/默认值唯一事实来源, generate.py compose 与配置渲染,

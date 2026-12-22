@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 
+import asyncio
 import logging
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,9 @@ from Undefined.services.coordinator.private import PrivateReplyMixin
 from Undefined.services.message_batcher import MessageBatcher
 from Undefined.services.model_pool import ModelPoolService
 from Undefined.services.queue_manager import QueueManager
+from Undefined.services.reply_judge import ReplyJudgeService
 from Undefined.services.security import SecurityService
+from Undefined.services.silent_memory import SilentMemoryService
 from Undefined.utils.history import MessageHistoryManager
 from Undefined.automations.service import AutomationService
 from Undefined.utils.sender import MessageSender
@@ -54,8 +57,38 @@ class AICoordinator(
         self.security = security
         self.command_dispatcher = command_dispatcher
         self.model_pool = ModelPoolService(ai, config, sender)
+        self.reply_judge_service = ReplyJudgeService(
+            lambda: self.config,
+            getattr(ai, "_requester", None),
+            tool_manager=getattr(ai, "tool_manager", None),
+            memory_storage=getattr(ai, "memory_storage", None),
+            end_summaries_getter=lambda: getattr(
+                getattr(ai, "_prompt_builder", None),
+                "end_summaries",
+                None,
+            ),
+            queued_llm_call=None,
+            bundle_dispatcher=self._submit_reply_judge_bundle,
+        )
+        self.silent_memory_service = SilentMemoryService(
+            lambda: self.config,
+            getattr(ai, "_requester", None),
+            tool_manager=getattr(ai, "tool_manager", None),
+            memory_storage=getattr(ai, "memory_storage", None),
+            end_summaries_getter=lambda: getattr(
+                getattr(ai, "_prompt_builder", None),
+                "end_summaries",
+                None,
+            ),
+            queued_llm_call=getattr(ai, "submit_queued_llm_call", None),
+        )
         # batcher 由外部（handlers/message_flow）创建并通过 set_batcher 注入；未注入时所有消息按单条流程直送。
         self._batcher: MessageBatcher | None = None
+        # 按消息桶锚点缓存投机静默批次已提交的记忆，供后续合并重试与主对话去重。
+        self._bucket_extracted_memories: dict[tuple[Any, ...], dict[str, Any]] = {}
+        self._pending_bucket_writes: dict[
+            tuple[Any, ...], dict[asyncio.Task[Any], dict[str, Any]]
+        ] = {}
 
     def set_batcher(self, batcher: MessageBatcher | None) -> None:
         """注入消息合并器；传 None 等同于禁用合并。"""

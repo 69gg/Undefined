@@ -126,6 +126,20 @@ class BatchingMixin:
             f" - history 中若出现与当前轮 <message> 相同的条目，视为同一来源，不要重复处理"
         )
 
+    def _build_current_batch_xml(self, items: list[BufferedMessage]) -> str:
+        """构建纯净的当前输入批次 XML（含连续消息说明，不含策略尾注与投递约束）。"""
+        if not items:
+            return ""
+        is_private = items[0].is_private
+        if is_private:
+            segments = [self._format_private_message_segment(it) for it in items]
+        else:
+            segments = [self._format_group_message_segment(it) for it in items]
+        body = "\n".join(segments)
+        if len(items) >= 2:
+            body += self._build_continuous_messages_note(items)
+        return body
+
     def _build_grouped_prompt(self, items: list[BufferedMessage]) -> str:
         """根据 BufferedMessage 列表构造合并后的完整 prompt。"""
         if not items:
@@ -149,18 +163,12 @@ class BatchingMixin:
         else:
             prefix = ""
 
-        if is_private:
-            segments = [self._format_private_message_segment(it) for it in items]
-        else:
-            segments = [self._format_group_message_segment(it) for it in items]
         runtime_constraints = (
             f"{_WECHAT_DELIVERY_CONSTRAINTS}\n"
             if is_private and items[0].channel == "wechat"
             else ""
         )
-        body = runtime_constraints + prefix + "\n".join(segments)
-        if len(items) >= 2:
-            body += self._build_continuous_messages_note(items)
+        body = runtime_constraints + prefix + self._build_current_batch_xml(items)
         body += _GROUP_STRATEGY_FOOTER if not is_private else _PRIVATE_STRATEGY_FOOTER
         return body
 
@@ -173,6 +181,7 @@ class BatchingMixin:
             return
         first = items[0]
         last = items[-1]
+        current_batch_xml = self._build_current_batch_xml(items)
         full_question = self._build_grouped_prompt(items)
         message_ids = collect_message_ids(items)
         recent_messages_snapshot = await self._capture_recent_messages_snapshot(last)
@@ -187,6 +196,7 @@ class BatchingMixin:
                 "sender_name": first.sender_name,
                 "text": last.text,
                 "full_question": full_question,
+                "current_batch_xml": current_batch_xml,
                 "trigger_message_id": last.trigger_message_id,
                 "message_ids": message_ids,
                 "batched_count": len(items),
@@ -229,7 +239,9 @@ class BatchingMixin:
             "group_name": first.group_name,
             "text": last.text,
             "full_question": full_question,
+            "current_batch_xml": current_batch_xml,
             "is_at_bot": any_at_bot,
+            "is_poke": any_poke,
             "trigger_message_id": last.trigger_message_id,
             "message_ids": message_ids,
             "batched_count": len(items),
@@ -237,6 +249,13 @@ class BatchingMixin:
         }
         if first.batch_token is not None:
             request_data["_message_batcher_token"] = first.batch_token
+            request_data["_message_batcher_bucket_anchor"] = (
+                first.scope,
+                first.sender_id,
+                first.arrival_time,
+                first.trigger_message_id,
+                id(first),
+            )
         logger.debug(
             "[自动回复] full_question_len=%s group=%s sender=%s batched=%s",
             len(full_question),

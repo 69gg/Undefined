@@ -54,8 +54,12 @@ src/Undefined/
 │   ├── commands/          # Command registry, metadata, and catalog (catalog / registry / context)
 │   ├── message_batcher/   # Short-window same-sender batching
 │   ├── command.py         # Command dispatcher (slash command parsing, permissions, and rate limiting)
+│   ├── message_polish.py  # Outbound message persona polishing
 │   ├── queue_manager.py   # Station-train queue
-│   └── security.py        # Injection detection and rate limiting
+│   ├── reply_judge.py     # Dual reply judging for ordinary group messages
+│   ├── security.py        # Injection detection and rate limiting
+│   ├── silent_memory.py   # Silent memory extraction when skipping a reply
+│   └── standalone_agent_runtime.py # Shared XML batch context and read-only tool loop for standalone agents
 ├── utils/         # Shared utility helpers (__init__.py aggregates io/paths/resources; io.py async atomic I/O, history.py, coerce.py type coercion)
 ├── deploy/        # Containerized one-click deployment (`uv run deploy`, not part of runtime):
 │   │              #   catalog.py single source of truth for services/ports/defaults, generate.py compose and config rendering,

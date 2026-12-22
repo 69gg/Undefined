@@ -453,6 +453,47 @@ Defaults:
 - `thinking_param_enabled` inherits from agent by default, and can be independently overridden in the summary section or via `SUMMARY_MODEL_THINKING_PARAM_ENABLED`.
 - `use_proxy` does not inherit from agent; when `[models.summary]` is present and unconfigured, it still defaults to `false`.
 
+#### `[models.reply_judge]` Primary Reply-Judge Model
+
+- Optional model override for reply judging (used with `[reply_judge]`). Supports full `ChatModelConfig`-level parameters (including `request_params`) and `[models.reply_judge.pool]` model pools.
+- Fallback chain: falls back completely to `[models.agent]` (including `use_proxy` and `request_params`) when the section is absent and no `REPLY_JUDGE_MODEL_*` environment override is set.
+- When the section or any `REPLY_JUDGE_MODEL_*` override is present, unspecified fields (including `use_proxy`) inherit from `[models.agent]` (and `request_params` merges on top of fallback); operators must explicitly set `use_proxy = false` to disable an inherited proxy.
+- `config.toml.example` defaults match the shared generation fields (`max_tokens=4096`, `context_window_tokens=32768`, `queue_interval_seconds=1.0`, `api_mode="openai.chat_completions"`, `thinking_enabled=false`, `thinking_budget_tokens=0`, `reasoning_enabled=false`, `reasoning_effort="medium"`, `thinking_param_enabled=true`, `thinking_include_budget=true`, `thinking_tool_call_compat=true`, `reasoning_content_replay=true`, `system_prompt_as_user=false`, `responses_tool_choice_compat=false`, `responses_force_stateless_replay=false`, `prompt_cache_enabled=true`, `stream_enabled=false`, `use_proxy=false`).
+- Environment variable prefix: `REPLY_JUDGE_MODEL_*` (all 21 common generation-model fields).
+
+#### `[[models.reply_judge.reviewers]]` Reviewer List
+
+- Optional array of tables configuring the reviewers executed concurrently in each `__reply_judge__` batch.
+- Each entry supports full `ChatModelConfig`-level parameters (including `request_params`, `pool`, and `use_proxy` inheritance); unspecified fields inherit from `[models.reply_judge]`.
+- Slot allocation modes:
+  - Configure 1 reviewer entry to invoke the same model `reviewer_count` times concurrently per batch.
+  - Configure multiple reviewer entries without `count` to cycle across entries until `reviewer_count` slots are filled.
+  - Set optional `count` (positive integer) on entries to specify how many concurrent invocations that reviewer receives per review.
+- **Strict sum validation**: If **any** entry sets `count`, the sum across all entries (entries omitting `count` count as `1`) must strictly equal `[reply_judge].reviewer_count`; otherwise configuration loading and hot reload are rejected.
+
+#### `[models.reply_judge_secondary]` Secondary Reply-Judge Model
+
+- Optional model override for the secondary judge (used when `[[models.reply_judge.reviewers]]` is not configured); set a different model to enable heterogeneous judging. Supports full `ChatModelConfig`-level parameters (including `request_params`) and `[models.reply_judge_secondary.pool]` model pools.
+- Fallback chain: falls back to `[models.reply_judge]` (which itself falls back to `[models.agent]`) when the section is absent and no `REPLY_JUDGE_SECONDARY_MODEL_*` environment override is set.
+- When overridden, unspecified fields (including `use_proxy`) inherit from `[models.reply_judge]` (`request_params` merges); set `use_proxy = false` explicitly to disable an inherited proxy.
+- Environment variable prefix: `REPLY_JUDGE_SECONDARY_MODEL_*` (all 21 common generation-model fields).
+
+#### `[models.silent_memory]` Silent Memory Extraction Model
+
+- Optional model override for background silent memory extraction triggered via the dedicated `__silent_memory__` queue when reply judging reaches the silence threshold. Supports full `ChatModelConfig`-level parameters (including `request_params`) and `[models.silent_memory.pool]` model pools.
+- Fallback chain: falls back to `[models.agent]` when the section is absent and no `SILENT_MEMORY_MODEL_*` environment override is set.
+- When overridden, unspecified fields (including `use_proxy`) inherit from `[models.agent]` (`request_params` merges); set `use_proxy = false` explicitly to disable an inherited proxy.
+- When `[reply_judge].silent_memory_queue_interval_seconds` is unset, the `__silent_memory__` queue falls back to `models.silent_memory.queue_interval_seconds`.
+- Environment variable prefix: `SILENT_MEMORY_MODEL_*` (all 21 common generation-model fields).
+
+#### `[models.message_polish]` Outbound Message Persona-Polish Model
+
+- Optional model override for outbound message persona polishing (used with `[message_polish]` via the dedicated `__message_polish__` queue). Supports full `ChatModelConfig`-level parameters (including `request_params`) and `[models.message_polish.pool]` model pools.
+- Fallback chain: falls back to `[models.chat]` (converted via `chat_to_agent_model_config`) when the section is absent and no `MESSAGE_POLISH_MODEL_*` environment override is set.
+- When overridden, unspecified fields (including `use_proxy`) inherit from `[models.chat]` (`request_params` merges); set `use_proxy = false` explicitly to disable an inherited proxy.
+- When `[message_polish].queue_interval_seconds` is unset, the `__message_polish__` queue falls back to `models.message_polish.queue_interval_seconds`.
+- Environment variable prefix: `MESSAGE_POLISH_MODEL_*` (all 21 common generation-model fields).
+
 ### 4.4.8 `[models.grok]` Grok Search Model
 
 Purpose:
@@ -482,10 +523,12 @@ Notes:
 ### 4.4.9 Model Pools
 
 Related sections:
-- `[models.chat.pool]`
-- `[models.agent.pool]`
-- `[[models.chat.pool.models]]`
-- `[[models.agent.pool.models]]`
+- `[models.chat.pool]` / `[[models.chat.pool.models]]`
+- `[models.agent.pool]` / `[[models.agent.pool.models]]`
+- `[models.reply_judge.pool]` / `[[models.reply_judge.pool.models]]` (and `pool` inside `[[models.reply_judge.reviewers]]`)
+- `[models.reply_judge_secondary.pool]` / `[[models.reply_judge_secondary.pool.models]]`
+- `[models.silent_memory.pool]` / `[[models.silent_memory.pool.models]]`
+- `[models.message_polish.pool]` / `[[models.message_polish.pool.models]]`
 
 Fields:
 
@@ -506,7 +549,7 @@ Supported fields per `models` entry:
 - `queue_interval_seconds<=0` enables event-driven immediate dispatch; `>0` scans at intervals.
 
 `request_params` inheritance rules:
-- `request_params` in `[[models.chat.pool.models]]` and `[[models.agent.pool.models]]` are shallow-merged by top-level keys with the primary model.
+- `request_params` in `[[models.<key>.pool.models]]` are shallow-merged by top-level keys with the primary model.
 - Same-named keys are overridden by the pool entry; nested objects are replaced whole without deep merging.
 
 Activation conditions (all must be satisfied to enable a pool):
@@ -766,6 +809,50 @@ When enabled, consecutive messages from the same sender within the window are me
 | `default_cooldown_seconds` | `0` | Default cooldown seconds for event workflows | `0` means no cooldown; task-level config takes precedence |
 
 Per-task `enabled=false` differs from the master switch: it immediately removes that task's APScheduler time job, and re-enabling validates the workflow before restoring the job. See [Condition-Driven Automations](automations.md) for graph structures, time formats, message snapshots, and template variables.
+
+---
+
+### 4.10.4 `[reply_judge]` Batched N-Reviewer Reply Judging & Silent Memory Extraction
+
+| Field | Default | Minimum / Range | Description | Environment Variable |
+|---|---:|---:|---|---|
+| `enabled` | `false` | — | Shared master switch for both reply judging and silent memory extraction | `REPLY_JUDGE_ENABLED` |
+| `reviewer_count` | `2` | `1` | Total number of reviewers executed concurrently per `__reply_judge__` batch | `REPLY_JUDGE_REVIEWER_COUNT` |
+| `silence_pass_percent` | `100.0` | `(0, 100]` | Percentage of **valid** votes required to suppress a reply (failed votes are excluded; all-fail fails open) | `REPLY_JUDGE_SILENCE_PASS_PERCENT` |
+| `queue_interval_seconds` | `1.0` | — | Batch-dispatch interval (seconds) for the dedicated `__reply_judge__` queue (`<=0` dispatches immediately on arrival; the N reviewers inside a batch run concurrently) | `REPLY_JUDGE_QUEUE_INTERVAL` |
+| `timeout_seconds` | `30.0` | `1.0` | Timeout in seconds for each reply-judge call | `REPLY_JUDGE_TIMEOUT_SECONDS` |
+| `max_tool_iterations` | `2` | `0` | Maximum read-only tool-calling iterations for reply judging | `REPLY_JUDGE_MAX_TOOL_ITERATIONS` |
+| `recent_messages_limit` | `12` | `0` | Maximum number of recent messages included in `<history_archive readonly="true">` for judging | `REPLY_JUDGE_RECENT_MESSAGES_LIMIT` |
+| `silent_memory_queue_interval_seconds` | `1.0` | — | Dispatch interval (seconds) for the dedicated `__silent_memory__` queue (falls back to `[models.silent_memory].queue_interval_seconds` when unset) | `REPLY_JUDGE_SILENT_MEMORY_QUEUE_INTERVAL` |
+| `silent_memory_timeout_seconds` | `45.0` | `1.0` | Timeout in seconds for silent memory extraction | `REPLY_JUDGE_SILENT_MEMORY_TIMEOUT_SECONDS` |
+| `silent_memory_max_tool_iterations` | `3` | `0` | Maximum read-only tool-calling iterations for silent memory extraction | `REPLY_JUDGE_SILENT_MEMORY_MAX_TOOL_ITERATIONS` |
+
+- **Trigger scope**: Applies only to ordinary group messages (after security checks and `MessageBatcher`, before the main `ai.ask()` call). Explicitly skips `@bot` mentions, pokes, private chats, and WebChat.
+- **Dedicated batched queue (`__reply_judge__`)**: Requests are dispatched through the isolated `__reply_judge__` queue at `queue_interval_seconds` batch cadence. Queue waiting is bounded by a 60-second default timeout (failing open to the main reply on timeout while preserving cancellation); cancelled or timed-out bundles are skipped immediately without consuming pacing intervals. Within each dispatched batch, all `reviewer_count` reviewers execute concurrently (using `[[models.reply_judge.reviewers]]` when configured, or falling back to `[models.reply_judge]` / `[models.reply_judge_secondary]`).
+- **Valid-vote silence arbitration & Fail-Open**: Failed, timed-out, or invalid reviewer votes are excluded before computing the share of "no reply" votes. The reply is suppressed only when the valid-vote silence percentage is `>= silence_pass_percent`. If **all** reviewers fail (zero valid votes), the pipeline fails open and proceeds to the main AI reply flow.
+- **`count` sum validation**: When any `[[models.reply_judge.reviewers]]` entry specifies `count`, the sum across all entries (entries without `count` count as `1`) must strictly equal `reviewer_count`, or configuration loading and hot reload are rejected.
+- **Silent memory extraction (`__silent_memory__`)**: Uses the same `enabled` switch; when the silence threshold is met, silent memory runs asynchronously through the isolated `__silent_memory__` queue (paced by `silent_memory_queue_interval_seconds`, falling back to `[models.silent_memory].queue_interval_seconds`) using `[models.silent_memory]` and `res/prompts/silent_memory.xml`.
+- **`MessageBatcher` coordination & bucket dedup**: Reply judging and silent memory follow `MessageBatcher`'s native speculative pre-fire and `was_message_sent` cancellation semantics with no special exemptions. If a speculative silent pass commits memory before the batch window closes and a follow-up message from the same sender re-merges the bucket, the coordinator forwards the bucket's already-extracted memories to the next silent-memory or main-AI turn (via prompt injection and server-side exact-match dedup in `SilentMemoryService` / `end`) so earlier facts are not duplicated while new messages are still extracted.
+- **Shared runtime & read-only tools**: Both agents share `src/Undefined/services/standalone_agent_runtime.py` (`READONLY_JUDGE_TOOL_NAMES` and `READONLY_SILENT_MEMORY_TOOL_NAMES`, 9 read-only tools across `cognitive.*`, `memory.list`, `messages.*`, and `group.*`).
+- **Hot reload**: All `[reply_judge]` fields hot-apply without restarting (via `apply_runtime_config`).
+
+---
+
+### 4.10.5 `[message_polish]` Outbound Message Persona Polish
+
+| Field | Default | Minimum | Description | Environment Variable |
+|---|---:|---:|---|---|
+| `enabled` | `false` | — | Independent master switch for outbound message persona polishing | `MESSAGE_POLISH_ENABLED` |
+| `queue_interval_seconds` | `1.0` | — | Dispatch interval (seconds) for the dedicated `__message_polish__` queue (falls back to `[models.message_polish].queue_interval_seconds` when unset) | `MESSAGE_POLISH_QUEUE_INTERVAL` |
+| `timeout_seconds` | `30.0` | `1.0` | Timeout in seconds for each polish call | `MESSAGE_POLISH_TIMEOUT_SECONDS` |
+| `max_tool_iterations` | `2` | `0` | Maximum read-only tool-calling iterations for message polishing | `MESSAGE_POLISH_MAX_TOOL_ITERATIONS` |
+| `recent_messages_limit` | `8` | `0` | Maximum number of recent messages included in `<history_archive readonly="true">` for polishing | `MESSAGE_POLISH_RECENT_MESSAGES_LIMIT` |
+
+- **Dedicated queue (`__message_polish__`)**: Polishing requests run through the isolated `__message_polish__` queue paced by `queue_interval_seconds` (falling back to `[models.message_polish].queue_interval_seconds` when unset).
+- **Coverage**: Applies to all AI-generated outbound messages (`send_message`, `send_private_message`, `ask_loop` fallback, and final plain-text outputs). Does **not** touch slash commands, keyword replies, repeats, or auto-extraction pipelines.
+- **Anchor protection**: Code blocks, inline code, links, CQ codes, and attachment tags are replaced with protected placeholders (`⟦U_KEEP_*⟧`) during polishing and verified verbatim before sending, preventing factual or structural corruption.
+- **Shared runtime & read-only tools**: Shares `src/Undefined/services/standalone_agent_runtime.py` (`READONLY_POLISH_TOOL_NAMES`, 3 read-only tools: `memory.list`, `group.get_member_info`, and `messages.get_recent_messages`).
+- **Hot reload**: All `[message_polish]` fields hot-apply without restarting (via `apply_runtime_config`).
 
 ---
 
@@ -1506,6 +1593,7 @@ Management's WebUI settings take effect per [§4.23](#423-webui): password and u
 - Model dispatch intervals / model names / model pool changes (refreshes queue intervals)
 - `models.grok.model_name` / `models.grok.queue_interval_seconds` (refreshes queue interval)
 - Non-queue fields of `models.summary` / `models.historian` / `models.grok` refresh AI runtime config without reconstructing chat, vision, or agent model clients; hot reloading `models.summary` rebuilds the summary service so `/summary`/`/sum` and `SummaryService` (e.g., `/bugfix`) immediately use the dedicated summary model config, while `summary_agent` invoked by main AI always uses `models.agent` (and the agent pool).
+- `[reply_judge]` / `[message_polish]` and all four model override sections (`models.reply_judge`, `models.reply_judge_secondary`, `models.silent_memory`, `models.message_polish`) hot-apply via `apply_runtime_config` without restarting; changes to their `queue_interval_seconds` or `model_name` also refresh queue intervals.
 
 #### Message Summary Model Routing (Commonly Confused)
 
@@ -1876,6 +1964,135 @@ See `src/Undefined/config/env_registry.py` for the full registry.
 | `models.summary.reasoning_content_replay` | `SUMMARY_MODEL_REASONING_CONTENT_REPLAY` |
 | `models.summary.system_prompt_as_user` | `SUMMARY_MODEL_SYSTEM_PROMPT_AS_USER` |
 | `models.summary.thinking_param_enabled` | `SUMMARY_MODEL_THINKING_PARAM_ENABLED` |
+
+#### `message_polish`
+
+| TOML Path | Environment Variable |
+|-----------|----------|
+| `message_polish.enabled` | `MESSAGE_POLISH_ENABLED` |
+| `message_polish.max_tool_iterations` | `MESSAGE_POLISH_MAX_TOOL_ITERATIONS` |
+| `message_polish.queue_interval_seconds` | `MESSAGE_POLISH_QUEUE_INTERVAL` |
+| `message_polish.recent_messages_limit` | `MESSAGE_POLISH_RECENT_MESSAGES_LIMIT` |
+| `message_polish.timeout_seconds` | `MESSAGE_POLISH_TIMEOUT_SECONDS` |
+
+#### `models.message_polish`
+
+| TOML Path | Environment Variable |
+|-----------|----------|
+| `models.message_polish.api_key` | `MESSAGE_POLISH_MODEL_API_KEY` |
+| `models.message_polish.api_mode` | `MESSAGE_POLISH_MODEL_API_MODE` |
+| `models.message_polish.api_url` | `MESSAGE_POLISH_MODEL_API_URL` |
+| `models.message_polish.context_window_tokens` | `MESSAGE_POLISH_MODEL_CONTEXT_WINDOW_TOKENS` |
+| `models.message_polish.max_tokens` | `MESSAGE_POLISH_MODEL_MAX_TOKENS` |
+| `models.message_polish.model_name` | `MESSAGE_POLISH_MODEL_NAME` |
+| `models.message_polish.prompt_cache_enabled` | `MESSAGE_POLISH_MODEL_PROMPT_CACHE_ENABLED` |
+| `models.message_polish.queue_interval_seconds` | `MESSAGE_POLISH_MODEL_QUEUE_INTERVAL` |
+| `models.message_polish.reasoning_content_replay` | `MESSAGE_POLISH_MODEL_REASONING_CONTENT_REPLAY` |
+| `models.message_polish.reasoning_effort` | `MESSAGE_POLISH_MODEL_REASONING_EFFORT` |
+| `models.message_polish.reasoning_enabled` | `MESSAGE_POLISH_MODEL_REASONING_ENABLED` |
+| `models.message_polish.responses_force_stateless_replay` | `MESSAGE_POLISH_MODEL_RESPONSES_FORCE_STATELESS_REPLAY` |
+| `models.message_polish.responses_tool_choice_compat` | `MESSAGE_POLISH_MODEL_RESPONSES_TOOL_CHOICE_COMPAT` |
+| `models.message_polish.stream_enabled` | `MESSAGE_POLISH_MODEL_STREAM_ENABLED` |
+| `models.message_polish.system_prompt_as_user` | `MESSAGE_POLISH_MODEL_SYSTEM_PROMPT_AS_USER` |
+| `models.message_polish.thinking_budget_tokens` | `MESSAGE_POLISH_MODEL_THINKING_BUDGET_TOKENS` |
+| `models.message_polish.thinking_enabled` | `MESSAGE_POLISH_MODEL_THINKING_ENABLED` |
+| `models.message_polish.thinking_include_budget` | `MESSAGE_POLISH_MODEL_THINKING_INCLUDE_BUDGET` |
+| `models.message_polish.thinking_param_enabled` | `MESSAGE_POLISH_MODEL_THINKING_PARAM_ENABLED` |
+| `models.message_polish.thinking_tool_call_compat` | `MESSAGE_POLISH_MODEL_THINKING_TOOL_CALL_COMPAT` |
+| `models.message_polish.use_proxy` | `MESSAGE_POLISH_MODEL_USE_PROXY` |
+
+#### `models.reply_judge`
+
+| TOML Path | Environment Variable |
+|-----------|----------|
+| `models.reply_judge.api_key` | `REPLY_JUDGE_MODEL_API_KEY` |
+| `models.reply_judge.api_mode` | `REPLY_JUDGE_MODEL_API_MODE` |
+| `models.reply_judge.api_url` | `REPLY_JUDGE_MODEL_API_URL` |
+| `models.reply_judge.context_window_tokens` | `REPLY_JUDGE_MODEL_CONTEXT_WINDOW_TOKENS` |
+| `models.reply_judge.max_tokens` | `REPLY_JUDGE_MODEL_MAX_TOKENS` |
+| `models.reply_judge.model_name` | `REPLY_JUDGE_MODEL_NAME` |
+| `models.reply_judge.prompt_cache_enabled` | `REPLY_JUDGE_MODEL_PROMPT_CACHE_ENABLED` |
+| `models.reply_judge.queue_interval_seconds` | `REPLY_JUDGE_MODEL_QUEUE_INTERVAL` |
+| `models.reply_judge.reasoning_content_replay` | `REPLY_JUDGE_MODEL_REASONING_CONTENT_REPLAY` |
+| `models.reply_judge.reasoning_effort` | `REPLY_JUDGE_MODEL_REASONING_EFFORT` |
+| `models.reply_judge.reasoning_enabled` | `REPLY_JUDGE_MODEL_REASONING_ENABLED` |
+| `models.reply_judge.responses_force_stateless_replay` | `REPLY_JUDGE_MODEL_RESPONSES_FORCE_STATELESS_REPLAY` |
+| `models.reply_judge.responses_tool_choice_compat` | `REPLY_JUDGE_MODEL_RESPONSES_TOOL_CHOICE_COMPAT` |
+| `models.reply_judge.stream_enabled` | `REPLY_JUDGE_MODEL_STREAM_ENABLED` |
+| `models.reply_judge.system_prompt_as_user` | `REPLY_JUDGE_MODEL_SYSTEM_PROMPT_AS_USER` |
+| `models.reply_judge.thinking_budget_tokens` | `REPLY_JUDGE_MODEL_THINKING_BUDGET_TOKENS` |
+| `models.reply_judge.thinking_enabled` | `REPLY_JUDGE_MODEL_THINKING_ENABLED` |
+| `models.reply_judge.thinking_include_budget` | `REPLY_JUDGE_MODEL_THINKING_INCLUDE_BUDGET` |
+| `models.reply_judge.thinking_param_enabled` | `REPLY_JUDGE_MODEL_THINKING_PARAM_ENABLED` |
+| `models.reply_judge.thinking_tool_call_compat` | `REPLY_JUDGE_MODEL_THINKING_TOOL_CALL_COMPAT` |
+| `models.reply_judge.use_proxy` | `REPLY_JUDGE_MODEL_USE_PROXY` |
+
+#### `models.reply_judge_secondary`
+
+| TOML Path | Environment Variable |
+|-----------|----------|
+| `models.reply_judge_secondary.api_key` | `REPLY_JUDGE_SECONDARY_MODEL_API_KEY` |
+| `models.reply_judge_secondary.api_mode` | `REPLY_JUDGE_SECONDARY_MODEL_API_MODE` |
+| `models.reply_judge_secondary.api_url` | `REPLY_JUDGE_SECONDARY_MODEL_API_URL` |
+| `models.reply_judge_secondary.context_window_tokens` | `REPLY_JUDGE_SECONDARY_MODEL_CONTEXT_WINDOW_TOKENS` |
+| `models.reply_judge_secondary.max_tokens` | `REPLY_JUDGE_SECONDARY_MODEL_MAX_TOKENS` |
+| `models.reply_judge_secondary.model_name` | `REPLY_JUDGE_SECONDARY_MODEL_NAME` |
+| `models.reply_judge_secondary.prompt_cache_enabled` | `REPLY_JUDGE_SECONDARY_MODEL_PROMPT_CACHE_ENABLED` |
+| `models.reply_judge_secondary.queue_interval_seconds` | `REPLY_JUDGE_SECONDARY_MODEL_QUEUE_INTERVAL` |
+| `models.reply_judge_secondary.reasoning_content_replay` | `REPLY_JUDGE_SECONDARY_MODEL_REASONING_CONTENT_REPLAY` |
+| `models.reply_judge_secondary.reasoning_effort` | `REPLY_JUDGE_SECONDARY_MODEL_REASONING_EFFORT` |
+| `models.reply_judge_secondary.reasoning_enabled` | `REPLY_JUDGE_SECONDARY_MODEL_REASONING_ENABLED` |
+| `models.reply_judge_secondary.responses_force_stateless_replay` | `REPLY_JUDGE_SECONDARY_MODEL_RESPONSES_FORCE_STATELESS_REPLAY` |
+| `models.reply_judge_secondary.responses_tool_choice_compat` | `REPLY_JUDGE_SECONDARY_MODEL_RESPONSES_TOOL_CHOICE_COMPAT` |
+| `models.reply_judge_secondary.stream_enabled` | `REPLY_JUDGE_SECONDARY_MODEL_STREAM_ENABLED` |
+| `models.reply_judge_secondary.system_prompt_as_user` | `REPLY_JUDGE_SECONDARY_MODEL_SYSTEM_PROMPT_AS_USER` |
+| `models.reply_judge_secondary.thinking_budget_tokens` | `REPLY_JUDGE_SECONDARY_MODEL_THINKING_BUDGET_TOKENS` |
+| `models.reply_judge_secondary.thinking_enabled` | `REPLY_JUDGE_SECONDARY_MODEL_THINKING_ENABLED` |
+| `models.reply_judge_secondary.thinking_include_budget` | `REPLY_JUDGE_SECONDARY_MODEL_THINKING_INCLUDE_BUDGET` |
+| `models.reply_judge_secondary.thinking_param_enabled` | `REPLY_JUDGE_SECONDARY_MODEL_THINKING_PARAM_ENABLED` |
+| `models.reply_judge_secondary.thinking_tool_call_compat` | `REPLY_JUDGE_SECONDARY_MODEL_THINKING_TOOL_CALL_COMPAT` |
+| `models.reply_judge_secondary.use_proxy` | `REPLY_JUDGE_SECONDARY_MODEL_USE_PROXY` |
+
+#### `models.silent_memory`
+
+| TOML Path | Environment Variable |
+|-----------|----------|
+| `models.silent_memory.api_key` | `SILENT_MEMORY_MODEL_API_KEY` |
+| `models.silent_memory.api_mode` | `SILENT_MEMORY_MODEL_API_MODE` |
+| `models.silent_memory.api_url` | `SILENT_MEMORY_MODEL_API_URL` |
+| `models.silent_memory.context_window_tokens` | `SILENT_MEMORY_MODEL_CONTEXT_WINDOW_TOKENS` |
+| `models.silent_memory.max_tokens` | `SILENT_MEMORY_MODEL_MAX_TOKENS` |
+| `models.silent_memory.model_name` | `SILENT_MEMORY_MODEL_NAME` |
+| `models.silent_memory.prompt_cache_enabled` | `SILENT_MEMORY_MODEL_PROMPT_CACHE_ENABLED` |
+| `models.silent_memory.queue_interval_seconds` | `SILENT_MEMORY_MODEL_QUEUE_INTERVAL` |
+| `models.silent_memory.reasoning_content_replay` | `SILENT_MEMORY_MODEL_REASONING_CONTENT_REPLAY` |
+| `models.silent_memory.reasoning_effort` | `SILENT_MEMORY_MODEL_REASONING_EFFORT` |
+| `models.silent_memory.reasoning_enabled` | `SILENT_MEMORY_MODEL_REASONING_ENABLED` |
+| `models.silent_memory.responses_force_stateless_replay` | `SILENT_MEMORY_MODEL_RESPONSES_FORCE_STATELESS_REPLAY` |
+| `models.silent_memory.responses_tool_choice_compat` | `SILENT_MEMORY_MODEL_RESPONSES_TOOL_CHOICE_COMPAT` |
+| `models.silent_memory.stream_enabled` | `SILENT_MEMORY_MODEL_STREAM_ENABLED` |
+| `models.silent_memory.system_prompt_as_user` | `SILENT_MEMORY_MODEL_SYSTEM_PROMPT_AS_USER` |
+| `models.silent_memory.thinking_budget_tokens` | `SILENT_MEMORY_MODEL_THINKING_BUDGET_TOKENS` |
+| `models.silent_memory.thinking_enabled` | `SILENT_MEMORY_MODEL_THINKING_ENABLED` |
+| `models.silent_memory.thinking_include_budget` | `SILENT_MEMORY_MODEL_THINKING_INCLUDE_BUDGET` |
+| `models.silent_memory.thinking_param_enabled` | `SILENT_MEMORY_MODEL_THINKING_PARAM_ENABLED` |
+| `models.silent_memory.thinking_tool_call_compat` | `SILENT_MEMORY_MODEL_THINKING_TOOL_CALL_COMPAT` |
+| `models.silent_memory.use_proxy` | `SILENT_MEMORY_MODEL_USE_PROXY` |
+
+#### `reply_judge`
+
+| TOML Path | Environment Variable |
+|-----------|----------|
+| `reply_judge.enabled` | `REPLY_JUDGE_ENABLED` |
+| `reply_judge.max_tool_iterations` | `REPLY_JUDGE_MAX_TOOL_ITERATIONS` |
+| `reply_judge.queue_interval_seconds` | `REPLY_JUDGE_QUEUE_INTERVAL` |
+| `reply_judge.recent_messages_limit` | `REPLY_JUDGE_RECENT_MESSAGES_LIMIT` |
+| `reply_judge.reviewer_count` | `REPLY_JUDGE_REVIEWER_COUNT` |
+| `reply_judge.silence_pass_percent` | `REPLY_JUDGE_SILENCE_PASS_PERCENT` |
+| `reply_judge.silent_memory_max_tool_iterations` | `REPLY_JUDGE_SILENT_MEMORY_MAX_TOOL_ITERATIONS` |
+| `reply_judge.silent_memory_queue_interval_seconds` | `REPLY_JUDGE_SILENT_MEMORY_QUEUE_INTERVAL` |
+| `reply_judge.silent_memory_timeout_seconds` | `REPLY_JUDGE_SILENT_MEMORY_TIMEOUT_SECONDS` |
+| `reply_judge.timeout_seconds` | `REPLY_JUDGE_TIMEOUT_SECONDS` |
 
 #### `messages`
 

@@ -340,6 +340,31 @@ class PrivateReplyMixin:
                                 address.canonical,
                                 exc_info=True,
                             )
+                    current_batch_xml = str(
+                        request.get("current_batch_xml") or ""
+                    ).strip()
+                    extra_context: dict[str, Any] = {
+                        "render_html_to_image": render_html_to_image,
+                        "render_markdown_to_html": render_markdown_to_html,
+                        "user_id": user_id,
+                        "is_private_chat": True,
+                        "sender_name": sender_name,
+                        "selected_model_name": request.get("selected_model_name"),
+                        "message_ids": list(message_ids),
+                        "batched_count": int(request.get("batched_count", 1) or 1),
+                        "current_input_is_batched": int(
+                            request.get("batched_count", 1) or 1
+                        )
+                        > 1,
+                        "channel": channel,
+                        "address": address.canonical,
+                    }
+                    if current_batch_xml:
+                        extra_context["current_input_batch_xml"] = current_batch_xml
+                    if recent_messages_snapshot is not None:
+                        extra_context["recent_messages_snapshot"] = (
+                            recent_messages_snapshot
+                        )
                     result = await self.ai.ask(
                         full_question,
                         send_message_callback=send_msg_cb,
@@ -352,22 +377,7 @@ class PrivateReplyMixin:
                         history_manager=self.history_manager,
                         onebot_client=self.onebot,
                         scheduler=self.scheduler,
-                        extra_context={
-                            "render_html_to_image": render_html_to_image,
-                            "render_markdown_to_html": render_markdown_to_html,
-                            "user_id": user_id,
-                            "is_private_chat": True,
-                            "sender_name": sender_name,
-                            "selected_model_name": request.get("selected_model_name"),
-                            "message_ids": list(message_ids),
-                            "batched_count": int(request.get("batched_count", 1) or 1),
-                            "current_input_is_batched": int(
-                                request.get("batched_count", 1) or 1
-                            )
-                            > 1,
-                            "channel": channel,
-                            "address": address.canonical,
-                        },
+                        extra_context=extra_context,
                     )
                 finally:
                     if typing_started:

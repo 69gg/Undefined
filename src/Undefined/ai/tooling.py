@@ -145,6 +145,8 @@ class ToolManager:
     async def _maybe_send_call_easter_egg(
         self, called_name: str, *, is_agent: bool, context: dict[str, Any]
     ) -> None:
+        if context.get("suppress_tool_announcements"):
+            return
         mode = self._get_easter_egg_call_mode(context)
 
         if mode == "none":

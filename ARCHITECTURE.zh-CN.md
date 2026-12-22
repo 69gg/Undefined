@@ -61,6 +61,13 @@ graph TB
 
         MessageBatcher["MessageBatcher<br/>同 sender 短时合并<br/>• 按 (scope, sender_id) 分桶<br/>• T1=window_seconds 结束 batch<br/>• T2=pre_send_seconds 投机预发送<br/>• 拍一拍/buffer 内 @bot 旁路<br/>• 首条 @bot 整批走 mention 队列<br/>[services/message_batcher/]"]
 
+        subgraph StandaloneAgents["独立智能体流水线 (services/)"]
+            ReplyJudge["ReplyJudge<br/>打包并发 N 评回复评审<br/>• 队列: __reply_judge__<br/>• 包内 N 位评审员并发<br/>• 有效票静默 % 仲裁 (Fail-Open)<br/>[services/reply_judge.py]"]
+            SilentMemory["SilentMemory<br/>静默记忆提取<br/>• 队列: __silent_memory__<br/>• 判静默后异步触发<br/>• register_sink 扩展点<br/>[services/silent_memory.py]"]
+            MessagePolish["MessagePolish<br/>外发消息人格润色<br/>• 队列: __message_polish__<br/>• 覆盖 AI 外发文本<br/>• 锚点占位符保护<br/>[services/message_polish.py]"]
+            StandaloneRuntime["StandaloneAgentRuntime<br/>共用 XML 上下文与<br/>受控只读工具循环<br/>[standalone_agent_runtime.py]"]
+        end
+
         subgraph QueueSystem["车站-列车 队列系统 (services/)"]
             AICoordinator["AICoordinator<br/>AI 协调器<br/>• Prompt 构建<br/>• 队列管理<br/>• 回复执行<br/>[services/coordinator/]"]
             QueueManager["QueueManager<br/>队列管理器<br/>[queue_manager.py]"]
@@ -253,6 +260,14 @@ graph TB
     MessageHandler -->|"3. 自动回复"| AICoordinator
     AICoordinator -->|"3.1 入桶等待合并"| MessageBatcher
     MessageBatcher -->|"3.2 flush 合并批次"| AICoordinator
+    AICoordinator -->|"3.3 __reply_judge__ 独立打包队列 (包内 N 评并发)"| ReplyJudge
+    ReplyJudge -->|"达静默阈值 -> __silent_memory__ 队列"| SilentMemory
+    SilentMemory -->|"register_sink / enqueue_job"| CognitiveService
+    ReplyJudge -->|"复用"| StandaloneRuntime
+    SilentMemory -->|"复用"| StandaloneRuntime
+    MessagePolish -->|"复用"| StandaloneRuntime
+    AICoordinator -->|"3.4 __message_polish__ 独立队列"| MessagePolish
+    MessagePolish -->|"发送"| OneBotClient
     AICoordinator -->|"创建上下文"| RequestContext
     AICoordinator -->|"入队"| QueueManager
     QueueManager -->|"分发"| ModelQueues
@@ -348,7 +363,7 @@ graph TB
     
     class User,Admin,OneBotServer,LLM_API external
     class Main,ConfigLoader,ConfigHotReload,ConfigModels,OneBotClient,Context,WebUI core
-    class MessageHandler,AutomationService,SecurityService,InjectionAgent,CommandDispatcher,MessageBatcher,AICoordinator message
+    class MessageHandler,AutomationService,SecurityService,InjectionAgent,CommandDispatcher,MessageBatcher,AICoordinator,ReplyJudge,SilentMemory,MessagePolish,StandaloneRuntime message
     class AIClient,PromptBuilder,ModelRequester,ToolManager,MultimodalAnalyzer,SummaryService,TokenCounter,Parsing ai
     class ToolRegistry,AgentRegistry,AgentToolRegistry,IntroGenerator skills
     class RequestContext,ContextFilter,ResourceRegistry,HistoryManager,MemoryStorage,EndSummaryStorage,CognitiveService,CognitiveJobQueue,CognitiveHistorian,CognitiveVectorStore,CognitiveProfileStorage,FAQStorage,AutomationStorage,TokenUsageStorage storage
@@ -434,48 +449,65 @@ sequenceDiagram
             %% 队列处理
             QM->>QM: 按模型节奏发车循环
             QM->>AC: execute_reply()
-            
-            %% AI 调用
-            AC->>AI: ask()
-            
-            %% Prompt 构建
-            AI->>ST: 加载记忆
-            AI->>ST: 加载历史
-            AI->>ST: 加载总结
-            AI->>ST: 语义检索认知事件 + 读取侧写
-            AI->>AI: build_messages()
-            
-            %% 模型请求
-            AI->>LLM: chat.completions.create()
-            
-            %% 工具调用循环
-            loop 最多 1000 次迭代
-                LLM-->>AI: 返回 tool_calls
-                AI->>TM: execute_tool()
+
+            %% 独立 N 评回复评审与静默记忆提取
+            opt 启用回复评审且为群聊普通消息
+                AC->>QM: 入队 __reply_judge__ 独立打包队列
+                QM->>AI: 按包发车（包内 N 位评审员并发执行）
+                AI-->>AC: 有效票静默 % 仲裁（全员失败 Fail-Open）
+            end
+            alt 达到静默拦截阈值
+                AC->>QM: 异步入队 __silent_memory__ 独立队列
+                QM-->>ST: 静默记忆提取观察 (register_sink)
+                Note over AC,ST: 提前返回；跳过 ask() 与消息外发
+            else 跳过评审或允许回复
+                %% AI 调用
+                AC->>AI: ask()
                 
-                alt 是普通工具
-                    TM->>ST: 执行工具
-                    TM-->>AI: 工具结果
-                else 是 Agent
-                    TM->>AI: 递归调用
-                    AI->>LLM: 子请求
-                    LLM-->>AI: 返回
-                    AI-->>TM: Agent 结果
-                    TM-->>AI: 合并结果
+                %% Prompt 构建
+                AI->>ST: 加载记忆
+                AI->>ST: 加载历史
+                AI->>ST: 加载总结
+                AI->>ST: 语义检索认知事件 + 读取侧写
+                AI->>AI: build_messages()
+                
+                %% 模型请求
+                AI->>LLM: chat.completions.create()
+                
+                %% 工具调用循环
+                loop 最多 1000 次迭代
+                    LLM-->>AI: 返回 tool_calls
+                    AI->>TM: execute_tool()
+                    
+                    alt 是普通工具
+                        TM->>ST: 执行工具
+                        TM-->>AI: 工具结果
+                    else 是 Agent
+                        TM->>AI: 递归调用
+                        AI->>LLM: 子请求
+                        LLM-->>AI: 返回
+                        AI-->>TM: Agent 结果
+                        TM-->>AI: 合并结果
+                    end
+                    
+                    AI->>LLM: 继续请求
                 end
                 
-                AI->>LLM: 继续请求
+                LLM-->>AI: 最终回复
+                AI->>ST: 记录 Token 使用
+                AI-->>AC: 返回回复内容
+                
+                AC->>ST: 保存总结
+                AC->>ST: end 工具入队认知任务（异步）
+                opt 启用外发润色
+                    AC->>QM: 入队 __message_polish__ 独立队列
+                    QM->>AI: 外发消息人格润色（锚点保护）
+                    AI-->>AC: 返回润色文本（异常回退原文）
+                end
+                AC->>OH: 发送消息
+                OH->>OB: WebSocket API
+                OB->>U: 显示回复
             end
-            
-            LLM-->>AI: 最终回复
-            AI->>ST: 记录 Token 使用
-            AI-->>AC: 返回回复内容
-            
-            AC->>ST: 保存总结
-            AC->>ST: end 工具入队认知任务（异步）
-            AC->>OH: 发送消息
-            OH->>OB: WebSocket API
-            OB->>U: 显示回复
         end
     end
 ```
@@ -858,7 +890,9 @@ description: 从 PDF 文件中提取文本和表格，填写表单。当用户�
 | 配置类别 | 关键配置项 | 说明 |
 |---------|-----------|------|
 | **基础配置** | `core.bot_qq`, `core.superadmin_qq`, `onebot.ws_url` | 机器人身份和连接 |
-| **模型配置** | `models.chat` / `models.vision` / `models.agent` / `models.security` | 四类模型独立配置（含 `queue_interval_seconds`） |
+| **模型配置** | `models.chat` / `models.vision` / `models.agent` / `models.security` / `models.reply_judge*` / `models.silent_memory` / `models.message_polish` | 各模型角色独立配置（含 `queue_interval_seconds`；独立智能体模型均支持全量 `ChatModelConfig` 参数与 `[models.<key>.pool]` 模型池） |
+| **回复评审与静默记忆** | `reply_judge.enabled`, `reply_judge.*` | 群聊普通消息经 `__reply_judge__` 独立打包队列并发执行 N 评与有效票静默百分比仲裁，判静默时经 `__silent_memory__` 队列提取记忆（默认关闭） |
+| **外发润色** | `message_polish.enabled`, `message_polish.*` | 对 AI 生成的外发消息经 `__message_polish__` 独立队列执行人格润色与占位符保护（默认关闭） |
 | **功能开关** | `skills.hot_reload`, `skills.intro_autogen_enabled`, `skills.tool_search_enabled` | 热重载、自动生成和主 AI 按需工具投影 |
 | **日志配置** | `logging.level`, `logging.file_path`, `logging.max_size_mb` | 日志系统 |
 | **MCP 配置** | `mcp.config_path` | MCP 配置文件路径 |
@@ -879,7 +913,7 @@ description: 从 PDF 文件中提取文本和表格，填写表单。当用户�
 
 1. **外部实体层**：用户、管理员、OneBot 协议端 (NapCat/Lagrange.Core)、大模型 API 服务商
 2. **核心入口层**（目录级事实来源见 [docs/development.md](docs/development.zh-CN.md)）：main.py 启动入口、配置管理器 (config/loader.py + parsers/ + load_sections/)、热更新应用器 (config/hot_reload.py)、OneBotClient (onebot/)、WeixinService (`weixin/` + `weixin-ilink-client`)、RequestContext (context.py)、Runtime API Server (api/app.py → api/routes/ 路由子模块，含 naga/ 子包)
-3. **消息处理层**：MessageHandler (`handlers/`)、统一 DeliveryAddress 路由 (`utils/message_targets.py`)、SecurityService (security.py)、CommandDispatcher (services/command.py + services/commands/)、自动处理管线 (skills/pipelines/)、AutomationService (`automations/service.py`，pipeline 之后、对应 AI loop 之前 await，命中可拦截)、MessageBatcher (services/message_batcher/)、AICoordinator (services/coordinator/)、QueueManager (queue_manager.py)、Bilibili/arXiv/GitHub 解析与发送模块
+3. **消息处理层**：MessageHandler (`handlers/`)、统一 DeliveryAddress 路由 (`utils/message_targets.py`)、SecurityService (security.py)、CommandDispatcher (services/command.py + services/commands/)、自动处理管线 (skills/pipelines/)、AutomationService (`automations/service.py`，pipeline 之后、对应 AI loop 之前 await，命中可拦截)、MessageBatcher (services/message_batcher/)、ReplyJudge (`services/reply_judge.py`)、SilentMemory (`services/silent_memory.py`)、MessagePolish (`services/message_polish.py`)、`standalone_agent_runtime.py`、AICoordinator (services/coordinator/)、QueueManager (queue_manager.py)、Bilibili/arXiv/GitHub 解析与发送模块
     自动提取由 `PipelineRegistry` 并行检测、并行处理全部命中的管线；随后 `await` 自动化工作流，未拦截时再进入 AI 自动回复。
 4. **AI 核心能力层**：AIClient (ai/client/)、PromptBuilder (ai/prompts/)、ModelRequester (ai/llm/)、ToolManager (tooling.py)、MultimodalAnalyzer (ai/multimodal/)、SummaryService (summaries.py)、TokenCounter (tokens.py)。OpenAI Chat Completions / Responses、Anthropic Messages SDK 归一化、CoT 续传与文本 Tool Call 容错见[模型 API 与兼容层](docs/model-compatibility.zh-CN.md)。
 5. **存储与上下文层**：MessageHistoryManager (utils/history.py, 10000条限制)、MemoryStorage (memory.py, 置顶备忘录, 500条上限)、EndSummaryStorage、CognitiveService + JobQueue + HistorianWorker + VectorStore + ProfileStorage、MemeService + MemeWorker + MemeStore + MemeVectorStore (表情包库)、FAQStorage、AutomationStorage (`data/automations.json`；旧 `scheduled_tasks.json` 启动时一次性转为新格式，不删旧文件、不双写)、TokenUsageStorage (自动归档)
@@ -893,6 +927,12 @@ description: 从 PDF 文件中提取文本和表格，填写表单。当用户�
 微信接入由主进程独立管理，不依赖 OneBot 是否在线。`WeixinService` 先校验帐号与 peer，再把已绑定来源映射为逻辑 QQ 私聊交给 `MessageHandler`；未知来源在写历史或调用 AI 之前进入隔离存储。`DeliveryAddress` 将逻辑身份与物理通道分离：`qq:<id>` 和 `wechat:<id>` 可共享同一个用户历史、认知记忆与权限，但发送器、消息合并 scope 和 transport 元数据保持通道隔离。自动化同样持久化规范 `address`，旧 `target_type + target_id` 在加载时转换为 `group:` 或 `qq:` 地址。
 
 OneBot 消息处理任务由客户端跨连接跟踪。网络断线只结束接收循环、通知未完成的 API 请求连接失败，不等待媒体下载等处理任务即可重连；已有处理任务继续运行。主动断开、停止或取消连接任务时，会取消并等待这些处理任务收尾，连接建立或重连等待阶段收到取消也会执行同样的清理，避免后台任务遗留。
+
+### 独立智能体流水线（打包并发 N 评、静默记忆与外发润色）
+
+- **共用运行时**（`src/Undefined/services/standalone_agent_runtime.py`）：3 个独立智能体均复用与主模型一致的 XML 上下文序列——严格分隔 `<history_archive readonly="true">` 与 `<current_input_batch>`（并按需注入只读长期记忆、短期行动记录与当前时间）——并通过 `run_standalone_tool_loop` 运行受控多轮只读查询工具循环，各自限定白名单工具集（`READONLY_JUDGE_TOOL_NAMES`、`READONLY_SILENT_MEMORY_TOOL_NAMES`、`READONLY_POLISH_TOOL_NAMES`）。
+- **独立打包队列与 N 评静默仲裁**：在安全审查与 `MessageBatcher` 之后、主对话 `ai.ask()` 之前，仅针对群聊普通消息（跳过 `@bot`/拍一拍/私聊/WebChat）投递至 `__reply_judge__` 独立打包队列（包间发车间隔由 `[reply_judge].queue_interval_seconds` 控制），包内并发执行 `reviewer_count` 位评审员（支持 `[[models.reply_judge.reviewers]]` 继承 `[models.reply_judge]`、循环补齐或显式 `count`，若任意项设 `count` 则加和必须严格等于 `reviewer_count`；未配置列表时回退 `[models.reply_judge]` / `[models.reply_judge_secondary]`）。仲裁仅按有效票计算判无需回复占比，达到 `[reply_judge].silence_pass_percent` 时拦截回复（失败票被剔除，全员失败 Fail-Open 放行）。判静默后经 `__silent_memory__` 独立队列（间隔由 `[reply_judge].silent_memory_queue_interval_seconds` 控制，缺省回退 `[models.silent_memory].queue_interval_seconds`）异步触发静默记忆提取，并提供 `register_sink` 扩展点。
+- **外发出口人格润色**：所有 AI 生成的外发消息（`send_message`、`send_private_message`、`ask_loop` 回退与最终纯文本输出；不含命令/关键词/复读/自动管线）在发送前可经 `__message_polish__` 独立队列（间隔由 `[message_polish].queue_interval_seconds` 控制，缺省回退 `[models.message_polish].queue_interval_seconds`）进入 `[models.message_polish]` 润色层，并通过锚点占位符保护（`⟦U_KEEP_*⟧`）确保事实、链接、代码块与附件标签不被破坏。4 个独立智能体模型段及 `[[models.reply_judge.reviewers]]` 条目均支持全量 `ChatModelConfig` 级参数与 `[models.<key>.pool]` 模型池。
 
 ### "车站-列车" 队列模型
 

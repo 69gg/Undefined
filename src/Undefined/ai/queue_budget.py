@@ -55,6 +55,7 @@ def compute_queued_llm_timeout_seconds(
     retry_count: int | None = None,
     initial_wait_seconds: float = 0.0,
     include_first_dispatch_interval: bool = True,
+    queue_interval_seconds: float | None = None,
     attempt_timeout_seconds: float = DEFAULT_QUEUED_LLM_ATTEMPT_TIMEOUT_SECONDS,
     grace_seconds: float = QUEUED_LLM_TIMEOUT_GRACE_SECONDS,
 ) -> float:
@@ -64,7 +65,17 @@ def compute_queued_llm_timeout_seconds(
         else max(0, retry_count)
     )
     attempts = retries + 1
-    max_interval = max(_iter_model_intervals(model_config) or [0.0])
+    intervals = _iter_model_intervals(model_config)
+    if queue_interval_seconds is not None and not isinstance(
+        queue_interval_seconds, bool
+    ):
+        try:
+            key_interval = float(queue_interval_seconds)
+        except (TypeError, ValueError):
+            key_interval = -1.0
+        if key_interval >= 0:
+            intervals.append(key_interval)
+    max_interval = max(intervals or [0.0])
     dispatch_intervals = retries + (1 if include_first_dispatch_interval else 0)
     return (
         initial_wait_seconds

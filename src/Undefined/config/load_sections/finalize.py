@@ -6,10 +6,19 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..parsers import _log_debug_info, _verify_required_fields
+from ..parsers import (
+    _log_debug_info,
+    _verify_required_fields,
+    validate_reply_judge_config,
+)
 
 
 def load_finalize(ctx: dict[str, Any], *, strict: bool = True) -> None:
+    if "reply_judge" in ctx:
+        validate_reply_judge_config(
+            ctx["reply_judge"],
+            ctx.get("reply_judge_reviewers", []),
+        )
     # strict=True（首次启动）校验必填；热重载传 strict=False 跳过以免半写文件误杀
     if strict:
         _verify_required_fields(
