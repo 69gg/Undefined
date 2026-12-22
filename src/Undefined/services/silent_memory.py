@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 import html
 import logging
 import re
 import time
-from typing import Any, Final
+from typing import Any, Final, TypeVar
 
 from Undefined.ai.prompts.current_input import drop_current_input_batch_if_duplicated
 from Undefined.context import RequestContext
@@ -38,6 +38,7 @@ from Undefined.utils.xml import (
 )
 
 logger = logging.getLogger(__name__)
+_T = TypeVar("_T")
 
 _SUBMIT_TOOL_NAME: Final[str] = "submit_silent_memory"
 _DEFAULT_TIMEOUT_SECONDS: Final[float] = 45.0
@@ -119,6 +120,41 @@ def _mark_silent_memory_committed(context: dict[str, Any]) -> None:
     req_ctx = RequestContext.current()
     if req_ctx is not None:
         req_ctx.set_resource("silent_memory_committed", True)
+
+
+def _set_silent_memory_committing(context: dict[str, Any], value: bool) -> None:
+    """同步标记本轮投机静默批次是否正处于不可逆持久化写入边界内。"""
+    context["silent_memory_committing"] = value
+    req_ctx = RequestContext.current()
+    if req_ctx is not None:
+        req_ctx.set_resource("silent_memory_committing", value)
+
+
+def _is_batch_preempted(context: dict[str, Any]) -> bool:
+    """检查当前批次令牌是否已被新消息抢占取消。"""
+    token = context.get("message_batcher_token")
+    if bool(getattr(token, "cancelled", False)):
+        return True
+    req_ctx = RequestContext.current()
+    if req_ctx is not None:
+        ctx_token = req_ctx.get_resource("message_batcher_token")
+        if bool(getattr(ctx_token, "cancelled", False)):
+            return True
+    return False
+
+
+async def _await_write_preserving_outcome(
+    coro: Coroutine[Any, Any, _T],
+) -> tuple[_T, bool]:
+    """等待写入协程彻底收敛并保留结果，同时记录期间是否收到取消信号。"""
+    task = asyncio.create_task(coro)
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    return task.result(), cancelled
 
 
 def _clip_text(value: Any, max_len: int) -> str:
@@ -561,51 +597,98 @@ class SilentMemoryService:
         duration = time.monotonic() - started
         enqueued_job_id: str | None = None
         errors: list[str] = []
+        should_enqueue = cognitive_enabled and bool(memo or observations)
+        should_write_summary = bool(memo)
 
-        if cognitive_enabled and (memo or observations):
-            max_source_len, recent_k = _resolve_historian_limits(
-                config,
-                fallback_recent_k=recent_messages_limit,
-            )
-            job_context = dict(context)
-            job_context["current_question"] = full_question or effective_batch_xml
-            source_message = _extract_current_input_batch_source(
-                effective_batch_xml,
-                max_len=max_source_len,
-            )
-            if source_message:
-                job_context["historian_source_message"] = source_message
-            recent_lines = _build_historian_recent_lines(
-                recent_messages,
-                current_batch_xml=effective_batch_xml or full_question,
-                recent_k=recent_k,
-            )
-            if recent_lines:
-                job_context["historian_recent_messages"] = recent_lines
-
+        if should_enqueue or should_write_summary:
+            if _is_batch_preempted(context):
+                raise asyncio.CancelledError
+            _set_silent_memory_committing(context, True)
             try:
-                raw_job_id = await cognitive_service.enqueue_job(
-                    memo=memo,
-                    observations=observations,
-                    context=job_context,
-                    force=True,
-                )
-                enqueued_job_id = str(raw_job_id) if raw_job_id is not None else None
-                if enqueued_job_id:
-                    _mark_silent_memory_committed(context)
-                logger.info(
-                    "[静默记忆] 认知任务已入队: job_id=%s obs=%d has_memo=%s %.2fs",
-                    enqueued_job_id or "",
-                    len(observations),
-                    bool(memo),
-                    duration,
-                )
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                enqueue_err = str(exc).strip() or type(exc).__name__
-                errors.append(f"cognitive_enqueue_failed:{enqueue_err}")
-                logger.warning("[静默记忆] 认知任务入队失败: %s", enqueue_err)
+                if should_enqueue:
+                    max_source_len, recent_k = _resolve_historian_limits(
+                        config,
+                        fallback_recent_k=recent_messages_limit,
+                    )
+                    job_context = dict(context)
+                    job_context["current_question"] = (
+                        full_question or effective_batch_xml
+                    )
+                    source_message = _extract_current_input_batch_source(
+                        effective_batch_xml,
+                        max_len=max_source_len,
+                    )
+                    if source_message:
+                        job_context["historian_source_message"] = source_message
+                    recent_lines = _build_historian_recent_lines(
+                        recent_messages,
+                        current_batch_xml=effective_batch_xml or full_question,
+                        recent_k=recent_k,
+                    )
+                    if recent_lines:
+                        job_context["historian_recent_messages"] = recent_lines
+
+                    try:
+                        (
+                            raw_job_id,
+                            was_cancelled,
+                        ) = await _await_write_preserving_outcome(
+                            cognitive_service.enqueue_job(
+                                memo=memo,
+                                observations=observations,
+                                context=job_context,
+                                force=True,
+                            )
+                        )
+                        enqueued_job_id = (
+                            str(raw_job_id) if raw_job_id is not None else None
+                        )
+                        if enqueued_job_id:
+                            _mark_silent_memory_committed(context)
+                        if was_cancelled:
+                            raise asyncio.CancelledError
+                        logger.info(
+                            "[静默记忆] 认知任务已入队: job_id=%s obs=%d has_memo=%s %.2fs",
+                            enqueued_job_id or "",
+                            len(observations),
+                            bool(memo),
+                            duration,
+                        )
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        enqueue_err = str(exc).strip() or type(exc).__name__
+                        errors.append(f"cognitive_enqueue_failed:{enqueue_err}")
+                        logger.warning("[静默记忆] 认知任务入队失败: %s", enqueue_err)
+                else:
+                    logger.info(
+                        "[静默记忆] 提取完成（无须入队）: obs=%d has_memo=%s cognitive=%s %.2fs",
+                        len(observations),
+                        bool(memo),
+                        cognitive_enabled,
+                        duration,
+                    )
+
+                if should_write_summary:
+                    (
+                        (summary_written, summary_err),
+                        was_cancelled,
+                    ) = await _await_write_preserving_outcome(
+                        self._write_end_summary(
+                            memo,
+                            context=context,
+                            end_summary_storage=end_summary_storage,
+                            end_summaries=resolved_end_summaries,
+                        )
+                    )
+                    if summary_written:
+                        _mark_silent_memory_committed(context)
+                    if was_cancelled:
+                        raise asyncio.CancelledError
+                    if summary_err:
+                        errors.append(summary_err)
+            finally:
+                _set_silent_memory_committing(context, False)
         else:
             logger.info(
                 "[静默记忆] 提取完成（无须入队）: obs=%d has_memo=%s cognitive=%s %.2fs",
@@ -614,18 +697,6 @@ class SilentMemoryService:
                 cognitive_enabled,
                 duration,
             )
-
-        if memo:
-            summary_written, summary_err = await self._write_end_summary(
-                memo,
-                context=context,
-                end_summary_storage=end_summary_storage,
-                end_summaries=resolved_end_summaries,
-            )
-            if summary_written:
-                _mark_silent_memory_committed(context)
-            if summary_err:
-                errors.append(summary_err)
 
         post_error = "; ".join(errors) if errors else None
 

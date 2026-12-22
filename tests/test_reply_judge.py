@@ -470,3 +470,74 @@ async def test_reply_judge_fails_open_when_prompt_load_fails() -> None:
     assert result.bypassed is True
     assert result.bypass_reason.startswith("judge_setup_error:")
     assert all(not v.ok for v in result.votes)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("finish_reason", "raw_args"),
+    [
+        ("length", '{"should_reply": false'),
+        ("max_tokens", '{"should_reply": false, "confidence": "high", "reason": "x"}'),
+        ("stop", '{"should_reply": false, "reason": "缺置信度"}'),
+        (
+            "stop",
+            '{"should_reply": false, "confidence": "extreme", "reason": "非法置信度"}',
+        ),
+        ("stop", '{"should_reply": false, "confidence": "high", "reason": "   "}'),
+    ],
+)
+async def test_reply_judge_rejects_truncated_or_incomplete_veto(
+    finish_reason: str,
+    raw_args: str,
+) -> None:
+    async def _fake_request(**kwargs: Any) -> dict[str, Any]:
+        model_name = kwargs["model_config"].model_name
+        if model_name == "judge-a":
+            return {
+                "choices": [
+                    {
+                        "finish_reason": finish_reason,
+                        "message": {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [
+                                {
+                                    "id": "call_a",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "submit_reply_judge_decision",
+                                        "arguments": raw_args,
+                                    },
+                                }
+                            ],
+                        },
+                    }
+                ]
+            }
+        return _tool_call_response(
+            "submit_reply_judge_decision",
+            {
+                "should_reply": False,
+                "confidence": "high",
+                "reason": "另一位正常投否决",
+            },
+        )
+
+    service = ReplyJudgeService(
+        lambda: _make_config(max_tool_iterations=0),
+        SimpleNamespace(request=_fake_request),
+    )
+    result = await service.evaluate(
+        current_batch_xml=_make_batch_xml(),
+        recent_messages=[],
+        bot_qq=10000,
+        group_id=12345,
+        group_name="测试群",
+        sender_id=20001,
+        sender_name="张三",
+    )
+    assert result.should_reply is True
+    votes_by_name = {v.reviewer: v for v in result.votes}
+    assert votes_by_name["primary"].ok is False
+    assert votes_by_name["secondary"].ok is True
+    assert votes_by_name["secondary"].should_reply is False

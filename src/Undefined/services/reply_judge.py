@@ -97,12 +97,12 @@ def _parse_strict_bool(value: Any) -> bool:
 
 
 def _parse_confidence(value: Any) -> str:
-    """归一化置信度为 high / medium / low。"""
+    """严格校验并归一化置信度为 high / medium / low。"""
     if isinstance(value, str):
         normalized = value.strip().lower()
         if normalized in _VALID_CONFIDENCES:
             return normalized
-    return "low"
+    raise ValueError(f"confidence 字段非法，期望 high/medium/low: {value!r}")
 
 
 def _resolve_max_tokens(model_config: Any) -> int:
@@ -209,9 +209,10 @@ class ReplyJudgeService:
                 raise ValueError("判定结果缺少 should_reply 字段")
             should_reply = _parse_strict_bool(submitted["should_reply"])
             confidence = _parse_confidence(submitted.get("confidence"))
-            reason = normalize_project_name_spelling(
-                str(submitted.get("reason") or "").strip()
-            )
+            raw_reason = submitted.get("reason")
+            if not isinstance(raw_reason, str) or not raw_reason.strip():
+                raise ValueError("判定结果缺少有效的非空 reason 字段")
+            reason = normalize_project_name_spelling(raw_reason.strip())
             return JudgeVote(
                 reviewer=reviewer,
                 model_name=model_name,

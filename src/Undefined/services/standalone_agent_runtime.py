@@ -784,6 +784,7 @@ async def _execute_readonly_tool_call(
                 "content": "错误：合并转发 UID 不可用或不属于当前授权会话。",
             }
         exec_context["get_scope_from_context"] = lambda _ctx, _s=scope_key: _s
+        exec_context["readonly_forward_lookup"] = True
 
     if tool_manager is None or not callable(
         getattr(tool_manager, "execute_tool", None)
@@ -929,6 +930,11 @@ async def run_standalone_tool_loop(
             )
             if not isinstance(message, dict):
                 raise ValueError(f"{call_type} 响应缺少 message")
+            finish_reason = (
+                str(choices[0].get("finish_reason") or "").strip().lower()
+                if isinstance(choices[0], dict)
+                else ""
+            )
 
             content = str(message.get("content") or "")
             raw_tool_calls = message.get("tool_calls")
@@ -937,6 +943,10 @@ async def run_standalone_tool_loop(
             if submit_tool is not None and submit_tool_name:
                 if not tool_calls:
                     if is_final_round:
+                        if finish_reason in {"length", "max_tokens"}:
+                            raise RuntimeError(
+                                f"{call_type} 提交结果被长度截断 (finish_reason={finish_reason})"
+                            )
                         parsed = extract_required_tool_call_arguments(
                             result,
                             expected_tool_name=submit_tool_name,
@@ -974,6 +984,10 @@ async def run_standalone_tool_loop(
                     api_name = str(function.get("name") or "").strip()
                     internal_name = api_to_internal.get(api_name, api_name)
                     if internal_name == submit_tool_name:
+                        if finish_reason in {"length", "max_tokens"}:
+                            raise RuntimeError(
+                                f"{call_type} 提交结果被长度截断 (finish_reason={finish_reason})"
+                            )
                         parsed = parse_tool_arguments(
                             function.get("arguments"),
                             logger=logger,
@@ -982,6 +996,10 @@ async def run_standalone_tool_loop(
                         return parsed, ""
 
                 if is_final_round:
+                    if finish_reason in {"length", "max_tokens"}:
+                        raise RuntimeError(
+                            f"{call_type} 提交结果被长度截断 (finish_reason={finish_reason})"
+                        )
                     parsed = extract_required_tool_call_arguments(
                         result,
                         expected_tool_name=submit_tool_name,
@@ -990,11 +1008,6 @@ async def run_standalone_tool_loop(
                     )
                     return parsed, ""
             elif not tool_calls:
-                finish_reason = (
-                    str(choices[0].get("finish_reason") or "").strip().lower()
-                    if isinstance(choices[0], dict)
-                    else ""
-                )
                 if finish_reason in {"length", "max_tokens"}:
                     raise RuntimeError(
                         f"{call_type} 输出被长度截断 (finish_reason={finish_reason})"

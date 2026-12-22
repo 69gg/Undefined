@@ -537,3 +537,124 @@ async def test_silent_memory_marks_committed_only_when_persisted() -> None:
         )
         assert not empty_dict.get("silent_memory_committed")
         assert not ctx_empty.get_resource("silent_memory_committed")
+
+
+@pytest.mark.asyncio
+async def test_silent_memory_cancelling_during_write_still_marks_committed() -> None:
+    from Undefined.context import RequestContext
+
+    enqueue_started = asyncio.Event()
+    summary_started = asyncio.Event()
+
+    async def _slow_enqueue(**_kwargs: Any) -> str:
+        enqueue_started.set()
+        await asyncio.sleep(0.05)
+        return "job-cancel-1"
+
+    async def _obs_request(**_kwargs: Any) -> dict[str, Any]:
+        return _submit_response(observations=["QQ号20001（昵称张三）喜欢 Go"], memo="")
+
+    svc_enqueue = SilentMemoryService(
+        lambda: _make_config(),
+        SimpleNamespace(request=_obs_request),
+    )
+    async with RequestContext(
+        request_type="group", group_id=12345, sender_id=20001
+    ) as ctx:
+        ctx_dict: dict[str, Any] = {"request_type": "group", "group_id": 12345}
+        task = asyncio.create_task(
+            svc_enqueue.process_silent_batch(
+                current_batch_xml=_multi_batch_xml(),
+                full_question=_multi_batch_xml(),
+                recent_messages=[],
+                context=ctx_dict,
+                cognitive_service=SimpleNamespace(
+                    enabled=True,
+                    enqueue_job=_slow_enqueue,
+                ),
+            )
+        )
+        await enqueue_started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert ctx_dict.get("silent_memory_committed") is True
+        assert ctx.get_resource("silent_memory_committed") is True
+        assert not ctx_dict.get("silent_memory_committing")
+        assert not ctx.get_resource("silent_memory_committing")
+
+    async def _slow_append(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        summary_started.set()
+        await asyncio.sleep(0.05)
+        return {"timestamp": "2026-12-22 10:00:00", "summary": "memo-1"}
+
+    async def _memo_request(**_kwargs: Any) -> dict[str, Any]:
+        return _submit_response(observations=[], memo="重要备忘")
+
+    svc_summary = SilentMemoryService(
+        lambda: _make_config(),
+        SimpleNamespace(request=_memo_request),
+    )
+    async with RequestContext(
+        request_type="group", group_id=12345, sender_id=20001
+    ) as ctx_sum:
+        sum_dict: dict[str, Any] = {"request_type": "group", "group_id": 12345}
+        sum_task = asyncio.create_task(
+            svc_summary.process_silent_batch(
+                current_batch_xml=_multi_batch_xml(),
+                full_question=_multi_batch_xml(),
+                recent_messages=[],
+                context=sum_dict,
+                cognitive_service=SimpleNamespace(enabled=False),
+                end_summary_storage=SimpleNamespace(
+                    append_summary=_slow_append,
+                    make_record=lambda s, t=None, location=None: {
+                        "summary": s,
+                        "timestamp": t or "now",
+                    },
+                ),
+            )
+        )
+        await summary_started.wait()
+        sum_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await sum_task
+        assert sum_dict.get("silent_memory_committed") is True
+        assert ctx_sum.get_resource("silent_memory_committed") is True
+        assert not sum_dict.get("silent_memory_committing")
+        assert not ctx_sum.get_resource("silent_memory_committing")
+
+
+@pytest.mark.asyncio
+async def test_silent_memory_skips_write_when_batch_token_already_cancelled() -> None:
+    from Undefined.context import RequestContext
+
+    enqueue_mock = AsyncMock(return_value="should-not-write")
+
+    async def _obs_request(**_kwargs: Any) -> dict[str, Any]:
+        return _submit_response(
+            observations=["QQ号20001（昵称张三）喜欢 Python"], memo=""
+        )
+
+    service = SilentMemoryService(
+        lambda: _make_config(),
+        SimpleNamespace(request=_obs_request),
+    )
+    async with RequestContext(
+        request_type="group", group_id=12345, sender_id=20001
+    ) as ctx:
+        cancelled_token = SimpleNamespace(cancelled=True)
+        ctx.set_resource("message_batcher_token", cancelled_token)
+        with pytest.raises(asyncio.CancelledError):
+            await service.process_silent_batch(
+                current_batch_xml=_multi_batch_xml(),
+                full_question=_multi_batch_xml(),
+                recent_messages=[],
+                context={"request_type": "group", "group_id": 12345},
+                cognitive_service=SimpleNamespace(
+                    enabled=True,
+                    enqueue_job=enqueue_mock,
+                ),
+            )
+        enqueue_mock.assert_not_awaited()
+        assert not ctx.get_resource("silent_memory_committed")

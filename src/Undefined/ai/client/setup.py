@@ -354,7 +354,6 @@ class ClientSetupMixin:
             self._requester,
             tool_manager=self.tool_manager,
             memory_storage=self.memory_storage,
-            end_summaries_getter=lambda: self._prompt_builder.end_summaries,
             queued_llm_call=getattr(self, "submit_queued_llm_call", None),
         )
 

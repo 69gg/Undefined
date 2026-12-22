@@ -957,3 +957,45 @@ async def test_new_message_opens_new_bucket_when_silent_memory_committed_infligh
     finally:
         inflight.cancel()
         await asyncio.gather(inflight, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_new_message_opens_new_bucket_when_silent_memory_committing_inflight() -> (
+    None
+):
+    batches: list[list[str]] = []
+    batch_done = asyncio.Event()
+
+    async def flush(items: list[BufferedMessage]) -> None:
+        batches.append([item.text for item in items])
+        if len(batches) == 2:
+            batch_done.set()
+
+    batcher = MessageBatcher(
+        MessageBatcherConfig(
+            enabled=True,
+            window_seconds=0.35,
+            pre_send_seconds=0.05,
+            strategy="extend",
+            allow_cancel_after_send=True,
+        ),
+        flush,
+    )
+    ctx = _FakeRequestContext()
+    inflight = asyncio.create_task(asyncio.sleep(10.0))
+    try:
+        await batcher.submit(_make_item(text="m1"))
+        await asyncio.sleep(0.08)
+        token = _current_token(batcher)
+        assert batcher.register_inflight("group:1", 100, inflight, ctx, token=token)
+
+        ctx.set_resource("silent_memory_committing", True)
+        await batcher.submit(_make_item(text="m2"))
+
+        assert not inflight.cancelled()
+        assert token.cancelled is False
+        await asyncio.wait_for(batch_done.wait(), timeout=1.0)
+        assert batches == [["m1"], ["m2"]]
+    finally:
+        inflight.cancel()
+        await asyncio.gather(inflight, return_exceptions=True)

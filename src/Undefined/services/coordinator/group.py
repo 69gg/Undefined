@@ -298,6 +298,8 @@ class GroupReplyMixin:
                     ctx.set_resource(key, value)
             if attachment_registry is not None:
                 ctx.set_resource("attachment_registry", attachment_registry)
+            if batch_token is not None:
+                ctx.set_resource("message_batcher_token", batch_token)
             if trigger_message_id is not None:
                 ctx.set_resource("trigger_message_id", trigger_message_id)
             if message_ids:

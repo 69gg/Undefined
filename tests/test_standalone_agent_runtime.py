@@ -786,6 +786,7 @@ async def test_run_standalone_tool_loop_restricts_forward_msg_to_registered_uid(
             return self._data.get((uid, scope_key))
 
     executed_refs: list[tuple[str, str | None]] = []
+    readonly_flags: list[bool] = []
 
     class _ForwardToolManager:
         def get_openai_tools(self) -> list[dict[str, Any]]:
@@ -796,6 +797,7 @@ async def test_run_standalone_tool_loop_restricts_forward_msg_to_registered_uid(
         ) -> str:
             get_scope = context["get_scope_from_context"]
             executed_refs.append((str(args.get("message_id")), get_scope(context)))
+            readonly_flags.append(bool(context.get("readonly_forward_lookup")))
             return "forward-content"
 
     requester = _ScriptedRequester(
@@ -867,3 +869,4 @@ async def test_run_standalone_tool_loop_restricts_forward_msg_to_registered_uid(
     )
     assert text == "done"
     assert executed_refs == [("forward_ok", "group:100")]
+    assert readonly_flags == [True]

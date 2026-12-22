@@ -38,6 +38,21 @@ def _was_silent_memory_committed(source: Any) -> bool:
     return False
 
 
+def _is_silent_memory_committing(source: Any) -> bool:
+    """判断本轮投机静默批次是否正在执行不可逆的持久化记忆写入。"""
+    if source is None:
+        return False
+    try:
+        if isinstance(source, dict):
+            return bool(source.get("silent_memory_committing"))
+        get_resource = getattr(source, "get_resource", None)
+        if callable(get_resource):
+            return bool(get_resource("silent_memory_committing"))
+    except Exception:
+        return False
+    return False
+
+
 class MessageBatcher:
     """同 sender 短时合并器（含 T2 投机预发送）。"""
 
@@ -141,14 +156,17 @@ class MessageBatcher:
                         if inflight is not None
                         else False
                     )
-                    memory_committed = (
-                        _was_silent_memory_committed(inflight.request_context)
+                    memory_locked = (
+                        (
+                            _was_silent_memory_committed(inflight.request_context)
+                            or _is_silent_memory_committing(inflight.request_context)
+                        )
                         if inflight is not None
                         else False
                     )
                     allow_cancel = (
                         (not already_sent) or cfg.allow_cancel_after_send
-                    ) and (not memory_committed)
+                    ) and (not memory_locked)
 
                     if inflight is not None and allow_cancel:
                         logger.info(

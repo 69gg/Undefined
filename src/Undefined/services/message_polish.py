@@ -43,7 +43,7 @@ _PROTECTED_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
 )
 
 _URL_CANDIDATE_RE: Final[re.Pattern[str]] = re.compile(
-    r"https?://(?:(?!⟦U_KEEP_\d+⟧)[^\s<>\"'，。！？；：、\]】])+"
+    r"https?://(?:(?!⟦U_KEEP_\d+⟧)[^\s<>\"'，。！？；：、\]】）｝〕》」』”’])+"
 )
 _URL_TRAILING_PUNCT: Final[str] = ".,;:!?"
 
@@ -354,11 +354,6 @@ class MessagePolishService:
 
             current_batch_xml = self._resolve_current_batch_xml(ctx)
             recent_messages = self._resolve_recent_messages(ctx, recent_messages_limit)
-            end_summaries = (
-                self._end_summaries_getter()
-                if callable(self._end_summaries_getter)
-                else ctx.get("end_summaries")
-            )
             memory_storage = (
                 self._memory_storage
                 if self._memory_storage is not None
@@ -378,7 +373,8 @@ class MessagePolishService:
                 recent_messages=recent_messages,
                 recent_messages_limit=recent_messages_limit,
                 memory_storage=memory_storage,
-                end_summaries=end_summaries,
+                end_summaries=None,
+                include_end_summaries=False,
                 user_content=user_content,
             )
             readonly_tools = collect_readonly_tools(

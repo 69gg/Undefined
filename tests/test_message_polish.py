@@ -586,3 +586,52 @@ def test_protect_and_reject_brace_compatible_at_mentions() -> None:
             )
             is None
         )
+
+
+def test_protect_url_excludes_cjk_closing_punctuation() -> None:
+    draft = "见https://example.com/x）下一句 和 参考“https://example.com/y”再看"
+    protected, tokens = protect_special_segments(draft)
+    assert len(tokens) == 2
+    values = set(tokens.values())
+    assert "https://example.com/x" in values
+    assert "https://example.com/y" in values
+    assert "）下一句" in protected
+    assert "”再看" in protected
+    assert restore_special_segments(protected, tokens) == draft
+
+
+@pytest.mark.asyncio
+async def test_polish_does_not_inject_shared_end_summaries() -> None:
+    captured_messages: list[dict[str, Any]] = []
+
+    async def _fake_request(**kwargs: Any) -> dict[str, Any]:
+        captured_messages.extend(kwargs["messages"])
+        return _make_response("已润色")
+
+    requester = SimpleNamespace(request=AsyncMock(side_effect=_fake_request))
+    secret_summaries = [
+        {
+            "timestamp": "2026-12-22 09:00:00",
+            "summary": "来自其他群的机密摘要内容",
+            "location": {"type": "group", "name": "其他群"},
+        }
+    ]
+    service = MessagePolishService(
+        lambda: _make_config(enabled=True),
+        requester,
+        end_summaries_getter=lambda: secret_summaries,
+    )
+
+    result = await service.polish(
+        "您好，这是一条普通回复。",
+        context={
+            "request_type": "group",
+            "group_id": 10001,
+            "end_summaries": secret_summaries,
+        },
+    )
+
+    assert result == "已润色"
+    joined = "\n".join(str(m.get("content") or "") for m in captured_messages)
+    assert "来自其他群的机密摘要内容" not in joined
+    assert "【短期行动记录" not in joined

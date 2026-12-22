@@ -179,7 +179,11 @@ async def _register_node_segments(
         result_stream = await stream_file_fn(file, file_id=file_id, max_bytes=max_bytes)
         return result_stream  # type: ignore[no-any-return]
 
-    if registry is None or not scope_key:
+    if (
+        registry is None
+        or not scope_key
+        or bool(context.get("readonly_forward_lookup"))
+    ):
         text_parts: list[str] = []
         for segment in segments:
             type_ = str(segment.get("type", "") or "")
@@ -264,7 +268,7 @@ async def execute(args: dict[str, Any], context: dict[str, Any]) -> str:
     if not nodes:
         try:
             nodes = _normalize_nodes(await get_forward_msg_callback(raw_forward_id))
-            if nodes and scope_key:
+            if nodes and scope_key and not bool(context.get("readonly_forward_lookup")):
                 try:
                     await save_forward_snapshot(
                         scope_key=scope_key,
