@@ -269,6 +269,7 @@ def restore_special_segments(
     tokens: dict[str, str],
     *,
     expected_sequence: Sequence[str] | None = None,
+    original_draft: str | None = None,
 ) -> str | None:
     """校验占位符完整性、顺序与无新增主动传输语法后，单次安全还原受保护片段。
 
@@ -277,6 +278,8 @@ def restore_special_segments(
     - ``polished`` 中不得出现任何不在 ``tokens`` 中的未知 ``⟦U_KEEP_N⟧`` 占位符；
     - 若提供 ``expected_sequence``，占位符出现顺序与次数必须与源草稿严格一致；
       否则退回校验 ``tokens`` 中的每个占位符恰好出现 1 次；
+    - 还原后的最终文本中主动传输语法序列必须与源草稿（或受保护片段自身）完全一致，
+      防止润色文本与占位符内容拼接出新的 CQ 码、提及或标签；
     - 校验失败返回 ``None``。
     """
     if _ACTIVE_TRANSPORT_SYNTAX_RE.search(polished):
@@ -297,7 +300,19 @@ def restore_special_segments(
     if not tokens:
         return polished
 
-    return _TOKEN_RE.sub(lambda match: tokens[match.group(0)], polished)
+    restored = _TOKEN_RE.sub(lambda match: tokens[match.group(0)], polished)
+    expected_transport = (
+        _ACTIVE_TRANSPORT_SYNTAX_RE.findall(original_draft)
+        if original_draft is not None
+        else [
+            match
+            for tok in found
+            for match in _ACTIVE_TRANSPORT_SYNTAX_RE.findall(tokens[tok])
+        ]
+    )
+    if _ACTIVE_TRANSPORT_SYNTAX_RE.findall(restored) != expected_transport:
+        return None
+    return restored
 
 
 def infer_polish_channel(
@@ -545,6 +560,7 @@ class MessagePolishService:
                 normalized_text,
                 tokens,
                 expected_sequence=expected_sequence,
+                original_draft=draft,
             )
             if restored is None:
                 logger.warning(

@@ -891,3 +891,41 @@ async def test_protect_url_direct_colon_wrapper_and_linear_closer_trimming() -> 
     assert list(trimmed_tokens.values()) == ["https://example.com/a"]
     assert trimmed_protected.endswith(" tail")
     assert restore_special_segments(trimmed_protected, trimmed_tokens) == many_closers
+
+
+@pytest.mark.asyncio
+async def test_restore_rejects_transport_syntax_synthesized_after_substitution() -> (
+    None
+):
+    draft = "看看 `123]` 吧"
+    protected, tokens = protect_special_segments(draft)
+    seq = re.findall(r"⟦U_KEEP_\d+⟧", protected)
+    assert len(seq) == 1
+
+    spliced = f"看看 [CQ:at,qq={seq[0]} 吧"
+    assert (
+        restore_special_segments(
+            spliced,
+            tokens,
+            expected_sequence=seq,
+            original_draft=draft,
+        )
+        is None
+    )
+
+    requester = SimpleNamespace(request=AsyncMock(return_value=_make_response(spliced)))
+    service = MessagePolishService(lambda: _make_config(enabled=True), requester)
+    assert await service.polish(draft, context={"request_type": "group"}) == draft
+
+    benign_draft = "参考 `[CQ:at,qq=1]` 说明"
+    benign_protected, benign_tokens = protect_special_segments(benign_draft)
+    benign_seq = re.findall(r"⟦U_KEEP_\d+⟧", benign_protected)
+    assert (
+        restore_special_segments(
+            f"请看 {benign_seq[0]} 说明",
+            benign_tokens,
+            expected_sequence=benign_seq,
+            original_draft=benign_draft,
+        )
+        == "请看 `[CQ:at,qq=1]` 说明"
+    )
