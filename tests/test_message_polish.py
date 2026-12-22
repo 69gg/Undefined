@@ -871,3 +871,23 @@ async def test_protect_url_wrapped_with_prefix_and_internal_balanced_parens() ->
     assert ")d?x=1)" in mixed_protected
     assert "))f" in mixed_protected
     assert restore_special_segments(mixed_protected, mixed_tokens) == mixed
+
+
+@pytest.mark.asyncio
+async def test_protect_url_direct_colon_wrapper_and_linear_closer_trimming() -> None:
+    colon_wrapped = "See:(https://example.com/x)next"
+    protected, tokens = protect_special_segments(colon_wrapped)
+    assert list(tokens.values()) == ["https://example.com/x"]
+    assert ")next" in protected
+    assert restore_special_segments(protected, tokens) == colon_wrapped
+
+    emoticon_case = "表情:( 见 https://example.com/a)b"
+    emo_protected, emo_tokens = protect_special_segments(emoticon_case)
+    assert list(emo_tokens.values()) == ["https://example.com/a)b"]
+    assert restore_special_segments(emo_protected, emo_tokens) == emoticon_case
+
+    many_closers = "https://example.com/a" + ")" * 4000 + " tail"
+    trimmed_protected, trimmed_tokens = protect_special_segments(many_closers)
+    assert list(trimmed_tokens.values()) == ["https://example.com/a"]
+    assert trimmed_protected.endswith(" tail")
+    assert restore_special_segments(trimmed_protected, trimmed_tokens) == many_closers

@@ -58,55 +58,59 @@ _ACTIVE_TRANSPORT_SYNTAX_RE: Final[re.Pattern[str]] = re.compile(
 _TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"⟦U_KEEP_\d+⟧")
 
 
-def _last_char_is_unmatched_closer(candidate: str, opener: str, closer: str) -> bool:
-    """判断候选串末尾的右括号是否未与前方的左括号配对（忽略更早的未配对右括号）。"""
-    depth = 0
-    matched_last = False
-    last_idx = len(candidate) - 1
-    for idx, ch in enumerate(candidate):
-        if ch == opener:
-            depth += 1
-        elif ch == closer:
-            if depth > 0:
-                depth -= 1
-                if idx == last_idx:
-                    matched_last = True
-            elif idx == last_idx:
-                matched_last = False
-    return not matched_last
-
-
 def _trim_url_candidate(raw: str) -> str:
-    """裁剪 URL 候选串末尾的非 URL 标点及不匹配的括号，保留成对平衡的 ASCII/中文括号。"""
-    candidate = raw
-    while candidate:
-        last = candidate[-1]
-        if last in _URL_TRAILING_PUNCT:
-            candidate = candidate[:-1]
+    """单遍 O(N) 裁剪 URL 候选串末尾的非 URL 标点及不匹配的括号，保留成对平衡的 ASCII/中文括号。"""
+    ascii_depth = 0
+    cjk_depth = 0
+    matched_ascii_closers: set[int] = set()
+    matched_cjk_closers: set[int] = set()
+    for idx, ch in enumerate(raw):
+        if ch == "(":
+            ascii_depth += 1
+        elif ch == ")" and ascii_depth > 0:
+            ascii_depth -= 1
+            matched_ascii_closers.add(idx)
+        elif ch == "（":
+            cjk_depth += 1
+        elif ch == "）" and cjk_depth > 0:
+            cjk_depth -= 1
+            matched_cjk_closers.add(idx)
+
+    end = len(raw)
+    while end > 0:
+        last_idx = end - 1
+        last = raw[last_idx]
+        if last in _URL_TRAILING_PUNCT or last in {"(", "（"}:
+            end -= 1
             continue
-        if last == ")" and _last_char_is_unmatched_closer(candidate, "(", ")"):
-            candidate = candidate[:-1]
+        if last == ")" and last_idx not in matched_ascii_closers:
+            end -= 1
             continue
-        if last == "）" and _last_char_is_unmatched_closer(candidate, "（", "）"):
-            candidate = candidate[:-1]
-            continue
-        if last in {"(", "（"}:
-            candidate = candidate[:-1]
+        if last == "）" and last_idx not in matched_cjk_closers:
+            end -= 1
             continue
         break
-    return candidate
+    return raw[:end]
 
 
 def _is_emoticon_open_paren(text: str, pos: int) -> bool:
     return pos > 0 and text[pos - 1] in {":", ";", "="}
 
 
-def _advance_ascii_wrapper_depth(text: str, start: int, end: int, depth: int) -> int:
-    """增量维护非颜文字 ASCII 左括号嵌套深度（单遍 O(N)）。"""
+def _advance_ascii_wrapper_depth(
+    text: str,
+    start: int,
+    end: int,
+    depth: int,
+    *,
+    scheme_start: int | None = None,
+) -> int:
+    """增量维护非颜文字 ASCII 左括号嵌套深度（单遍 O(N)）；紧贴 URL 的 ``(`` 始终视作外层括号。"""
     for idx in range(start, end):
         ch = text[idx]
         if ch == "(":
-            if not _is_emoticon_open_paren(text, idx):
+            is_direct_url_wrapper = scheme_start is not None and idx + 1 == scheme_start
+            if is_direct_url_wrapper or not _is_emoticon_open_paren(text, idx):
                 depth += 1
         elif ch == ")" and depth > 0:
             depth -= 1
@@ -175,7 +179,9 @@ def _protect_urls(
         if scheme_match is None:
             break
         start = scheme_match.start()
-        wrapper_depth = _advance_ascii_wrapper_depth(text, pos, start, wrapper_depth)
+        wrapper_depth = _advance_ascii_wrapper_depth(
+            text, pos, start, wrapper_depth, scheme_start=start
+        )
         end = _scan_url_end(
             text,
             scheme_match.end(),

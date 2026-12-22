@@ -120,12 +120,31 @@ class GroupReplyMixin:
         sender: MessageSender
         silent_memory_service: SilentMemoryService
         _bucket_extracted_memories: dict[tuple[Any, ...], dict[str, Any]]
-        _pending_bucket_writes: dict[tuple[Any, ...], set[asyncio.Task[Any]]]
+        _pending_bucket_writes: dict[
+            tuple[Any, ...], dict[asyncio.Task[Any], dict[str, Any]]
+        ]
 
         async def _dispatch_grouped_request(
             self, items: list[BufferedMessage]
         ) -> None: ...
         async def _send_media(self, tid: int, mtype: str, path: str) -> None: ...
+
+    def _get_bucket_memory_ttl_seconds(self) -> float:
+        """动态计算桶记忆缓存 TTL：至少 600s，且覆盖配置的批处理窗口上限。"""
+        ttl = _BUCKET_MEMORY_TTL_SECONDS
+        batcher_cfg = getattr(getattr(self, "config", None), "message_batcher", None)
+        if batcher_cfg is not None:
+            for attr in ("window_seconds", "max_window_seconds"):
+                raw_value = getattr(batcher_cfg, attr, 0.0)
+                if isinstance(raw_value, bool):
+                    continue
+                try:
+                    parsed = float(raw_value)
+                except (TypeError, ValueError):
+                    continue
+                if parsed > 0:
+                    ttl = max(ttl, parsed + 60.0)
+        return ttl
 
     def _get_bucket_memory_store(self) -> dict[tuple[Any, ...], dict[str, Any]]:
         """获取并清理按消息桶锚点索引的已提取记忆缓存。"""
@@ -133,13 +152,13 @@ class GroupReplyMixin:
         if not isinstance(store, dict):
             store = {}
             setattr(self, "_bucket_extracted_memories", store)
+        ttl_seconds = self._get_bucket_memory_ttl_seconds()
         now = time.monotonic()
         expired_keys = [
             key
             for key, entry in store.items()
             if not isinstance(entry, dict)
-            or now - float(entry.get("updated_at", 0.0) or 0.0)
-            > _BUCKET_MEMORY_TTL_SECONDS
+            or now - float(entry.get("updated_at", 0.0) or 0.0) > ttl_seconds
         ]
         for key in expired_keys:
             store.pop(key, None)
@@ -159,23 +178,51 @@ class GroupReplyMixin:
     def _get_bucket_extracted_memory(
         self, anchor: tuple[Any, ...] | None
     ) -> dict[str, Any] | None:
-        """读取指定消息桶已提交记忆的拷贝快照；无内容时返回 None。"""
+        """读取指定消息桶已提交记忆的拷贝快照（含仍在途写入的只读合并）；无内容时返回 None。"""
         if anchor is None:
             return None
         entry = self._get_bucket_memory_store().get(anchor)
-        if not isinstance(entry, dict):
-            return None
 
-        def _read_str_list(key: str) -> list[str]:
-            raw = entry.get(key) or ()
+        def _append_unique(target: list[str], raw: Any) -> None:
             if isinstance(raw, (str, bytes, bytearray)):
-                return []
-            return [str(item).strip() for item in raw if str(item).strip()]
+                return
+            for item in raw or ():
+                text = str(item).strip()
+                if text and text not in target:
+                    target.append(text)
 
-        observations = _read_str_list("observations")
-        summary_memos = _read_str_list("summary_memos")
-        cognitive_memos = _read_str_list("cognitive_memos")
-        memos = _read_str_list("memos")
+        observations: list[str] = []
+        summary_memos: list[str] = []
+        cognitive_memos: list[str] = []
+        memos: list[str] = []
+        covered_count = 0
+        if isinstance(entry, dict):
+            _append_unique(observations, entry.get("observations"))
+            _append_unique(summary_memos, entry.get("summary_memos"))
+            _append_unique(cognitive_memos, entry.get("cognitive_memos"))
+            _append_unique(memos, entry.get("memos"))
+            covered_count = int(entry.get("covered_message_count", 0) or 0)
+
+        # 若前序写入超时仍在途，仅并入当轮只读快照避免并发重入队，不污染持久化已提交缓存。
+        pending_map = self._get_pending_bucket_writes_store().get(anchor)
+        if isinstance(pending_map, dict):
+            for task, meta in list(pending_map.items()):
+                if task.done() or not isinstance(meta, dict):
+                    continue
+                destination = str(meta.get("destination") or "")
+                memo_text = str(meta.get("memo") or "").strip()
+                if destination == "cognitive":
+                    _append_unique(observations, meta.get("observations"))
+                    if memo_text and memo_text not in cognitive_memos:
+                        cognitive_memos.append(memo_text)
+                    if memo_text and memo_text not in memos:
+                        memos.append(memo_text)
+                elif destination == "summary":
+                    if memo_text and memo_text not in summary_memos:
+                        summary_memos.append(memo_text)
+                    if memo_text and memo_text not in memos:
+                        memos.append(memo_text)
+
         if not observations and not memos and not summary_memos and not cognitive_memos:
             return None
         return {
@@ -183,7 +230,7 @@ class GroupReplyMixin:
             "memos": memos,
             "summary_memos": summary_memos,
             "cognitive_memos": cognitive_memos,
-            "covered_message_count": int(entry.get("covered_message_count", 0) or 0),
+            "covered_message_count": covered_count,
         }
 
     def _record_bucket_extracted_memory(
@@ -270,8 +317,8 @@ class GroupReplyMixin:
 
     def _get_pending_bucket_writes_store(
         self,
-    ) -> dict[tuple[Any, ...], set[asyncio.Task[Any]]]:
-        """获取按消息桶锚点追踪的在途静默记忆写入任务集合。"""
+    ) -> dict[tuple[Any, ...], dict[asyncio.Task[Any], dict[str, Any]]]:
+        """获取按消息桶锚点追踪的在途静默记忆写入任务与元信息。"""
         store = getattr(self, "_pending_bucket_writes", None)
         if not isinstance(store, dict):
             store = {}
@@ -279,20 +326,31 @@ class GroupReplyMixin:
         return store
 
     def _track_bucket_write_task(
-        self, anchor: tuple[Any, ...] | None, task: asyncio.Task[Any]
+        self,
+        anchor: tuple[Any, ...] | None,
+        task: asyncio.Task[Any],
+        destination: str = "",
+        observations: Sequence[str] = (),
+        memo: str = "",
     ) -> None:
         """登记某消息桶的在途静默写入任务，完成时自动清理。"""
         if anchor is None:
             return
         store = self._get_pending_bucket_writes_store()
-        bucket_tasks = store.setdefault(anchor, set())
-        bucket_tasks.add(task)
+        bucket_tasks = store.setdefault(anchor, {})
+        bucket_tasks[task] = {
+            "destination": destination,
+            "observations": tuple(
+                str(item).strip() for item in observations if str(item).strip()
+            ),
+            "memo": str(memo or "").strip(),
+        }
 
         def _cleanup(done_task: asyncio.Task[Any]) -> None:
             current_tasks = store.get(anchor)
             if current_tasks is None:
                 return
-            current_tasks.discard(done_task)
+            current_tasks.pop(done_task, None)
             if not current_tasks:
                 store.pop(anchor, None)
 
@@ -636,8 +694,19 @@ class GroupReplyMixin:
                                             covered_message_count=batched_count,
                                         )
 
-                                def _track_write(task: asyncio.Task[Any]) -> None:
-                                    self._track_bucket_write_task(bucket_anchor, task)
+                                def _track_write(
+                                    task: asyncio.Task[Any],
+                                    destination: str,
+                                    obs: Sequence[str],
+                                    memo_text: str,
+                                ) -> None:
+                                    self._track_bucket_write_task(
+                                        bucket_anchor,
+                                        task,
+                                        destination=destination,
+                                        observations=obs,
+                                        memo=memo_text,
+                                    )
 
                                 extraction_result = (
                                     await silent_memory_service.process_silent_batch(

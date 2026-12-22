@@ -183,8 +183,26 @@ def format_bucket_extracted_memory_block(extracted: Any) -> str:
         return ""
 
     observations = _normalize_memory_items(extracted.get("observations"))
-    memos = _normalize_memory_items(extracted.get("memos"))
-    if not observations and not memos:
+    has_per_dest = "summary_memos" in extracted or "cognitive_memos" in extracted
+    summary_only_memos: list[str] = []
+    cognitive_only_memos: list[str] = []
+    if has_per_dest:
+        summary_memos = _normalize_memory_items(extracted.get("summary_memos"))
+        cognitive_memos = _normalize_memory_items(extracted.get("cognitive_memos"))
+        summary_set = set(summary_memos)
+        cognitive_set = set(cognitive_memos)
+        fully_committed_memos = [m for m in summary_memos if m in cognitive_set]
+        summary_only_memos = [m for m in summary_memos if m not in cognitive_set]
+        cognitive_only_memos = [m for m in cognitive_memos if m not in summary_set]
+    else:
+        fully_committed_memos = _normalize_memory_items(extracted.get("memos"))
+
+    if (
+        not observations
+        and not fully_committed_memos
+        and not summary_only_memos
+        and not cognitive_only_memos
+    ):
         return ""
 
     raw_count = extracted.get("covered_message_count")
@@ -210,14 +228,22 @@ def format_bucket_extracted_memory_block(extracted: Any) -> str:
         lines.append("- 已提取观察（observations）：")
         for item in observations:
             lines.append(f"  - {item}")
-    if memos:
+    if fully_committed_memos:
         lines.append("- 已记录备忘（memo）：")
-        for item in memos:
+        for item in fully_committed_memos:
             lines.append(f"  - {item}")
+    if summary_only_memos or cognitive_only_memos:
+        lines.append(
+            "- 部分已记录备忘（仅单侧写入成功，可保留以便补齐失败侧；已成功侧会自动去重）："
+        )
+        for item in summary_only_memos:
+            lines.append(f"  - {item}（仅短期摘要已写入，认知队列待补）")
+        for item in cognitive_only_memos:
+            lines.append(f"  - {item}（仅认知队列已写入，短期摘要待补）")
     lines.extend(
         [
             "规则：",
-            "1. 严禁重复提取或换种说法复述上述已提取内容；",
+            "1. 严禁重复提取或换种说法复述上述已提取观察与已完整记录的备忘（仅单侧写入成功的备忘仍可按需补提，服务端会自动跳过已成功侧）；",
             "2. 仅针对当前输入批次中尚未覆盖的新消息、补充信息、或对前文的明确修正/撤回提取新事实；",
             '3. 若新消息没有带来额外值得记录的新事实，请不要重复提交上述旧记忆（静默记忆提交 `observations=[]` 与 `memo=""`，主对话 `end` 仅填写新增内容或留空）。',
         ]

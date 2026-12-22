@@ -116,7 +116,11 @@ async def _await_observed_write(
     coro: Coroutine[Any, Any, _T],
     *,
     on_success: Callable[[_T], None] | None = None,
-    track_write_task: Callable[[asyncio.Task[Any]], None] | None = None,
+    track_write_task: Callable[[asyncio.Task[Any], str, Sequence[str], str], None]
+    | None = None,
+    write_destination: str = "",
+    write_observations: Sequence[str] = (),
+    write_memo: str = "",
 ) -> _T:
     """运行持久化写入并在成功完成时立即回调记录，同时允许调用方立即响应取消。"""
     if on_success is None and track_write_task is None:
@@ -135,7 +139,7 @@ async def _await_observed_write(
         # 先注册 on_done，确保 FIFO 回调顺序早于后续 waiter 唤醒
         task.add_done_callback(_on_done)
     if track_write_task is not None:
-        track_write_task(task)
+        track_write_task(task, write_destination, write_observations, write_memo)
     return await asyncio.shield(task)
 
 
@@ -425,6 +429,8 @@ class SilentMemoryService:
                 )
                 return False, "end_summary_storage_invalid"
         else:
+            if end_summaries is None:
+                return False, None
             record = EndSummaryStorage.make_record(memo, location=location)
 
         if end_summaries is not None:
@@ -465,7 +471,8 @@ class SilentMemoryService:
         end_summaries: Any = None,
         on_destination_committed: Callable[[str, Sequence[str], str], None]
         | None = None,
-        track_write_task: Callable[[asyncio.Task[Any]], None] | None = None,
+        track_write_task: Callable[[asyncio.Task[Any], str, Sequence[str], str], None]
+        | None = None,
     ) -> SilentMemoryExtractionResult:
         """处理单个被双评静默的批次，提取观察与备忘并投递至已启用的 sink。"""
         cognitive_enabled = bool(
@@ -659,7 +666,7 @@ class SilentMemoryService:
         summary_written = False
         errors: list[str] = []
         should_enqueue = cognitive_enabled and bool(memo_for_cognitive or observations)
-        should_write_summary = bool(memo_for_summary)
+        should_write_summary = has_summary_destination and bool(memo_for_summary)
 
         if should_enqueue:
             max_source_len, recent_k = _resolve_historian_limits(
@@ -705,6 +712,9 @@ class SilentMemoryService:
                     if on_destination_committed is not None
                     else None,
                     track_write_task=track_write_task,
+                    write_destination="cognitive",
+                    write_observations=tuple(observations),
+                    write_memo=memo_for_cognitive,
                 )
                 enqueued_job_id = str(raw_job_id) if raw_job_id is not None else None
                 logger.info(
@@ -748,6 +758,9 @@ class SilentMemoryService:
                 if on_destination_committed is not None
                 else None,
                 track_write_task=track_write_task,
+                write_destination="summary",
+                write_observations=(),
+                write_memo=memo_for_summary,
             )
             if summary_err:
                 errors.append(summary_err)

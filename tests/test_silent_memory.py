@@ -938,3 +938,62 @@ async def test_silent_memory_normalizes_spelling_before_dedup_and_retries_failed
     cognitive_service.enqueue_job.assert_not_awaited()
     assert len(end_summaries) == 1
     assert end_summaries[0]["summary"] == "记录 Undefined 状态"
+
+
+@pytest.mark.asyncio
+async def test_silent_memory_does_not_report_summary_written_without_summary_destination() -> (
+    None
+):
+    committed_destinations: list[str] = []
+
+    async def _fake_queued_call(**_kwargs: Any) -> dict[str, Any]:
+        return _submit_response(
+            observations=["QQ号20001（张三）喜欢 Rust"],
+            memo="临时备忘",
+        )
+
+    service = SilentMemoryService(
+        lambda: _make_config(),
+        None,
+        queued_llm_call=_fake_queued_call,
+    )
+    cognitive_service = SimpleNamespace(
+        enabled=True,
+        enqueue_job=AsyncMock(return_value="job-only-cog"),
+    )
+    result = await service.process_silent_batch(
+        current_batch_xml=_multi_batch_xml(),
+        full_question=_multi_batch_xml(),
+        recent_messages=[],
+        context={"request_type": "group", "group_id": 12345},
+        cognitive_service=cognitive_service,
+        end_summary_storage=None,
+        end_summaries=None,
+        on_destination_committed=lambda dest, _obs, _memo: (
+            committed_destinations.append(dest)
+        ),
+    )
+
+    assert result.summary_written is False
+    assert result.enqueued_job_id == "job-only-cog"
+    assert committed_destinations == ["cognitive"]
+
+
+def test_format_bucket_extracted_memory_block_distinguishes_partial_memos() -> None:
+    from Undefined.ai.prompts.current_input import format_bucket_extracted_memory_block
+
+    block = format_bucket_extracted_memory_block(
+        {
+            "observations": ["obs1"],
+            "memos": ["both", "sum_only", "cog_only"],
+            "summary_memos": ["both", "sum_only"],
+            "cognitive_memos": ["both", "cog_only"],
+            "covered_message_count": 2,
+        }
+    )
+    assert "- 已记录备忘（memo）：" in block
+    assert "  - both" in block
+    assert "部分已记录备忘" in block
+    assert "sum_only（仅短期摘要已写入，认知队列待补）" in block
+    assert "cog_only（仅认知队列已写入，短期摘要待补）" in block
+    assert "服务端会自动跳过已成功侧" in block

@@ -1410,3 +1410,58 @@ async def test_silent_memory_cancel_mid_cognitive_write_awaits_and_dedups_on_rep
     snap = coordinator._get_bucket_extracted_memory(anchor)
     assert snap is not None
     assert snap["observations"] == ["QQ号20001（张三）下周出差"]
+
+
+@pytest.mark.asyncio
+async def test_bucket_memory_dynamic_ttl_and_pending_timeout_readonly_merge() -> None:
+    coordinator, _ask, _judge, _silent = _make_coordinator(reply_judge_enabled=True)
+    coordinator.config.message_batcher = SimpleNamespace(
+        window_seconds=700.0,
+        max_window_seconds=0.0,
+    )
+    assert coordinator._get_bucket_memory_ttl_seconds() >= 760.0
+
+    # 手动植入超过 600s 但未超过动态 TTL（760s）的记录，确认不会被过早淘汰
+    import time
+
+    anchor = ("group:12345", 20001, 1.0, 901, 33)
+    store = coordinator._get_bucket_memory_store()
+    store[anchor] = {
+        "observations": ["long-window-obs"],
+        "memos": [],
+        "summary_memos": [],
+        "cognitive_memos": [],
+        "covered_message_count": 1,
+        "updated_at": time.monotonic() - 650.0,
+    }
+    long_snap = coordinator._get_bucket_extracted_memory(anchor)
+    assert long_snap is not None
+    assert long_snap["observations"] == ["long-window-obs"]
+
+    # 模拟超过等待超时仍在途的写入任务：只读快照应合并该在途观察，但不提前写入持久缓存
+    release = asyncio.Event()
+
+    async def _slow_write() -> str:
+        await release.wait()
+        return "job-slow"
+
+    pending_task = asyncio.create_task(_slow_write())
+    try:
+        coordinator._track_bucket_write_task(
+            anchor,
+            pending_task,
+            destination="cognitive",
+            observations=["inflight-obs"],
+            memo="inflight-memo",
+        )
+        await coordinator._await_pending_bucket_writes(anchor, timeout=0.02)
+        merged_snap = coordinator._get_bucket_extracted_memory(anchor)
+        assert merged_snap is not None
+        assert "long-window-obs" in merged_snap["observations"]
+        assert "inflight-obs" in merged_snap["observations"]
+        assert "inflight-memo" in merged_snap["cognitive_memos"]
+        # 底层持久化缓存未被污染
+        assert "inflight-obs" not in store[anchor]["observations"]
+    finally:
+        release.set()
+        await asyncio.gather(pending_task, return_exceptions=True)
