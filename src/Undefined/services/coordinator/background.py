@@ -6,9 +6,9 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 import contextvars
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import logging
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from Undefined.ai.queue_budget import resolve_effective_retry_count
 from Undefined.ai.client.queue import QueuedLLMCallState
@@ -43,12 +43,17 @@ _STATS_ANALYSIS_FALLBACK_PROMPT = (
 )
 
 
+DEFAULT_REPLY_JUDGE_QUEUE_WAIT_TIMEOUT_SECONDS: Final[float] = 60.0
+
+
 @dataclass(slots=True)
 class QueuedBundleState:
-    """在协调器与排队评审作业包之间共享取消状态。"""
+    """在协调器与排队评审作业包之间共享取消与启动状态。"""
 
     cancelled: bool = False
+    started: bool = False
     task: asyncio.Task[Any] | None = None
+    started_event: asyncio.Event = field(default_factory=asyncio.Event)
 
     def cancel(self) -> None:
         self.cancelled = True
@@ -132,8 +137,24 @@ class BackgroundMixin:
         *,
         queue_lane: str | None = None,
         metadata: dict[str, Any] | None = None,
+        queue_wait_timeout_seconds: float | None = None,
     ) -> Any:
         resolved_lane = self._resolve_bundle_queue_lane(queue_lane)
+        raw_wait_timeout = (
+            queue_wait_timeout_seconds
+            if queue_wait_timeout_seconds is not None
+            else DEFAULT_REPLY_JUDGE_QUEUE_WAIT_TIMEOUT_SECONDS
+        )
+        try:
+            effective_queue_wait_timeout = float(raw_wait_timeout)
+        except (TypeError, ValueError):
+            effective_queue_wait_timeout = (
+                DEFAULT_REPLY_JUDGE_QUEUE_WAIT_TIMEOUT_SECONDS
+            )
+        if effective_queue_wait_timeout <= 0:
+            effective_queue_wait_timeout = (
+                DEFAULT_REPLY_JUDGE_QUEUE_WAIT_TIMEOUT_SECONDS
+            )
         event = asyncio.Event()
         result_holder: dict[str, Any] = {}
         bundle_state = QueuedBundleState()
@@ -158,6 +179,15 @@ class BackgroundMixin:
                 lane=resolved_lane,
                 queue_key=QUEUE_KEY_REPLY_JUDGE,
             )
+            try:
+                await asyncio.wait_for(
+                    bundle_state.started_event.wait(),
+                    timeout=effective_queue_wait_timeout,
+                )
+            except asyncio.TimeoutError:
+                if not bundle_state.started:
+                    bundle_state.cancel()
+                    raise
             await event.wait()
         finally:
             bundle_state.cancel()
@@ -179,6 +209,8 @@ class BackgroundMixin:
                     result_holder["error"] = error
                 else:
                     result_holder["value"] = value
+            if isinstance(bundle_state, QueuedBundleState):
+                bundle_state.started_event.set()
             if isinstance(event, asyncio.Event):
                 event.set()
 
@@ -191,6 +223,10 @@ class BackgroundMixin:
             err = ValueError("reply_judge_bundle 缺少可执行 runner")
             _finish(error=err)
             return
+
+        if isinstance(bundle_state, QueuedBundleState):
+            bundle_state.started = True
+            bundle_state.started_event.set()
 
         async def _invoke_runner() -> Any:
             return await runner()

@@ -828,7 +828,7 @@ document_instruction = "passage: "
 | `silent_memory_max_tool_iterations` | `3` | `0` | 静默记忆提取最大只读工具调用轮次 | `REPLY_JUDGE_SILENT_MEMORY_MAX_TOOL_ITERATIONS` |
 
 - **触发范围**：仅作用于群聊普通消息（在安全审查与 `MessageBatcher` 之后、主对话 `ai.ask()` 之前），跳过 `@bot`、拍一拍、私聊与 WebChat。
-- **独立打包队列（`__reply_judge__`）**：评审请求进入隔离的 `__reply_judge__` 队列并按 `queue_interval_seconds` 控制包间发车间隔；单包发车后，包内 `reviewer_count` 位评审员并发执行（优先使用 `[[models.reply_judge.reviewers]]`，未配置时回退 `[models.reply_judge]` / `[models.reply_judge_secondary]`）。
+- **独立打包队列（`__reply_judge__`）**：评审请求进入隔离的 `__reply_judge__` 队列并按 `queue_interval_seconds` 控制包间发车间隔；排队等待默认上限 `60s`，超时自动 Fail-Open 放行进入主对话（取消仍原样传播），已取消/超时的作业包出队时立即跳过且不占用发车间隔。单包发车后，包内 `reviewer_count` 位评审员并发执行（优先使用 `[[models.reply_judge.reviewers]]`，未配置时回退 `[models.reply_judge]` / `[models.reply_judge_secondary]`）。
 - **有效票静默百分比仲裁与 Fail-Open**：超时、异常或未返回有效判定的票会被剔除，仅按有效票计算判无需回复占比；占比 `>= silence_pass_percent` 时判定静默并跳过主对话回复。若全员失败（无有效票），则 Fail-Open 放行进入主对话流程。
 - **`count` 加和校验**：若任意 `[[models.reply_judge.reviewers]]` 项设置了 `count`，所有项之和（未设项按 `1` 计）必须严格等于 `reviewer_count`，否则配置加载与热更新会被驳回。
 - **静默记忆联动（`__silent_memory__`）**：与回复评审共用 `enabled` 开关；达到静默拦截阈值后，经隔离的 `__silent_memory__` 独立队列（间隔由 `silent_memory_queue_interval_seconds` 控制，缺省回退 `[models.silent_memory].queue_interval_seconds`），使用 `[models.silent_memory]` 与 `res/prompts/silent_memory.xml` 后台异步提取观察。

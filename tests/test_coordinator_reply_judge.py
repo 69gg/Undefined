@@ -1162,3 +1162,251 @@ async def test_end_tool_normalizes_spelling_and_dedups_before_unsent_guard() -> 
     assert result == "对话已结束"
     cognitive_service.enqueue_job.assert_not_awaited()
     assert context["end_summaries"] == []
+
+
+@pytest.mark.asyncio
+async def test_silent_memory_cancel_after_cognitive_enqueue_records_immediately_for_replay(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from Undefined.services.silent_memory import SilentMemoryService
+
+    monkeypatch.setattr(
+        coordinator_group_module,
+        "collect_context_resources",
+        lambda _vars: {},
+    )
+    summary_started = asyncio.Event()
+    release_summary = asyncio.Event()
+    enqueue_calls: list[dict[str, Any]] = []
+    summary_calls: list[str] = []
+
+    async def _fake_enqueue(**kwargs: Any) -> str:
+        enqueue_calls.append(kwargs)
+        return "job-1"
+
+    async def _fake_append_summary(memo: str, location: Any = None) -> Any:
+        _ = location
+        summary_calls.append(memo)
+        if len(summary_calls) == 1:
+            summary_started.set()
+            await release_summary.wait()
+        return {"summary": memo, "timestamp": "2026-12-22 21:00:00"}
+
+    async def _fake_request(**_kwargs: Any) -> dict[str, Any]:
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "tool_calls": [
+                            {
+                                "id": "call-1",
+                                "type": "function",
+                                "function": {
+                                    "name": "submit_silent_memory",
+                                    "arguments": '{"observations":["QQ号20001（张三）喜欢 Rust"],"memo":"张三聊了 Rust"}',
+                                },
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+
+    cfg = SimpleNamespace(
+        bot_qq=123456,
+        ai_request_max_retries=0,
+        reply_judge=SimpleNamespace(
+            enabled=True,
+            silent_memory_timeout_seconds=10.0,
+            silent_memory_max_tool_iterations=0,
+            recent_messages_limit=5,
+        ),
+        silent_memory_model=SimpleNamespace(
+            model_name="sm-model",
+            api_url="https://api.example.com/v1",
+            api_key="sk-test",
+            max_tokens=1024,
+            api_mode="openai.chat_completions",
+            thinking_enabled=False,
+        ),
+        agent_model=None,
+        reply_judge_enabled=lambda: True,
+    )
+    real_silent = SilentMemoryService(
+        lambda: cfg,
+        SimpleNamespace(request=_fake_request),
+    )
+    coordinator, _ask, _judge, _silent = _make_coordinator(
+        reply_judge_enabled=True,
+        judge_evaluate=AsyncMock(return_value=_make_dual_result(should_reply=False)),
+    )
+    coordinator.silent_memory_service = real_silent
+    coordinator.ai._cognitive_service = SimpleNamespace(
+        enabled=True, enqueue_job=_fake_enqueue
+    )
+    coordinator.ai._end_summary_storage = SimpleNamespace(
+        append_summary=_fake_append_summary
+    )
+    coordinator.ai._prompt_builder = SimpleNamespace(end_summaries=[])
+
+    anchor = ("group:12345", 20001, 1_700_000_000.0, 601, 11)
+    turn1 = asyncio.create_task(
+        coordinator._execute_auto_reply(
+            {
+                "group_id": 12345,
+                "sender_id": 20001,
+                "full_question": "m1",
+                "current_batch_xml": "<message>m1</message>",
+                "batched_count": 1,
+                "_message_batcher_bucket_anchor": anchor,
+            }
+        )
+    )
+    await summary_started.wait()
+    # cognitive 已成功入队，但在 summary 写入期间被取消
+    turn1.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await turn1
+
+    # 第一轮取消后，cognitive 结果已立即写入桶缓存
+    snap1 = coordinator._get_bucket_extracted_memory(anchor)
+    assert snap1 is not None
+    assert snap1["observations"] == ["QQ号20001（张三）喜欢 Rust"]
+    assert snap1["cognitive_memos"] == ["张三聊了 Rust"]
+
+    # 模拟第一轮在途 summary 写入随后落盘完成
+    release_summary.set()
+    await asyncio.sleep(0)
+
+    # 第二轮合并重跑：等待在途写入收敛并精确去重，两路都不应重复写入
+    await coordinator._execute_auto_reply(
+        {
+            "group_id": 12345,
+            "sender_id": 20001,
+            "full_question": "m1 m2",
+            "current_batch_xml": "<message>m1</message><message>m2</message>",
+            "batched_count": 2,
+            "_message_batcher_bucket_anchor": anchor,
+        }
+    )
+    assert len(enqueue_calls) == 1
+    assert len(summary_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_silent_memory_cancel_mid_cognitive_write_awaits_and_dedups_on_replay(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from Undefined.services.silent_memory import SilentMemoryService
+
+    monkeypatch.setattr(
+        coordinator_group_module,
+        "collect_context_resources",
+        lambda _vars: {},
+    )
+    enqueue_started = asyncio.Event()
+    release_enqueue = asyncio.Event()
+    enqueue_calls: list[dict[str, Any]] = []
+
+    async def _slow_enqueue(**kwargs: Any) -> str:
+        enqueue_calls.append(kwargs)
+        enqueue_started.set()
+        if len(enqueue_calls) == 1:
+            await release_enqueue.wait()
+        return f"job-{len(enqueue_calls)}"
+
+    async def _fake_request(**_kwargs: Any) -> dict[str, Any]:
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "tool_calls": [
+                            {
+                                "id": "call-1",
+                                "type": "function",
+                                "function": {
+                                    "name": "submit_silent_memory",
+                                    "arguments": '{"observations":["QQ号20001（张三）下周出差"],"memo":""}',
+                                },
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+
+    cfg = SimpleNamespace(
+        bot_qq=123456,
+        ai_request_max_retries=0,
+        reply_judge=SimpleNamespace(
+            enabled=True,
+            silent_memory_timeout_seconds=10.0,
+            silent_memory_max_tool_iterations=0,
+            recent_messages_limit=5,
+        ),
+        silent_memory_model=SimpleNamespace(
+            model_name="sm-model",
+            api_url="https://api.example.com/v1",
+            api_key="sk-test",
+            max_tokens=1024,
+            api_mode="openai.chat_completions",
+            thinking_enabled=False,
+        ),
+        agent_model=None,
+        reply_judge_enabled=lambda: True,
+    )
+    real_silent = SilentMemoryService(
+        lambda: cfg,
+        SimpleNamespace(request=_fake_request),
+    )
+    coordinator, _ask, _judge, _silent = _make_coordinator(
+        reply_judge_enabled=True,
+        judge_evaluate=AsyncMock(return_value=_make_dual_result(should_reply=False)),
+    )
+    coordinator.silent_memory_service = real_silent
+    coordinator.ai._cognitive_service = SimpleNamespace(
+        enabled=True, enqueue_job=_slow_enqueue
+    )
+    coordinator.ai._end_summary_storage = None
+    coordinator.ai._prompt_builder = SimpleNamespace(end_summaries=[])
+
+    anchor = ("group:12345", 20001, 1_700_000_000.0, 701, 22)
+    turn1 = asyncio.create_task(
+        coordinator._execute_auto_reply(
+            {
+                "group_id": 12345,
+                "sender_id": 20001,
+                "full_question": "m1",
+                "current_batch_xml": "<message>m1</message>",
+                "batched_count": 1,
+                "_message_batcher_bucket_anchor": anchor,
+            }
+        )
+    )
+    await enqueue_started.wait()
+    turn1.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(turn1, timeout=1.0)
+
+    # 启动第二轮，此时第一轮 enqueue 仍未完成
+    turn2 = asyncio.create_task(
+        coordinator._execute_auto_reply(
+            {
+                "group_id": 12345,
+                "sender_id": 20001,
+                "full_question": "m1 m2",
+                "current_batch_xml": "<message>m1</message><message>m2</message>",
+                "batched_count": 2,
+                "_message_batcher_bucket_anchor": anchor,
+            }
+        )
+    )
+    await asyncio.sleep(0.02)
+    release_enqueue.set()
+    await asyncio.wait_for(turn2, timeout=2.0)
+
+    # 第二轮应等待第一轮写入收敛后读取桶缓存，因此只入队 1 次
+    assert len(enqueue_calls) == 1
+    snap = coordinator._get_bucket_extracted_memory(anchor)
+    assert snap is not None
+    assert snap["observations"] == ["QQ号20001（张三）下周出差"]

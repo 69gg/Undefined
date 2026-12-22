@@ -42,6 +42,7 @@ logger = logging.getLogger(__name__)
 
 _BUCKET_MEMORY_TTL_SECONDS: Final[float] = 600.0
 _BUCKET_MEMORY_MAX_ENTRIES: Final[int] = 256
+_PENDING_BUCKET_WRITE_WAIT_SECONDS: Final[float] = 5.0
 
 
 _GROUP_STRATEGY_FOOTER = """
@@ -119,6 +120,7 @@ class GroupReplyMixin:
         sender: MessageSender
         silent_memory_service: SilentMemoryService
         _bucket_extracted_memories: dict[tuple[Any, ...], dict[str, Any]]
+        _pending_bucket_writes: dict[tuple[Any, ...], set[asyncio.Task[Any]]]
 
         async def _dispatch_grouped_request(
             self, items: list[BufferedMessage]
@@ -265,6 +267,77 @@ class GroupReplyMixin:
         store = getattr(self, "_bucket_extracted_memories", None)
         if isinstance(store, dict):
             store.pop(anchor, None)
+
+    def _get_pending_bucket_writes_store(
+        self,
+    ) -> dict[tuple[Any, ...], set[asyncio.Task[Any]]]:
+        """获取按消息桶锚点追踪的在途静默记忆写入任务集合。"""
+        store = getattr(self, "_pending_bucket_writes", None)
+        if not isinstance(store, dict):
+            store = {}
+            setattr(self, "_pending_bucket_writes", store)
+        return store
+
+    def _track_bucket_write_task(
+        self, anchor: tuple[Any, ...] | None, task: asyncio.Task[Any]
+    ) -> None:
+        """登记某消息桶的在途静默写入任务，完成时自动清理。"""
+        if anchor is None:
+            return
+        store = self._get_pending_bucket_writes_store()
+        bucket_tasks = store.setdefault(anchor, set())
+        bucket_tasks.add(task)
+
+        def _cleanup(done_task: asyncio.Task[Any]) -> None:
+            current_tasks = store.get(anchor)
+            if current_tasks is None:
+                return
+            current_tasks.discard(done_task)
+            if not current_tasks:
+                store.pop(anchor, None)
+
+        task.add_done_callback(_cleanup)
+
+    async def _await_pending_bucket_writes(
+        self,
+        anchor: tuple[Any, ...] | None,
+        *,
+        timeout: float = _PENDING_BUCKET_WRITE_WAIT_SECONDS,
+    ) -> None:
+        """等待同桶前序已取消轮次尚未收敛的静默记忆写入及其完成回调，避免漏去重竞态。"""
+        if anchor is None:
+            return
+        store = self._get_pending_bucket_writes_store()
+        pending = list(store.get(anchor, ()))
+        if not pending:
+            return
+        deadline = time.monotonic() + timeout
+        try:
+            while pending:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise asyncio.TimeoutError
+                unfinished = [task for task in pending if not task.done()]
+                if unfinished:
+                    await asyncio.wait_for(
+                        asyncio.gather(
+                            *(asyncio.shield(task) for task in unfinished),
+                            return_exceptions=True,
+                        ),
+                        timeout=remaining,
+                    )
+                # CPython 中 task.done() 在 done_callback 执行前即变为 True；
+                # _cleanup 注册在 _on_done 之后，让出事件循环直到完成回调清空集合。
+                if store.get(anchor):
+                    await asyncio.sleep(0)
+                pending = list(store.get(anchor, ()))
+        except asyncio.CancelledError:
+            raise
+        except asyncio.TimeoutError:
+            logger.debug(
+                "[静默记忆] 等待同桶在途写入超时，继续执行当前轮次: count=%s",
+                len(pending),
+            )
 
     async def handle_auto_reply(
         self,
@@ -511,6 +584,10 @@ class GroupReplyMixin:
                                 self, "silent_memory_service", None
                             )
                             if silent_memory_service is not None:
+                                await self._await_pending_bucket_writes(bucket_anchor)
+                                prior_bucket_memory = self._get_bucket_extracted_memory(
+                                    bucket_anchor
+                                )
                                 silent_context: dict[str, Any] = dict(
                                     ctx.get_resources()
                                 )
@@ -538,6 +615,30 @@ class GroupReplyMixin:
                                     silent_context["bucket_extracted_memory"] = (
                                         prior_bucket_memory
                                     )
+
+                                def _record_committed(
+                                    destination: str,
+                                    obs: Sequence[str],
+                                    memo_text: str,
+                                ) -> None:
+                                    if destination == "cognitive":
+                                        self._record_bucket_extracted_memory(
+                                            bucket_anchor,
+                                            observations=obs,
+                                            cognitive_memo=memo_text,
+                                            covered_message_count=batched_count,
+                                        )
+                                    elif destination == "summary":
+                                        self._record_bucket_extracted_memory(
+                                            bucket_anchor,
+                                            observations=(),
+                                            summary_memo=memo_text,
+                                            covered_message_count=batched_count,
+                                        )
+
+                                def _track_write(task: asyncio.Task[Any]) -> None:
+                                    self._track_bucket_write_task(bucket_anchor, task)
+
                                 extraction_result = (
                                     await silent_memory_service.process_silent_batch(
                                         current_batch_xml=current_batch_xml,
@@ -554,6 +655,16 @@ class GroupReplyMixin:
                                             getattr(self.ai, "_prompt_builder", None),
                                             "end_summaries",
                                             None,
+                                        ),
+                                        on_destination_committed=(
+                                            _record_committed
+                                            if bucket_anchor is not None
+                                            else None
+                                        ),
+                                        track_write_task=(
+                                            _track_write
+                                            if bucket_anchor is not None
+                                            else None
                                         ),
                                     )
                                 )
@@ -599,6 +710,7 @@ class GroupReplyMixin:
                                     )
                             return
 
+                    await self._await_pending_bucket_writes(bucket_anchor)
                     prior_bucket_memory = self._get_bucket_extracted_memory(
                         bucket_anchor
                     )

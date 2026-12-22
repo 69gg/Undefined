@@ -442,6 +442,13 @@ class QueueManager:
         ahead = max(0, total_pending - 1)
         return base_wait + (self.get_interval(model_name) * ahead)
 
+    @staticmethod
+    def _is_cancelled_bundle_request(request: dict[str, Any]) -> bool:
+        if request.get("type") not in BUNDLE_REQUEST_TYPES:
+            return False
+        bundle_state = request.get("_bundle_state")
+        return bool(getattr(bundle_state, "cancelled", False))
+
     def _get_lane_queue(self, model_queue: ModelQueue, lane: str) -> LaneQueue:
         lane_queue = model_queue.lane_queues().get(lane)
         if lane_queue is not None:
@@ -675,6 +682,26 @@ class QueueManager:
 
                 if request is not None:
                     self._work_changed.set()
+                    if self._is_cancelled_bundle_request(request):
+                        bundle_state = request.get("_bundle_state")
+                        started_event = getattr(bundle_state, "started_event", None)
+                        if isinstance(started_event, asyncio.Event):
+                            started_event.set()
+                        result_holder = request.get("result_holder")
+                        if (
+                            isinstance(result_holder, dict)
+                            and "error" not in result_holder
+                        ):
+                            result_holder["error"] = asyncio.CancelledError()
+                        event = request.get("event")
+                        if isinstance(event, asyncio.Event):
+                            event.set()
+                        logger.debug(
+                            "[队列跳过][%s] 跳过已取消/超时的评审作业包: %s",
+                            model_name,
+                            self._format_request_meta(request),
+                        )
+                        continue
                     request_type = request.get("type", "unknown")
                     retry_count = int(request.get("_retry_count", 0) or 0)
                     retry_suffix = (

@@ -4,6 +4,7 @@ import asyncio
 import time
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -535,3 +536,226 @@ async def test_reply_judge_bundle_preserves_submitting_request_context() -> None
         assert observed_groups == [11111, 22222]
     finally:
         await qm.stop()
+
+
+@pytest.mark.asyncio
+async def test_reply_judge_bundle_queue_wait_timeout_cancels_and_skips_without_interval_sleep() -> (
+    None
+):
+    from Undefined.services.coordinator.background import (
+        DEFAULT_REPLY_JUDGE_QUEUE_WAIT_TIMEOUT_SECONDS,
+        BackgroundMixin,
+        QueuedBundleState,
+    )
+
+    assert DEFAULT_REPLY_JUDGE_QUEUE_WAIT_TIMEOUT_SECONDS == 60.0
+
+    class _DummyCoordinator(BackgroundMixin):
+        def __init__(self, queue_manager: QueueManager) -> None:
+            self.queue_manager = queue_manager
+
+    # 1. 队列未启动处理循环 -> 等待超时并标记取消
+    stopped_qm = QueueManager(model_intervals={QUEUE_KEY_REPLY_JUDGE: 10.0})
+    stopped_coord = _DummyCoordinator(stopped_qm)
+    runner_called = False
+
+    async def _never_run() -> str:
+        nonlocal runner_called
+        runner_called = True
+        return "should-not-run"
+
+    with pytest.raises(asyncio.TimeoutError):
+        await stopped_coord._submit_reply_judge_bundle(
+            _never_run,
+            queue_lane=QUEUE_LANE_GROUP_NORMAL,
+            queue_wait_timeout_seconds=0.05,
+        )
+    assert runner_called is False
+    queued_items = stopped_qm._model_queues[QUEUE_KEY_REPLY_JUDGE].group_normal_queue
+    req = queued_items.get_nowait()
+    assert req["_bundle_state"].cancelled is True
+
+    # 2. 已取消的评审包出队时立即跳过，不消耗发车间隔
+    qm = QueueManager(model_intervals={QUEUE_KEY_REPLY_JUDGE: 0.5})
+    coord = _DummyCoordinator(qm)
+    executed_ids: list[str] = []
+
+    async def _handler(item: dict[str, Any]) -> None:
+        executed_ids.append(str(item.get("request_id", "")))
+        await coord._execute_reply_judge_bundle(item)
+
+    cancelled_event = asyncio.Event()
+    cancelled_state = QueuedBundleState(cancelled=True)
+    fresh_event = asyncio.Event()
+    fresh_holder: dict[str, Any] = {}
+
+    async def _fresh_runner() -> str:
+        return "fresh-ok"
+
+    started = time.perf_counter()
+    qm.start(_handler)
+    try:
+        await qm.add_reply_judge_bundle_request(
+            {
+                "request_id": "stale-1",
+                "runner": _never_run,
+                "event": cancelled_event,
+                "result_holder": {},
+                "_bundle_state": cancelled_state,
+            },
+            lane=QUEUE_LANE_GROUP_NORMAL,
+        )
+        await qm.add_reply_judge_bundle_request(
+            {
+                "request_id": "stale-2",
+                "runner": _never_run,
+                "event": asyncio.Event(),
+                "result_holder": {},
+                "_bundle_state": QueuedBundleState(cancelled=True),
+            },
+            lane=QUEUE_LANE_GROUP_NORMAL,
+        )
+        await qm.add_reply_judge_bundle_request(
+            {
+                "request_id": "fresh-1",
+                "runner": _fresh_runner,
+                "event": fresh_event,
+                "result_holder": fresh_holder,
+                "_bundle_state": QueuedBundleState(),
+            },
+            lane=QUEUE_LANE_GROUP_NORMAL,
+        )
+        await asyncio.wait_for(fresh_event.wait(), timeout=0.4)
+        elapsed = time.perf_counter() - started
+    finally:
+        await qm.stop()
+
+    assert fresh_holder["value"] == "fresh-ok"
+    assert executed_ids == ["fresh-1"]
+    assert cancelled_event.is_set()
+    assert elapsed < 0.35
+
+
+@pytest.mark.asyncio
+async def test_reply_judge_bundle_does_not_cancel_if_started_races_with_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from Undefined.services.coordinator.background import BackgroundMixin
+
+    class _DummyCoordinator(BackgroundMixin):
+        def __init__(self, queue_manager: QueueManager) -> None:
+            self.queue_manager = queue_manager
+
+    qm = QueueManager(model_intervals={QUEUE_KEY_REPLY_JUDGE: 0.0})
+    coord = _DummyCoordinator(qm)
+    captured_state: dict[str, Any] = {}
+
+    async def _fake_add(request: dict[str, Any], **_kwargs: Any) -> QueueEnqueueReceipt:
+        captured_state["request"] = request
+        return QueueEnqueueReceipt(
+            model_name=QUEUE_KEY_REPLY_JUDGE,
+            lane=QUEUE_LANE_GROUP_NORMAL,
+            size=1,
+            estimated_wait_seconds=0.0,
+        )
+
+    qm.add_reply_judge_bundle_request = _fake_add  # type: ignore[method-assign]
+
+    async def _racing_wait_for(awaitable: Any, timeout: float | None = None) -> Any:
+        _ = timeout
+        if hasattr(awaitable, "close"):
+            awaitable.close()
+        req = captured_state["request"]
+        req["_bundle_state"].started = True
+        req["_bundle_state"].started_event.set()
+        req["result_holder"]["value"] = "started-won"
+        req["event"].set()
+        raise asyncio.TimeoutError
+
+    monkeypatch.setattr(asyncio, "wait_for", _racing_wait_for)
+
+    async def _dummy_runner() -> str:
+        return "started-won"
+
+    result = await coord._submit_reply_judge_bundle(
+        _dummy_runner,
+        queue_lane=QUEUE_LANE_GROUP_NORMAL,
+        queue_wait_timeout_seconds=0.05,
+    )
+    assert result == "started-won"
+
+
+@pytest.mark.asyncio
+async def test_reply_judge_evaluate_fails_open_on_queue_wait_timeout_and_preserves_cancel() -> (
+    None
+):
+    from Undefined.services.reply_judge import ReplyJudgeService
+
+    cfg = SimpleNamespace(
+        bot_qq=123456,
+        ai_request_max_retries=0,
+        reply_judge=SimpleNamespace(
+            enabled=True,
+            reviewer_count=2,
+            silence_pass_percent=100.0,
+            timeout_seconds=10.0,
+            max_tool_iterations=0,
+            recent_messages_limit=5,
+        ),
+        reply_judge_model=SimpleNamespace(
+            model_name="rj-1",
+            api_url="https://api.example.com/v1",
+            api_key="sk-test",
+            max_tokens=512,
+            api_mode="openai.chat_completions",
+            thinking_enabled=False,
+        ),
+        reply_judge_secondary_model=None,
+        reply_judge_reviewers=[],
+        agent_model=None,
+    )
+
+    async def _timeout_dispatcher(*_args: Any, **_kwargs: Any) -> Any:
+        raise asyncio.TimeoutError
+
+    service_timeout = ReplyJudgeService(
+        lambda: cfg,
+        SimpleNamespace(request=AsyncMock()),
+        bundle_dispatcher=_timeout_dispatcher,
+    )
+    res = await service_timeout.evaluate(
+        current_batch_xml="<message>hi</message>",
+        recent_messages=[],
+        bot_qq=123456,
+        group_id=12345,
+        group_name="g",
+        sender_id=20001,
+        sender_name="u",
+        is_batched=False,
+        tool_context={},
+    )
+    assert res.should_reply is True
+    assert res.bypassed is True
+    assert res.bypass_reason == "judge_queue_wait_timeout"
+    assert res.valid_votes == 0
+
+    async def _cancel_dispatcher(*_args: Any, **_kwargs: Any) -> Any:
+        raise asyncio.CancelledError
+
+    service_cancel = ReplyJudgeService(
+        lambda: cfg,
+        SimpleNamespace(request=AsyncMock()),
+        bundle_dispatcher=_cancel_dispatcher,
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await service_cancel.evaluate(
+            current_batch_xml="<message>hi</message>",
+            recent_messages=[],
+            bot_qq=123456,
+            group_id=12345,
+            group_name="g",
+            sender_id=20001,
+            sender_name="u",
+            is_batched=False,
+            tool_context={},
+        )

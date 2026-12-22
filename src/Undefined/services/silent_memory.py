@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Sequence
 from dataclasses import dataclass
 import html
 import logging
 import re
 import time
-from typing import Any, Final
+from typing import Any, Final, TypeVar
 
 from Undefined.ai.prompts.current_input import (
     drop_current_input_batch_if_duplicated,
@@ -107,6 +107,36 @@ SilentMemorySink = Callable[
     [SilentMemoryExtractionResult, dict[str, Any]],
     Awaitable[None],
 ]
+
+
+_T = TypeVar("_T")
+
+
+async def _await_observed_write(
+    coro: Coroutine[Any, Any, _T],
+    *,
+    on_success: Callable[[_T], None] | None = None,
+    track_write_task: Callable[[asyncio.Task[Any]], None] | None = None,
+) -> _T:
+    """运行持久化写入并在成功完成时立即回调记录，同时允许调用方立即响应取消。"""
+    if on_success is None and track_write_task is None:
+        return await coro
+    task: asyncio.Task[_T] = asyncio.create_task(coro)
+    if on_success is not None:
+
+        def _on_done(done_task: asyncio.Task[_T]) -> None:
+            if done_task.cancelled() or done_task.exception() is not None:
+                return
+            try:
+                on_success(done_task.result())
+            except Exception:
+                logger.debug("[静默记忆] 写入完成回调记录失败", exc_info=True)
+
+        # 先注册 on_done，确保 FIFO 回调顺序早于后续 waiter 唤醒
+        task.add_done_callback(_on_done)
+    if track_write_task is not None:
+        track_write_task(task)
+    return await asyncio.shield(task)
 
 
 def _clamp_int(value: int, min_value: int, max_value: int) -> int:
@@ -433,6 +463,9 @@ class SilentMemoryService:
         cognitive_service: Any,
         end_summary_storage: Any = None,
         end_summaries: Any = None,
+        on_destination_committed: Callable[[str, Sequence[str], str], None]
+        | None = None,
+        track_write_task: Callable[[asyncio.Task[Any]], None] | None = None,
     ) -> SilentMemoryExtractionResult:
         """处理单个被双评静默的批次，提取观察与备忘并投递至已启用的 sink。"""
         cognitive_enabled = bool(
@@ -650,11 +683,28 @@ class SilentMemoryService:
                 job_context["historian_recent_messages"] = recent_lines
 
             try:
-                raw_job_id = await cognitive_service.enqueue_job(
-                    memo=memo_for_cognitive,
-                    observations=observations,
-                    context=job_context,
-                    force=True,
+
+                def _on_cognitive_success(raw_job_id_value: Any) -> None:
+                    if on_destination_committed is None:
+                        return
+                    if raw_job_id_value is not None and str(raw_job_id_value):
+                        on_destination_committed(
+                            "cognitive",
+                            list(observations),
+                            memo_for_cognitive,
+                        )
+
+                raw_job_id = await _await_observed_write(
+                    cognitive_service.enqueue_job(
+                        memo=memo_for_cognitive,
+                        observations=observations,
+                        context=job_context,
+                        force=True,
+                    ),
+                    on_success=_on_cognitive_success
+                    if on_destination_committed is not None
+                    else None,
+                    track_write_task=track_write_task,
                 )
                 enqueued_job_id = str(raw_job_id) if raw_job_id is not None else None
                 logger.info(
@@ -680,11 +730,24 @@ class SilentMemoryService:
             )
 
         if should_write_summary:
-            summary_written, summary_err = await self._write_end_summary(
-                memo_for_summary,
-                context=context,
-                end_summary_storage=end_summary_storage,
-                end_summaries=resolved_end_summaries,
+
+            def _on_summary_success(result_pair: tuple[bool, str | None]) -> None:
+                if on_destination_committed is None:
+                    return
+                if result_pair[0]:
+                    on_destination_committed("summary", (), memo_for_summary)
+
+            summary_written, summary_err = await _await_observed_write(
+                self._write_end_summary(
+                    memo_for_summary,
+                    context=context,
+                    end_summary_storage=end_summary_storage,
+                    end_summaries=resolved_end_summaries,
+                ),
+                on_success=_on_summary_success
+                if on_destination_committed is not None
+                else None,
+                track_write_task=track_write_task,
             )
             if summary_err:
                 errors.append(summary_err)

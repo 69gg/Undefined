@@ -459,15 +459,64 @@ class ReplyJudgeService:
             return tuple(results)
 
         if self._bundle_dispatcher is not None:
-            raw_votes = await self._bundle_dispatcher(
-                _run_bundle,
-                queue_lane=resolved_tool_context.get("queue_lane"),
-                metadata={
-                    "group_id": group_id,
-                    "sender_id": sender_id,
-                    "reviewer_count": len(resolved_slots),
-                },
-            )
+            try:
+                raw_votes = await self._bundle_dispatcher(
+                    _run_bundle,
+                    queue_lane=resolved_tool_context.get("queue_lane"),
+                    metadata={
+                        "group_id": group_id,
+                        "sender_id": sender_id,
+                        "reviewer_count": len(resolved_slots),
+                    },
+                )
+            except asyncio.CancelledError:
+                raise
+            except asyncio.TimeoutError:
+                logger.warning(
+                    "[回复评审] 队列等待超时（Fail-Open）: group=%s sender=%s(%s)",
+                    group_id,
+                    sender_name,
+                    sender_id,
+                )
+                return DualJudgeResult(
+                    should_reply=True,
+                    votes=_build_setup_failure_votes(
+                        resolved_slots,
+                        len(resolved_slots),
+                        reason="评审队列等待超时（Fail-Open）",
+                        error="queue_wait_timeout",
+                    ),
+                    bypassed=True,
+                    bypass_reason="judge_queue_wait_timeout",
+                    valid_votes=0,
+                    no_reply_votes=0,
+                    silence_ratio_percent=0.0,
+                    required_pass_percent=silence_pass_percent,
+                )
+            except Exception as exc:
+                error_text = str(exc).strip() or type(exc).__name__
+                logger.warning(
+                    "[回复评审] 打包队列调度异常（Fail-Open）: group=%s sender=%s(%s) err=%s",
+                    group_id,
+                    sender_name,
+                    sender_id,
+                    error_text,
+                )
+                return DualJudgeResult(
+                    should_reply=True,
+                    votes=_build_setup_failure_votes(
+                        resolved_slots,
+                        len(resolved_slots),
+                        reason=f"评审队列调度异常（Fail-Open）：{error_text}",
+                        error=error_text,
+                    ),
+                    bypassed=True,
+                    bypass_reason=f"judge_dispatch_error:{error_text}",
+                    valid_votes=0,
+                    no_reply_votes=0,
+                    silence_ratio_percent=0.0,
+                    required_pass_percent=silence_pass_percent,
+                )
             votes: tuple[JudgeVote, ...] = tuple(raw_votes)
         else:
             votes = await _run_bundle()
