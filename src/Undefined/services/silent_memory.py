@@ -129,7 +129,7 @@ def _extract_prior_memory_set(prior: dict[str, Any] | None, key: str) -> set[str
             continue
         text = entry.strip()
         if text:
-            items.add(text)
+            items.add(normalize_project_name_spelling(text))
     return items
 
 
@@ -298,10 +298,13 @@ def _clean_observations(raw: Any) -> list[str]:
     cleaned: list[str] = []
     for item in candidates:
         stripped = item.strip()
-        if not stripped or stripped in seen:
+        if not stripped:
             continue
-        seen.add(stripped)
-        cleaned.append(normalize_project_name_spelling(stripped))
+        normalized = normalize_project_name_spelling(stripped)
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        cleaned.append(normalized)
     return cleaned
 
 
@@ -570,12 +573,32 @@ class SilentMemoryService:
             prior_obs_set = _extract_prior_memory_set(
                 prior_bucket_memory, "observations"
             )
-            prior_memo_set = _extract_prior_memory_set(prior_bucket_memory, "memos")
+            has_per_dest_memos = isinstance(prior_bucket_memory, dict) and (
+                "summary_memos" in prior_bucket_memory
+                or "cognitive_memos" in prior_bucket_memory
+            )
+            if has_per_dest_memos:
+                prior_summary_memo_set = _extract_prior_memory_set(
+                    prior_bucket_memory, "summary_memos"
+                )
+                prior_cognitive_memo_set = _extract_prior_memory_set(
+                    prior_bucket_memory, "cognitive_memos"
+                )
+            else:
+                legacy_memo_set = _extract_prior_memory_set(
+                    prior_bucket_memory, "memos"
+                )
+                prior_summary_memo_set = legacy_memo_set
+                prior_cognitive_memo_set = legacy_memo_set
             if prior_obs_set:
                 observations = [
                     item for item in observations if item not in prior_obs_set
                 ]
-            if memo and memo in prior_memo_set:
+            memo_for_summary = "" if (memo and memo in prior_summary_memo_set) else memo
+            memo_for_cognitive = (
+                "" if (memo and memo in prior_cognitive_memo_set) else memo
+            )
+            if memo and not memo_for_summary and not memo_for_cognitive:
                 memo = ""
         except asyncio.CancelledError:
             raise
@@ -602,8 +625,8 @@ class SilentMemoryService:
         enqueued_job_id: str | None = None
         summary_written = False
         errors: list[str] = []
-        should_enqueue = cognitive_enabled and bool(memo or observations)
-        should_write_summary = bool(memo)
+        should_enqueue = cognitive_enabled and bool(memo_for_cognitive or observations)
+        should_write_summary = bool(memo_for_summary)
 
         if should_enqueue:
             max_source_len, recent_k = _resolve_historian_limits(
@@ -628,7 +651,7 @@ class SilentMemoryService:
 
             try:
                 raw_job_id = await cognitive_service.enqueue_job(
-                    memo=memo,
+                    memo=memo_for_cognitive,
                     observations=observations,
                     context=job_context,
                     force=True,
@@ -658,7 +681,7 @@ class SilentMemoryService:
 
         if should_write_summary:
             summary_written, summary_err = await self._write_end_summary(
-                memo,
+                memo_for_summary,
                 context=context,
                 end_summary_storage=end_summary_storage,
                 end_summaries=resolved_end_summaries,

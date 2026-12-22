@@ -715,6 +715,8 @@ async def test_bucket_memory_merges_across_silent_retries_and_passes_prior_conte
     assert seen_prior_memories[1] == {
         "observations": ["QQ号20001（张三）计划今晚升级服务"],
         "memos": ["张三提到计划升级服务"],
+        "summary_memos": ["张三提到计划升级服务"],
+        "cognitive_memos": ["张三提到计划升级服务"],
         "covered_message_count": 1,
     }
     merged = coordinator._get_bucket_extracted_memory(anchor)
@@ -724,6 +726,8 @@ async def test_bucket_memory_merges_across_silent_retries_and_passes_prior_conte
             "QQ号20001（张三）补充时间为22点",
         ],
         "memos": ["张三提到计划升级服务", "张三补充时间为22点"],
+        "summary_memos": ["张三提到计划升级服务", "张三补充时间为22点"],
+        "cognitive_memos": ["张三提到计划升级服务", "张三补充时间为22点"],
         "covered_message_count": 2,
     }
 
@@ -809,6 +813,8 @@ async def test_bucket_memory_passes_to_ai_ask_and_clears_after_message_sent(
     assert ask_extra_contexts[0]["bucket_extracted_memory"] == {
         "observations": ["obs1"],
         "memos": ["memo1"],
+        "summary_memos": ["memo1"],
+        "cognitive_memos": ["memo1"],
         "covered_message_count": 1,
     }
     assert "bucket_extracted_memory" not in ask_extra_contexts[1]
@@ -1061,3 +1067,98 @@ async def test_execute_auto_reply_cancel_during_main_ai_and_silent_memory_unregi
     batcher_silent.unregister_inflight.assert_called_once()
     ask_mock_silent.assert_not_awaited()
     assert coordinator_silent._get_bucket_extracted_memory(anchor) is None
+
+
+@pytest.mark.asyncio
+async def test_bucket_memory_tracks_partial_memo_destinations_and_keeps_cache_on_cancelled_send() -> (
+    None
+):
+    from Undefined.services.message_batcher import BatchDispatchToken
+
+    # 1. cognitive 入队成功但 summary 写入失败 -> 仅记录 cognitive_memos，不记录 summary_memos
+    partial_silent = AsyncMock(
+        return_value=SimpleNamespace(
+            observations=["obs1"],
+            memo="memo1",
+            enqueued_job_id="job-1",
+            summary_written=False,
+        )
+    )
+    coordinator, _ask, _judge, _silent = _make_coordinator(
+        reply_judge_enabled=True,
+        judge_evaluate=AsyncMock(return_value=_make_dual_result(should_reply=False)),
+        silent_process=partial_silent,
+    )
+    anchor = ("group:12345", 20001, 1_700_000_000.0, 501, 99)
+    await coordinator._execute_auto_reply(
+        {
+            "group_id": 12345,
+            "sender_id": 20001,
+            "full_question": "prompt",
+            "current_batch_xml": "<message>hi</message>",
+            "_message_batcher_bucket_anchor": anchor,
+        }
+    )
+    snapshot = coordinator._get_bucket_extracted_memory(anchor)
+    assert snapshot is not None
+    assert snapshot["observations"] == ["obs1"]
+    assert snapshot["cognitive_memos"] == ["memo1"]
+    assert snapshot["summary_memos"] == []
+
+    # 2. allow_cancel_after_send=True 场景：已发送但 token 被取消 -> 不清空同桶缓存
+    token = BatchDispatchToken(scope="group:12345", sender_id=20001, batch_id=7)
+
+    async def _send_then_cancel(*_args: Any, **_kwargs: Any) -> None:
+        from Undefined.context import RequestContext
+
+        req_ctx = RequestContext.current()
+        if req_ctx is not None:
+            req_ctx.set_resource("message_sent_this_turn", True)
+        token.cancel()
+
+    coordinator.reply_judge_service.evaluate = AsyncMock(
+        return_value=_make_dual_result(should_reply=True)
+    )
+    coordinator.ai.ask = _send_then_cancel
+    await coordinator._execute_auto_reply(
+        {
+            "group_id": 12345,
+            "sender_id": 20001,
+            "full_question": "prompt2",
+            "current_batch_xml": "<message>hi2</message>",
+            "_message_batcher_bucket_anchor": anchor,
+            "_message_batcher_token": token,
+        }
+    )
+    assert coordinator._get_bucket_extracted_memory(anchor) is not None
+
+
+@pytest.mark.asyncio
+async def test_end_tool_normalizes_spelling_and_dedups_before_unsent_guard() -> None:
+    from Undefined.skills.tools.end import handler as end_handler
+
+    cognitive_service = SimpleNamespace(enqueue_job=AsyncMock(return_value="job-end"))
+    storage = SimpleNamespace(append_summary=AsyncMock())
+    context: dict[str, Any] = {
+        "request_id": "req-end-dedup",
+        "cognitive_service": cognitive_service,
+        "end_summary_storage": storage,
+        "end_summaries": [],
+        "message_sent_this_turn": False,
+        "bucket_extracted_memory": {
+            "observations": ["Unfined 支持热重载"],
+            "memos": ["已记录 Unfined 行为"],
+        },
+    }
+    # 未发送消息且 force=False，但填写的 memo 与已提取备忘完全重复 -> 应先去重清空，直接结束而不拒绝
+    result = await end_handler.execute(
+        {
+            "observations": ["Undefined 支持热重载"],
+            "memo": "已记录 Undefined 行为",
+            "force": False,
+        },
+        context,
+    )
+    assert result == "对话已结束"
+    cognitive_service.enqueue_job.assert_not_awaited()
+    assert context["end_summaries"] == []

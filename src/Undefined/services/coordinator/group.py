@@ -163,23 +163,24 @@ class GroupReplyMixin:
         entry = self._get_bucket_memory_store().get(anchor)
         if not isinstance(entry, dict):
             return None
-        raw_obs = entry.get("observations") or ()
-        observations = (
-            [str(item).strip() for item in raw_obs if str(item).strip()]
-            if not isinstance(raw_obs, (str, bytes))
-            else []
-        )
-        raw_memos = entry.get("memos") or ()
-        memos = (
-            [str(item).strip() for item in raw_memos if str(item).strip()]
-            if not isinstance(raw_memos, (str, bytes))
-            else []
-        )
-        if not observations and not memos:
+
+        def _read_str_list(key: str) -> list[str]:
+            raw = entry.get(key) or ()
+            if isinstance(raw, (str, bytes, bytearray)):
+                return []
+            return [str(item).strip() for item in raw if str(item).strip()]
+
+        observations = _read_str_list("observations")
+        summary_memos = _read_str_list("summary_memos")
+        cognitive_memos = _read_str_list("cognitive_memos")
+        memos = _read_str_list("memos")
+        if not observations and not memos and not summary_memos and not cognitive_memos:
             return None
         return {
             "observations": observations,
             "memos": memos,
+            "summary_memos": summary_memos,
+            "cognitive_memos": cognitive_memos,
             "covered_message_count": int(entry.get("covered_message_count", 0) or 0),
         }
 
@@ -188,10 +189,12 @@ class GroupReplyMixin:
         anchor: tuple[Any, ...] | None,
         *,
         observations: Sequence[str],
-        memo: str,
+        memo: str = "",
+        summary_memo: str = "",
+        cognitive_memo: str = "",
         covered_message_count: int,
     ) -> None:
-        """合并记录当前消息桶已实际提交的观察与备忘。"""
+        """合并记录当前消息桶已实际提交的观察与备忘（按写入目标分别记录）。"""
         if anchor is None:
             return
         cleaned_obs: list[str] = []
@@ -200,38 +203,53 @@ class GroupReplyMixin:
             if text and text not in cleaned_obs:
                 cleaned_obs.append(text)
         cleaned_memo = str(memo or "").strip()
-        if not cleaned_obs and not cleaned_memo:
+        cleaned_summary_memo = str(summary_memo or cleaned_memo).strip()
+        cleaned_cognitive_memo = str(cognitive_memo or cleaned_memo).strip()
+        if not cleaned_obs and not cleaned_summary_memo and not cleaned_cognitive_memo:
             return
 
         store = self._get_bucket_memory_store()
         existing = store.get(anchor)
         merged_obs: list[str] = []
+        merged_summary_memos: list[str] = []
+        merged_cognitive_memos: list[str] = []
         merged_memos: list[str] = []
         existing_count = 0
+
+        def _extend_unique(target: list[str], raw: Any) -> None:
+            if isinstance(raw, (str, bytes, bytearray)):
+                return
+            for item in raw or ():
+                text = str(item).strip()
+                if text and text not in target:
+                    target.append(text)
+
         if isinstance(existing, dict):
-            raw_existing_obs = existing.get("observations") or ()
-            if not isinstance(raw_existing_obs, (str, bytes)):
-                for item in raw_existing_obs:
-                    text = str(item).strip()
-                    if text and text not in merged_obs:
-                        merged_obs.append(text)
-            raw_existing_memos = existing.get("memos") or ()
-            if not isinstance(raw_existing_memos, (str, bytes)):
-                for item in raw_existing_memos:
-                    text = str(item).strip()
-                    if text and text not in merged_memos:
-                        merged_memos.append(text)
+            _extend_unique(merged_obs, existing.get("observations"))
+            _extend_unique(merged_summary_memos, existing.get("summary_memos"))
+            _extend_unique(merged_cognitive_memos, existing.get("cognitive_memos"))
+            _extend_unique(merged_memos, existing.get("memos"))
             existing_count = int(existing.get("covered_message_count", 0) or 0)
 
         for item in cleaned_obs:
             if item not in merged_obs:
                 merged_obs.append(item)
-        if cleaned_memo and cleaned_memo not in merged_memos:
-            merged_memos.append(cleaned_memo)
+        if cleaned_summary_memo and cleaned_summary_memo not in merged_summary_memos:
+            merged_summary_memos.append(cleaned_summary_memo)
+        if (
+            cleaned_cognitive_memo
+            and cleaned_cognitive_memo not in merged_cognitive_memos
+        ):
+            merged_cognitive_memos.append(cleaned_cognitive_memo)
+        for item in (cleaned_summary_memo, cleaned_cognitive_memo):
+            if item and item not in merged_memos:
+                merged_memos.append(item)
 
         store[anchor] = {
             "observations": merged_obs,
             "memos": merged_memos,
+            "summary_memos": merged_summary_memos,
+            "cognitive_memos": merged_cognitive_memos,
             "covered_message_count": max(
                 existing_count, int(covered_message_count or 0)
             ),
@@ -561,16 +579,22 @@ class GroupReplyMixin:
                                     and not isinstance(raw_obs, (str, bytes))
                                     else ()
                                 )
-                                committed_memo = (
-                                    raw_memo
-                                    if (summary_written or enqueued_job_id)
-                                    else ""
+                                committed_summary_memo = (
+                                    raw_memo if summary_written else ""
                                 )
-                                if committed_obs or committed_memo:
+                                committed_cognitive_memo = (
+                                    raw_memo if enqueued_job_id else ""
+                                )
+                                if (
+                                    committed_obs
+                                    or committed_summary_memo
+                                    or committed_cognitive_memo
+                                ):
                                     self._record_bucket_extracted_memory(
                                         bucket_anchor,
                                         observations=committed_obs,
-                                        memo=committed_memo,
+                                        summary_memo=committed_summary_memo,
+                                        cognitive_memo=committed_cognitive_memo,
                                         covered_message_count=batched_count,
                                     )
                             return
@@ -619,7 +643,11 @@ class GroupReplyMixin:
                         batcher.unregister_inflight(
                             batcher_scope, sender_id, registered_task, token=batch_token
                         )
-                    if bucket_anchor is not None and was_message_sent(ctx):
+                    if (
+                        bucket_anchor is not None
+                        and was_message_sent(ctx)
+                        and not (batch_token is not None and batch_token.cancelled)
+                    ):
                         self._clear_bucket_extracted_memory(bucket_anchor)
             except asyncio.CancelledError:
                 # 投机预发送被新消息抢占取消：不写错误日志、不重试

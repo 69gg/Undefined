@@ -849,3 +849,25 @@ async def test_protect_url_consecutive_parens_and_stray_opener() -> None:
     assert ")) 后面" in mixed_protected
     assert "))g" in mixed_protected
     assert restore_special_segments(mixed_protected, mixed_tokens) == mixed
+
+
+@pytest.mark.asyncio
+async def test_protect_url_wrapped_with_prefix_and_internal_balanced_parens() -> None:
+    mixed = (
+        "(见 https://example.com/a)b "
+        "(见 https://example.com/c)d?x=1) "
+        "(见 https://example.com/e))f "
+        "还有 https://example.com/g)(h) "
+        "以及 https://example.com/i)j(k)"
+    )
+    mixed_protected, mixed_tokens = protect_special_segments(mixed)
+    values = set(mixed_tokens.values())
+    assert "https://example.com/a" in values
+    assert "https://example.com/c" in values
+    assert "https://example.com/e" in values
+    assert "https://example.com/g)(h)" in values
+    assert "https://example.com/i)j(k)" in values
+    assert ")b" in mixed_protected
+    assert ")d?x=1)" in mixed_protected
+    assert "))f" in mixed_protected
+    assert restore_special_segments(mixed_protected, mixed_tokens) == mixed

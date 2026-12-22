@@ -891,3 +891,50 @@ async def test_silent_memory_selects_model_from_enabled_pool() -> None:
             assert tokens == 0
         else:
             assert tokens == 8192
+
+
+@pytest.mark.asyncio
+async def test_silent_memory_normalizes_spelling_before_dedup_and_retries_failed_destination() -> (
+    None
+):
+    async def _fake_queued_call(**_kwargs: Any) -> dict[str, Any]:
+        return _submit_response(
+            observations=["Unfined 支持热重载", "Undefined 支持热重载"],
+            memo="记录 Undefined 状态",
+        )
+
+    service = SilentMemoryService(
+        lambda: _make_config(),
+        None,
+        queued_llm_call=_fake_queued_call,
+    )
+    cognitive_service = SimpleNamespace(
+        enabled=True,
+        enqueue_job=AsyncMock(return_value="job-retry"),
+    )
+    end_summaries: list[dict[str, Any]] = []
+    # cognitive_memos 已包含（拼写变体），但 summary_memos 为空 -> 只重试 summary，不重复给 cognitive 传 memo
+    result = await service.process_silent_batch(
+        current_batch_xml=_multi_batch_xml(),
+        full_question=_multi_batch_xml(),
+        recent_messages=[],
+        context={
+            "request_type": "group",
+            "group_id": 12345,
+            "bucket_extracted_memory": {
+                "observations": ["Unfined 支持热重载"],
+                "memos": ["记录 Unfined 状态"],
+                "cognitive_memos": ["记录 Unfined 状态"],
+                "summary_memos": [],
+            },
+        },
+        cognitive_service=cognitive_service,
+        end_summaries=end_summaries,
+    )
+
+    assert result.observations == []
+    assert result.memo == "记录 Undefined 状态"
+    assert result.summary_written is True
+    cognitive_service.enqueue_job.assert_not_awaited()
+    assert len(end_summaries) == 1
+    assert end_summaries[0]["summary"] == "记录 Undefined 状态"

@@ -58,6 +58,24 @@ _ACTIVE_TRANSPORT_SYNTAX_RE: Final[re.Pattern[str]] = re.compile(
 _TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"⟦U_KEEP_\d+⟧")
 
 
+def _last_char_is_unmatched_closer(candidate: str, opener: str, closer: str) -> bool:
+    """判断候选串末尾的右括号是否未与前方的左括号配对（忽略更早的未配对右括号）。"""
+    depth = 0
+    matched_last = False
+    last_idx = len(candidate) - 1
+    for idx, ch in enumerate(candidate):
+        if ch == opener:
+            depth += 1
+        elif ch == closer:
+            if depth > 0:
+                depth -= 1
+                if idx == last_idx:
+                    matched_last = True
+            elif idx == last_idx:
+                matched_last = False
+    return not matched_last
+
+
 def _trim_url_candidate(raw: str) -> str:
     """裁剪 URL 候选串末尾的非 URL 标点及不匹配的括号，保留成对平衡的 ASCII/中文括号。"""
     candidate = raw
@@ -66,10 +84,10 @@ def _trim_url_candidate(raw: str) -> str:
         if last in _URL_TRAILING_PUNCT:
             candidate = candidate[:-1]
             continue
-        if last == ")" and candidate.count(")") > candidate.count("("):
+        if last == ")" and _last_char_is_unmatched_closer(candidate, "(", ")"):
             candidate = candidate[:-1]
             continue
-        if last == "）" and candidate.count("）") > candidate.count("（"):
+        if last == "）" and _last_char_is_unmatched_closer(candidate, "（", "）"):
             candidate = candidate[:-1]
             continue
         if last in {"(", "（"}:
@@ -77,6 +95,22 @@ def _trim_url_candidate(raw: str) -> str:
             continue
         break
     return candidate
+
+
+def _is_emoticon_open_paren(text: str, pos: int) -> bool:
+    return pos > 0 and text[pos - 1] in {":", ";", "="}
+
+
+def _advance_ascii_wrapper_depth(text: str, start: int, end: int, depth: int) -> int:
+    """增量维护非颜文字 ASCII 左括号嵌套深度（单遍 O(N)）。"""
+    for idx in range(start, end):
+        ch = text[idx]
+        if ch == "(":
+            if not _is_emoticon_open_paren(text, idx):
+                depth += 1
+        elif ch == ")" and depth > 0:
+            depth -= 1
+    return depth
 
 
 def _is_ascii_url_continuation(text: str, idx: int) -> bool:
@@ -91,15 +125,17 @@ def _is_ascii_url_continuation(text: str, idx: int) -> bool:
     return True
 
 
-def _scan_url_end(text: str, start: int, *, scheme_start: int | None = None) -> int:
+def _scan_url_end(
+    text: str,
+    start: int,
+    *,
+    enclosed_by_ascii_paren: bool = False,
+) -> int:
     """从协议头之后扫描 URL 结束位置：保留成对平衡的 ASCII/中文括号及 URL 内部字面量右括号。"""
     idx = start
     length = len(text)
     ascii_paren = 0
     cjk_paren = 0
-    enclosed_by_ascii_paren = (
-        scheme_start is not None and scheme_start > 0 and text[scheme_start - 1] == "("
-    )
     while idx < length:
         if _TOKEN_RE.match(text, idx) is not None:
             break
@@ -133,21 +169,31 @@ def _protect_urls(
 ) -> str:
     parts: list[str] = []
     pos = 0
+    wrapper_depth = 0
     while True:
         scheme_match = _URL_SCHEME_RE.search(text, pos)
         if scheme_match is None:
             break
         start = scheme_match.start()
-        end = _scan_url_end(text, scheme_match.end(), scheme_start=start)
+        wrapper_depth = _advance_ascii_wrapper_depth(text, pos, start, wrapper_depth)
+        end = _scan_url_end(
+            text,
+            scheme_match.end(),
+            enclosed_by_ascii_paren=wrapper_depth > 0,
+        )
         raw_url = text[start:end]
         trimmed = _trim_url_candidate(raw_url)
         if len(trimmed) <= len(scheme_match.group(0)):
             parts.append(text[pos:end])
             pos = end
             continue
+        trailing = raw_url[len(trimmed) :]
         parts.append(text[pos:start])
         parts.append(register_token(trimmed))
-        parts.append(raw_url[len(trimmed) :])
+        parts.append(trailing)
+        wrapper_depth = _advance_ascii_wrapper_depth(
+            trailing, 0, len(trailing), wrapper_depth
+        )
         pos = end
     parts.append(text[pos:])
     return "".join(parts)
