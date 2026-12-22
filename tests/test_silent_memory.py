@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from Undefined import end_summary_storage as end_summary_storage_module
+from Undefined.config.models import AgentModelConfig, ModelPool, ModelPoolEntry
 from Undefined.end_summary_storage import EndSummaryRecord, EndSummaryStorage
 from Undefined.services.silent_memory import (
     SilentMemoryExtractionResult,
@@ -24,20 +25,28 @@ def _make_config(
     max_tool_iterations: int = 2,
     recent_messages_limit: int = 12,
     historian_source_message_max_len: int = 800,
+    max_tokens: Any = 1024,
+    model_pool_enabled: bool = False,
+    silent_memory_model: Any = None,
 ) -> Any:
     return SimpleNamespace(
         bot_qq=10000,
+        model_pool_enabled=model_pool_enabled,
         reply_judge=SimpleNamespace(
             enabled=True,
             recent_messages_limit=recent_messages_limit,
             silent_memory_timeout_seconds=timeout_seconds,
             silent_memory_max_tool_iterations=max_tool_iterations,
         ),
-        silent_memory_model=SimpleNamespace(
-            model_name="silent-mem-model",
-            api_mode="chat_completions",
-            max_tokens=1024,
-            thinking_enabled=False,
+        silent_memory_model=(
+            silent_memory_model
+            if silent_memory_model is not None
+            else SimpleNamespace(
+                model_name="silent-mem-model",
+                api_mode="chat_completions",
+                max_tokens=max_tokens,
+                thinking_enabled=False,
+            )
         ),
         agent_model=SimpleNamespace(
             model_name="fallback-agent",
@@ -413,6 +422,7 @@ async def test_silent_memory_routes_through_queued_llm_call_in_background_lane()
     assert len(queued_calls) == 1
     assert queued_calls[0]["call_type"] == "silent_memory"
     assert queued_calls[0]["queue_lane"] == "background"
+    assert queued_calls[0]["queue_key"] == "__silent_memory__"
     assert queued_calls[0]["skip_prefetch_tools"] is True
 
 
@@ -658,3 +668,113 @@ async def test_silent_memory_skips_write_when_batch_token_already_cancelled() ->
             )
         enqueue_mock.assert_not_awaited()
         assert not ctx.get_resource("silent_memory_committed")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("configured_max_tokens", "expected_max_tokens"),
+    [
+        (0, 0),
+        (-1, -1),
+        (8192, 8192),
+        (True, 4096),
+        ("invalid", 4096),
+        (None, 4096),
+    ],
+)
+async def test_silent_memory_passes_max_tokens_without_hard_clamping(
+    configured_max_tokens: Any,
+    expected_max_tokens: int,
+) -> None:
+    queued_calls: list[dict[str, Any]] = []
+
+    async def _fake_queued_call(**kwargs: Any) -> dict[str, Any]:
+        queued_calls.append(kwargs)
+        return _submit_response(observations=[], memo="")
+
+    service = SilentMemoryService(
+        lambda: _make_config(max_tokens=configured_max_tokens),
+        None,
+        queued_llm_call=_fake_queued_call,
+    )
+    result = await service.process_silent_batch(
+        current_batch_xml=_multi_batch_xml(),
+        full_question=_multi_batch_xml(),
+        recent_messages=[],
+        context={"request_type": "group", "group_id": 12345},
+        cognitive_service=SimpleNamespace(enabled=True, enqueue_job=AsyncMock()),
+    )
+
+    assert result.skipped is False
+    assert len(queued_calls) == 1
+    assert queued_calls[0]["queue_key"] == "__silent_memory__"
+    assert queued_calls[0]["max_tokens"] == expected_max_tokens
+
+
+@pytest.mark.asyncio
+async def test_silent_memory_selects_model_from_enabled_pool() -> None:
+    primary = AgentModelConfig(
+        api_url="https://primary.example.com/v1",
+        api_key="sk-primary",
+        model_name="silent-primary",
+        max_tokens=1024,
+        pool=ModelPool(
+            enabled=True,
+            strategy="round_robin",
+            models=[
+                ModelPoolEntry(
+                    api_url="https://pool-a.example.com/v1",
+                    api_key="sk-a",
+                    model_name="silent-pool-a",
+                    max_tokens=0,
+                ),
+                ModelPoolEntry(
+                    api_url="https://pool-b.example.com/v1",
+                    api_key="sk-b",
+                    model_name="silent-pool-b",
+                    max_tokens=8192,
+                ),
+            ],
+        ),
+    )
+    queued_calls: list[dict[str, Any]] = []
+
+    async def _fake_queued_call(**kwargs: Any) -> dict[str, Any]:
+        queued_calls.append(kwargs)
+        return _submit_response(observations=[], memo="")
+
+    service = SilentMemoryService(
+        lambda: _make_config(
+            model_pool_enabled=True,
+            silent_memory_model=primary,
+        ),
+        None,
+        queued_llm_call=_fake_queued_call,
+    )
+
+    first = await service.process_silent_batch(
+        current_batch_xml=_multi_batch_xml(),
+        full_question=_multi_batch_xml(),
+        recent_messages=[],
+        context={"request_type": "group", "group_id": 12345},
+        cognitive_service=SimpleNamespace(enabled=True, enqueue_job=AsyncMock()),
+    )
+    second = await service.process_silent_batch(
+        current_batch_xml=_multi_batch_xml(),
+        full_question=_multi_batch_xml(),
+        recent_messages=[],
+        context={"request_type": "group", "group_id": 12345},
+        cognitive_service=SimpleNamespace(enabled=True, enqueue_job=AsyncMock()),
+    )
+
+    assert len(queued_calls) == 2
+    selected = [
+        (call["model_config"].model_name, call["max_tokens"]) for call in queued_calls
+    ]
+    assert {name for name, _ in selected} == {"silent-pool-a", "silent-pool-b"}
+    assert [first.model_name, second.model_name] == [name for name, _ in selected]
+    for name, tokens in selected:
+        if name == "silent-pool-a":
+            assert tokens == 0
+        else:
+            assert tokens == 8192

@@ -10,7 +10,13 @@ import pytest
 from Undefined.services.coordinator import AICoordinator
 from Undefined.services.coordinator import group as coordinator_group_module
 from Undefined.services.message_batcher import BufferedMessage
-from Undefined.services.reply_judge import DualJudgeResult, JudgeVote
+from Undefined.services.queue_manager import QUEUE_KEY_REPLY_JUDGE, QueueManager
+from Undefined.services.reply_judge import (
+    DualJudgeResult,
+    JudgeVote,
+    ReplyJudgeResult,
+    ReplyJudgeService,
+)
 
 
 def _make_dual_result(*, should_reply: bool) -> DualJudgeResult:
@@ -372,3 +378,206 @@ async def test_batching_dispatch_populates_current_batch_xml_and_is_poke() -> No
     assert "【连续消息说明】" in private_batch_xml
     assert "【私聊消息】" not in private_batch_xml
     assert "【微信投递硬约束" not in private_batch_xml
+
+
+@pytest.mark.asyncio
+async def test_reply_judge_bundle_queue_runs_reviewers_concurrently_and_paces_bundles() -> (
+    None
+):
+    import json
+
+    interval = 0.15
+    queue_manager = QueueManager(
+        ai_request_interval=interval,
+        model_intervals={QUEUE_KEY_REPLY_JUDGE: interval},
+        max_retries=0,
+    )
+    coordinator: Any = object.__new__(AICoordinator)
+    coordinator.queue_manager = queue_manager
+    coordinator.config = SimpleNamespace(
+        superadmin_qq=99999,
+        bot_qq=10000,
+        reply_judge=SimpleNamespace(
+            enabled=True,
+            reviewer_count=3,
+            silence_pass_percent=100.0,
+            timeout_seconds=5.0,
+            max_tool_iterations=0,
+            recent_messages_limit=4,
+        ),
+        reply_judge_reviewers=[],
+        reply_judge_model=SimpleNamespace(
+            model_name="shared-judge",
+            api_mode="chat_completions",
+            max_tokens=512,
+            thinking_enabled=False,
+        ),
+        reply_judge_secondary_model=SimpleNamespace(
+            model_name="shared-judge",
+            api_mode="chat_completions",
+            max_tokens=512,
+            thinking_enabled=False,
+        ),
+        agent_model=SimpleNamespace(
+            model_name="shared-judge",
+            api_mode="chat_completions",
+            max_tokens=512,
+            thinking_enabled=False,
+        ),
+        model_pool_enabled=False,
+        ai_request_max_retries=0,
+    )
+
+    bundle_starts: list[float] = []
+    bundle_active = 0
+    bundle_events: list[asyncio.Event] = [asyncio.Event(), asyncio.Event()]
+    bundle_counts = [0, 0]
+    current_bundle_lock = asyncio.Lock()
+    call_counter = 0
+
+    async def _fake_request(**_kwargs: Any) -> dict[str, Any]:
+        nonlocal call_counter, bundle_active
+        async with current_bundle_lock:
+            idx = call_counter // 3
+            call_counter += 1
+            if bundle_counts[idx] == 0:
+                bundle_starts.append(asyncio.get_running_loop().time())
+            bundle_counts[idx] += 1
+            bundle_active += 1
+            if bundle_counts[idx] == 3:
+                bundle_events[idx].set()
+        # 屏障：同一包内 3 位评审员必须同时到达此处才能全部放行，证明真正并发
+        await asyncio.wait_for(bundle_events[idx].wait(), timeout=2.0)
+        bundle_active -= 1
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": "c1",
+                                "type": "function",
+                                "function": {
+                                    "name": "submit_reply_judge_decision",
+                                    "arguments": json.dumps(
+                                        {
+                                            "should_reply": False,
+                                            "confidence": "high",
+                                            "reason": "ok",
+                                        }
+                                    ),
+                                },
+                            }
+                        ],
+                    }
+                }
+            ]
+        }
+
+    queued_llm_mock = AsyncMock(side_effect=AssertionError("包内不应再次走单条排队"))
+    service = ReplyJudgeService(
+        lambda: coordinator.config,
+        SimpleNamespace(request=_fake_request),
+        queued_llm_call=queued_llm_mock,
+        bundle_dispatcher=coordinator._submit_reply_judge_bundle,
+    )
+    queue_manager.start(coordinator.execute_reply)
+    try:
+        res1, res2 = await asyncio.gather(
+            service.evaluate(
+                current_batch_xml="<message>b1</message>",
+                recent_messages=[],
+                bot_qq=10000,
+                group_id=12345,
+                group_name="测试群",
+                sender_id=20001,
+                sender_name="张三",
+            ),
+            service.evaluate(
+                current_batch_xml="<message>b2</message>",
+                recent_messages=[],
+                bot_qq=10000,
+                group_id=12345,
+                group_name="测试群",
+                sender_id=20002,
+                sender_name="李四",
+            ),
+        )
+    finally:
+        await queue_manager.stop()
+
+    assert isinstance(res1, ReplyJudgeResult)
+    assert isinstance(res2, ReplyJudgeResult)
+    assert res1.should_reply is False
+    assert res2.should_reply is False
+    assert len(res1.votes) == 3
+    assert len(res2.votes) == 3
+    assert bundle_counts == [3, 3]
+    assert len(bundle_starts) == 2
+    assert bundle_starts[1] - bundle_starts[0] >= interval * 0.8
+    queued_llm_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reply_judge_bundle_cancellation_queued_and_inflight() -> None:
+    interval = 0.2
+    queue_manager = QueueManager(
+        ai_request_interval=interval,
+        model_intervals={QUEUE_KEY_REPLY_JUDGE: interval},
+        max_retries=0,
+    )
+    coordinator: Any = object.__new__(AICoordinator)
+    coordinator.queue_manager = queue_manager
+    coordinator.config = SimpleNamespace(superadmin_qq=99999)
+
+    first_started = asyncio.Event()
+    first_cancelled = asyncio.Event()
+    second_ran = asyncio.Event()
+
+    async def _first_runner() -> tuple[JudgeVote, ...]:
+        first_started.set()
+        try:
+            await asyncio.sleep(10.0)
+        except asyncio.CancelledError:
+            first_cancelled.set()
+            raise
+        return ()
+
+    async def _second_runner() -> tuple[JudgeVote, ...]:
+        second_ran.set()
+        return ()
+
+    queue_manager.start(coordinator.execute_reply)
+    try:
+        first_task = asyncio.create_task(
+            coordinator._submit_reply_judge_bundle(
+                _first_runner,
+                queue_lane="group_normal",
+                metadata={"group_id": 100, "sender_id": 1},
+            )
+        )
+        second_task = asyncio.create_task(
+            coordinator._submit_reply_judge_bundle(
+                _second_runner,
+                queue_lane="group_normal",
+                metadata={"group_id": 100, "sender_id": 2},
+            )
+        )
+        await asyncio.wait_for(first_started.wait(), timeout=2.0)
+
+        # 取消仍在队列中等待发车的第二个包，以及正在执行的第一个包
+        second_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await second_task
+
+        first_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first_task
+
+        await asyncio.wait_for(first_cancelled.wait(), timeout=2.0)
+        await asyncio.sleep(interval * 1.5)
+        assert not second_ran.is_set()
+    finally:
+        await queue_manager.stop()

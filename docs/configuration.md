@@ -455,31 +455,43 @@ Defaults:
 
 #### `[models.reply_judge]` Primary Reply-Judge Model
 
-- Optional model override for the primary judge in dual reply judging (used with `[reply_judge]`).
+- Optional model override for reply judging (used with `[reply_judge]`). Supports full `ChatModelConfig`-level parameters (including `request_params`) and `[models.reply_judge.pool]` model pools.
 - Fallback chain: falls back completely to `[models.agent]` (including `use_proxy` and `request_params`) when the section is absent and no `REPLY_JUDGE_MODEL_*` environment override is set.
 - When the section or any `REPLY_JUDGE_MODEL_*` override is present, unspecified fields inherit from `[models.agent]` (and `request_params` merges on top of fallback), **except** `use_proxy`, which defaults to `false`.
 - `config.toml.example` defaults match the shared generation fields (`max_tokens=4096`, `context_window_tokens=32768`, `queue_interval_seconds=1.0`, `api_mode="openai.chat_completions"`, `thinking_enabled=false`, `thinking_budget_tokens=0`, `reasoning_enabled=false`, `reasoning_effort="medium"`, `thinking_param_enabled=true`, `thinking_include_budget=true`, `thinking_tool_call_compat=true`, `reasoning_content_replay=true`, `system_prompt_as_user=false`, `responses_tool_choice_compat=false`, `responses_force_stateless_replay=false`, `prompt_cache_enabled=true`, `stream_enabled=false`, `use_proxy=false`).
 - Environment variable prefix: `REPLY_JUDGE_MODEL_*` (all 21 common generation-model fields).
 
+#### `[[models.reply_judge.reviewers]]` Reviewer List
+
+- Optional array of tables configuring the reviewers executed concurrently in each `__reply_judge__` batch.
+- Each entry supports full `ChatModelConfig`-level parameters (including `request_params`, `pool`, and `use_proxy` inheritance); unspecified fields inherit from `[models.reply_judge]`.
+- Slot allocation modes:
+  - Configure 1 reviewer entry to invoke the same model `reviewer_count` times concurrently per batch.
+  - Configure multiple reviewer entries without `count` to cycle across entries until `reviewer_count` slots are filled.
+  - Set optional `count` (positive integer) on entries to specify how many concurrent invocations that reviewer receives per review.
+- **Strict sum validation**: If **any** entry sets `count`, the sum across all entries (entries omitting `count` count as `1`) must strictly equal `[reply_judge].reviewer_count`; otherwise configuration loading and hot reload are rejected.
+
 #### `[models.reply_judge_secondary]` Secondary Reply-Judge Model
 
-- Optional model override for the secondary judge in dual reply judging; set a different model to enable heterogeneous dual judging.
+- Optional model override for the secondary judge (used when `[[models.reply_judge.reviewers]]` is not configured); set a different model to enable heterogeneous judging. Supports full `ChatModelConfig`-level parameters (including `request_params`) and `[models.reply_judge_secondary.pool]` model pools.
 - Fallback chain: falls back to `[models.reply_judge]` (which itself falls back to `[models.agent]`) when the section is absent and no `REPLY_JUDGE_SECONDARY_MODEL_*` environment override is set.
 - When overridden, unspecified fields inherit from `[models.reply_judge]` (`request_params` merges), **except** `use_proxy`, which defaults to `false`.
 - Environment variable prefix: `REPLY_JUDGE_SECONDARY_MODEL_*` (all 21 common generation-model fields).
 
 #### `[models.silent_memory]` Silent Memory Extraction Model
 
-- Optional model override for background silent memory extraction triggered when dual reply judging skips replying.
+- Optional model override for background silent memory extraction triggered via the dedicated `__silent_memory__` queue when reply judging reaches the silence threshold. Supports full `ChatModelConfig`-level parameters (including `request_params`) and `[models.silent_memory.pool]` model pools.
 - Fallback chain: falls back to `[models.agent]` when the section is absent and no `SILENT_MEMORY_MODEL_*` environment override is set.
 - When overridden, unspecified fields inherit from `[models.agent]` (`request_params` merges), **except** `use_proxy`, which defaults to `false`.
+- When `[reply_judge].silent_memory_queue_interval_seconds` is unset, the `__silent_memory__` queue falls back to `models.silent_memory.queue_interval_seconds`.
 - Environment variable prefix: `SILENT_MEMORY_MODEL_*` (all 21 common generation-model fields).
 
 #### `[models.message_polish]` Outbound Message Persona-Polish Model
 
-- Optional model override for outbound message persona polishing (used with `[message_polish]`).
-- Fallback chain: falls back to `[models.chat]` **without model pool** (converted via `chat_to_agent_model_config`) when the section is absent and no `MESSAGE_POLISH_MODEL_*` environment override is set.
+- Optional model override for outbound message persona polishing (used with `[message_polish]` via the dedicated `__message_polish__` queue). Supports full `ChatModelConfig`-level parameters (including `request_params`) and `[models.message_polish.pool]` model pools.
+- Fallback chain: falls back to `[models.chat]` (converted via `chat_to_agent_model_config`) when the section is absent and no `MESSAGE_POLISH_MODEL_*` environment override is set.
 - When overridden, unspecified fields inherit from `[models.chat]` (`request_params` merges), **except** `use_proxy`, which defaults to `false`.
+- When `[message_polish].queue_interval_seconds` is unset, the `__message_polish__` queue falls back to `models.message_polish.queue_interval_seconds`.
 - Environment variable prefix: `MESSAGE_POLISH_MODEL_*` (all 21 common generation-model fields).
 
 ### 4.4.8 `[models.grok]` Grok Search Model
@@ -511,10 +523,12 @@ Notes:
 ### 4.4.9 Model Pools
 
 Related sections:
-- `[models.chat.pool]`
-- `[models.agent.pool]`
-- `[[models.chat.pool.models]]`
-- `[[models.agent.pool.models]]`
+- `[models.chat.pool]` / `[[models.chat.pool.models]]`
+- `[models.agent.pool]` / `[[models.agent.pool.models]]`
+- `[models.reply_judge.pool]` / `[[models.reply_judge.pool.models]]` (and `pool` inside `[[models.reply_judge.reviewers]]`)
+- `[models.reply_judge_secondary.pool]` / `[[models.reply_judge_secondary.pool.models]]`
+- `[models.silent_memory.pool]` / `[[models.silent_memory.pool.models]]`
+- `[models.message_polish.pool]` / `[[models.message_polish.pool.models]]`
 
 Fields:
 
@@ -535,7 +549,7 @@ Supported fields per `models` entry:
 - `queue_interval_seconds<=0` enables event-driven immediate dispatch; `>0` scans at intervals.
 
 `request_params` inheritance rules:
-- `request_params` in `[[models.chat.pool.models]]` and `[[models.agent.pool.models]]` are shallow-merged by top-level keys with the primary model.
+- `request_params` in `[[models.<key>.pool.models]]` are shallow-merged by top-level keys with the primary model.
 - Same-named keys are overridden by the pool entry; nested objects are replaced whole without deep merging.
 
 Activation conditions (all must be satisfied to enable a pool):
@@ -798,20 +812,26 @@ Per-task `enabled=false` differs from the master switch: it immediately removes 
 
 ---
 
-### 4.10.4 `[reply_judge]` Dual Reply Judging & Silent Memory Extraction
+### 4.10.4 `[reply_judge]` Batched N-Reviewer Reply Judging & Silent Memory Extraction
 
-| Field | Default | Minimum | Description | Environment Variable |
+| Field | Default | Minimum / Range | Description | Environment Variable |
 |---|---:|---:|---|---|
-| `enabled` | `false` | — | Shared master switch for both dual reply judging and silent memory extraction | `REPLY_JUDGE_ENABLED` |
+| `enabled` | `false` | — | Shared master switch for both reply judging and silent memory extraction | `REPLY_JUDGE_ENABLED` |
+| `reviewer_count` | `2` | `1` | Total number of reviewers executed concurrently per `__reply_judge__` batch | `REPLY_JUDGE_REVIEWER_COUNT` |
+| `silence_pass_percent` | `100.0` | `(0, 100]` | Percentage of **valid** votes required to suppress a reply (failed votes are excluded; all-fail fails open) | `REPLY_JUDGE_SILENCE_PASS_PERCENT` |
+| `queue_interval_seconds` | `1.0` | — | Batch-dispatch interval (seconds) for the dedicated `__reply_judge__` queue (`<=0` dispatches immediately on arrival; the N reviewers inside a batch run concurrently) | `REPLY_JUDGE_QUEUE_INTERVAL` |
 | `timeout_seconds` | `30.0` | `1.0` | Timeout in seconds for each reply-judge call | `REPLY_JUDGE_TIMEOUT_SECONDS` |
 | `max_tool_iterations` | `2` | `0` | Maximum read-only tool-calling iterations for reply judging | `REPLY_JUDGE_MAX_TOOL_ITERATIONS` |
 | `recent_messages_limit` | `12` | `0` | Maximum number of recent messages included in `<history_archive readonly="true">` for judging | `REPLY_JUDGE_RECENT_MESSAGES_LIMIT` |
+| `silent_memory_queue_interval_seconds` | `1.0` | — | Dispatch interval (seconds) for the dedicated `__silent_memory__` queue (falls back to `[models.silent_memory].queue_interval_seconds` when unset) | `REPLY_JUDGE_SILENT_MEMORY_QUEUE_INTERVAL` |
 | `silent_memory_timeout_seconds` | `45.0` | `1.0` | Timeout in seconds for silent memory extraction | `REPLY_JUDGE_SILENT_MEMORY_TIMEOUT_SECONDS` |
 | `silent_memory_max_tool_iterations` | `3` | `0` | Maximum read-only tool-calling iterations for silent memory extraction | `REPLY_JUDGE_SILENT_MEMORY_MAX_TOOL_ITERATIONS` |
 
 - **Trigger scope**: Applies only to ordinary group messages (after security checks and `MessageBatcher`, before the main `ai.ask()` call). Explicitly skips `@bot` mentions, pokes, private chats, and WebChat.
-- **Fail-Open policy**: If a judge request times out, errors, or fails to produce a valid decision, the message proceeds to the main AI reply flow rather than being silently dropped.
-- **Silent memory extraction**: Uses the same `enabled` switch; when dual judging decides not to reply, silent memory runs asynchronously in the background using `[models.silent_memory]` and `res/prompts/silent_memory.xml`.
+- **Dedicated batched queue (`__reply_judge__`)**: Requests are dispatched through the isolated `__reply_judge__` queue at `queue_interval_seconds` batch cadence. Within each dispatched batch, all `reviewer_count` reviewers execute concurrently (using `[[models.reply_judge.reviewers]]` when configured, or falling back to `[models.reply_judge]` / `[models.reply_judge_secondary]`).
+- **Valid-vote silence arbitration & Fail-Open**: Failed, timed-out, or invalid reviewer votes are excluded before computing the share of "no reply" votes. The reply is suppressed only when the valid-vote silence percentage is `>= silence_pass_percent`. If **all** reviewers fail (zero valid votes), the pipeline fails open and proceeds to the main AI reply flow.
+- **`count` sum validation**: When any `[[models.reply_judge.reviewers]]` entry specifies `count`, the sum across all entries (entries without `count` count as `1`) must strictly equal `reviewer_count`, or configuration loading and hot reload are rejected.
+- **Silent memory extraction (`__silent_memory__`)**: Uses the same `enabled` switch; when the silence threshold is met, silent memory runs asynchronously through the isolated `__silent_memory__` queue (paced by `silent_memory_queue_interval_seconds`, falling back to `[models.silent_memory].queue_interval_seconds`) using `[models.silent_memory]` and `res/prompts/silent_memory.xml`.
 - **Shared runtime & read-only tools**: Both agents share `src/Undefined/services/standalone_agent_runtime.py` (`READONLY_JUDGE_TOOL_NAMES` and `READONLY_SILENT_MEMORY_TOOL_NAMES`, 9 read-only tools across `cognitive.*`, `memory.list`, `messages.*`, and `group.*`).
 - **Hot reload**: All `[reply_judge]` fields hot-apply without restarting (via `apply_runtime_config`).
 
@@ -822,10 +842,12 @@ Per-task `enabled=false` differs from the master switch: it immediately removes 
 | Field | Default | Minimum | Description | Environment Variable |
 |---|---:|---:|---|---|
 | `enabled` | `false` | — | Independent master switch for outbound message persona polishing | `MESSAGE_POLISH_ENABLED` |
+| `queue_interval_seconds` | `1.0` | — | Dispatch interval (seconds) for the dedicated `__message_polish__` queue (falls back to `[models.message_polish].queue_interval_seconds` when unset) | `MESSAGE_POLISH_QUEUE_INTERVAL` |
 | `timeout_seconds` | `30.0` | `1.0` | Timeout in seconds for each polish call | `MESSAGE_POLISH_TIMEOUT_SECONDS` |
 | `max_tool_iterations` | `2` | `0` | Maximum read-only tool-calling iterations for message polishing | `MESSAGE_POLISH_MAX_TOOL_ITERATIONS` |
 | `recent_messages_limit` | `8` | `0` | Maximum number of recent messages included in `<history_archive readonly="true">` for polishing | `MESSAGE_POLISH_RECENT_MESSAGES_LIMIT` |
 
+- **Dedicated queue (`__message_polish__`)**: Polishing requests run through the isolated `__message_polish__` queue paced by `queue_interval_seconds` (falling back to `[models.message_polish].queue_interval_seconds` when unset).
 - **Coverage**: Applies to all AI-generated outbound messages (`send_message`, `send_private_message`, `ask_loop` fallback, and final plain-text outputs). Does **not** touch slash commands, keyword replies, repeats, or auto-extraction pipelines.
 - **Anchor protection**: Code blocks, inline code, links, CQ codes, and attachment tags are replaced with protected placeholders (`⟦U_KEEP_*⟧`) during polishing and verified verbatim before sending, preventing factual or structural corruption.
 - **Shared runtime & read-only tools**: Shares `src/Undefined/services/standalone_agent_runtime.py` (`READONLY_POLISH_TOOL_NAMES`, 3 read-only tools: `memory.list`, `group.get_member_info`, and `messages.get_recent_messages`).
@@ -1948,6 +1970,7 @@ See `src/Undefined/config/env_registry.py` for the full registry.
 |-----------|----------|
 | `message_polish.enabled` | `MESSAGE_POLISH_ENABLED` |
 | `message_polish.max_tool_iterations` | `MESSAGE_POLISH_MAX_TOOL_ITERATIONS` |
+| `message_polish.queue_interval_seconds` | `MESSAGE_POLISH_QUEUE_INTERVAL` |
 | `message_polish.recent_messages_limit` | `MESSAGE_POLISH_RECENT_MESSAGES_LIMIT` |
 | `message_polish.timeout_seconds` | `MESSAGE_POLISH_TIMEOUT_SECONDS` |
 
@@ -2061,8 +2084,12 @@ See `src/Undefined/config/env_registry.py` for the full registry.
 |-----------|----------|
 | `reply_judge.enabled` | `REPLY_JUDGE_ENABLED` |
 | `reply_judge.max_tool_iterations` | `REPLY_JUDGE_MAX_TOOL_ITERATIONS` |
+| `reply_judge.queue_interval_seconds` | `REPLY_JUDGE_QUEUE_INTERVAL` |
 | `reply_judge.recent_messages_limit` | `REPLY_JUDGE_RECENT_MESSAGES_LIMIT` |
+| `reply_judge.reviewer_count` | `REPLY_JUDGE_REVIEWER_COUNT` |
+| `reply_judge.silence_pass_percent` | `REPLY_JUDGE_SILENCE_PASS_PERCENT` |
 | `reply_judge.silent_memory_max_tool_iterations` | `REPLY_JUDGE_SILENT_MEMORY_MAX_TOOL_ITERATIONS` |
+| `reply_judge.silent_memory_queue_interval_seconds` | `REPLY_JUDGE_SILENT_MEMORY_QUEUE_INTERVAL` |
 | `reply_judge.silent_memory_timeout_seconds` | `REPLY_JUDGE_SILENT_MEMORY_TIMEOUT_SECONDS` |
 | `reply_judge.timeout_seconds` | `REPLY_JUDGE_TIMEOUT_SECONDS` |
 

@@ -9,6 +9,12 @@ from typing import Any
 
 import pytest
 
+from Undefined.config.models import (
+    AgentModelConfig,
+    ChatModelConfig,
+    ModelPool,
+    ModelPoolEntry,
+)
 from Undefined.services.standalone_agent_runtime import (
     READONLY_JUDGE_TOOL_NAMES,
     build_history_archive_block,
@@ -17,6 +23,7 @@ from Undefined.services.standalone_agent_runtime import (
     extract_current_batch_xml,
     normalize_project_name_spelling,
     prepare_structured_tool_model_config,
+    resolve_standalone_model_config,
     run_standalone_tool_loop,
 )
 
@@ -224,11 +231,110 @@ def test_collect_readonly_tools_filters_write_tools() -> None:
 
 
 def test_prepare_structured_tool_model_config_for_responses() -> None:
-    cfg = _DummyModelConfig(api_mode="openai.responses", thinking_enabled=True)
+    cfg = _DummyModelConfig(
+        api_mode="openai.responses",
+        thinking_enabled=True,
+        thinking_budget_tokens=2048,
+        thinking_include_budget=True,
+        reasoning_enabled=True,
+        reasoning_effort="high",
+    )
     patched = prepare_structured_tool_model_config(cfg)
     assert patched.responses_tool_choice_compat is True
-    assert patched.thinking_enabled is False
+    assert patched.thinking_enabled is True
+    assert patched.thinking_budget_tokens == 2048
+    assert patched.thinking_include_budget is True
+    assert patched.reasoning_enabled is True
+    assert patched.reasoning_effort == "high"
     assert cfg.responses_tool_choice_compat is False
+
+
+def test_resolve_standalone_model_config_respects_global_flag_and_strategies() -> None:
+    entry_a = ModelPoolEntry(
+        api_url="https://a.example/v1",
+        api_key="key-a",
+        model_name="pool-a",
+        max_tokens=8192,
+        thinking_enabled=True,
+        reasoning_enabled=True,
+        reasoning_effort="high",
+    )
+    entry_b = ModelPoolEntry(
+        api_url="https://b.example/v1",
+        api_key="key-b",
+        model_name="pool-b",
+        max_tokens=0,
+        thinking_enabled=False,
+        reasoning_enabled=False,
+        reasoning_effort="low",
+    )
+    rr_pool = ModelPool(enabled=True, strategy="round_robin", models=[entry_a, entry_b])
+    primary = AgentModelConfig(
+        api_url="https://main.example/v1",
+        api_key="main-key",
+        model_name="main-model",
+        max_tokens=4096,
+        pool=rr_pool,
+    )
+
+    assert resolve_standalone_model_config(None, global_pool_enabled=True) is None
+    assert (
+        resolve_standalone_model_config(primary, global_pool_enabled=False) is primary
+    )
+
+    disabled_pool_cfg = AgentModelConfig(
+        api_url="https://main.example/v1",
+        api_key="main-key",
+        model_name="main-model",
+        pool=ModelPool(
+            enabled=False, strategy="round_robin", models=[entry_a, entry_b]
+        ),
+    )
+    assert (
+        resolve_standalone_model_config(disabled_pool_cfg, global_pool_enabled=True)
+        is disabled_pool_cfg
+    )
+
+    default_pool_cfg = AgentModelConfig(
+        api_url="https://main.example/v1",
+        api_key="main-key",
+        model_name="main-model",
+        pool=ModelPool(enabled=True, strategy="default", models=[entry_a, entry_b]),
+    )
+    assert (
+        resolve_standalone_model_config(default_pool_cfg, global_pool_enabled=True)
+        is default_pool_cfg
+    )
+
+    picked_1 = resolve_standalone_model_config(primary, global_pool_enabled=True)
+    picked_2 = resolve_standalone_model_config(primary, global_pool_enabled=True)
+    picked_3 = resolve_standalone_model_config(primary, global_pool_enabled=True)
+    assert isinstance(picked_1, AgentModelConfig)
+    assert isinstance(picked_2, AgentModelConfig)
+    assert isinstance(picked_3, AgentModelConfig)
+    assert [picked_1.model_name, picked_2.model_name, picked_3.model_name] == [
+        "pool-a",
+        "pool-b",
+        "pool-a",
+    ]
+    assert picked_1.max_tokens == 8192
+    assert picked_1.thinking_enabled is True
+    assert picked_1.reasoning_enabled is True
+    assert picked_1.reasoning_effort == "high"
+    assert picked_2.max_tokens == 0
+
+    chat_primary = ChatModelConfig(
+        api_url="https://main.example/v1",
+        api_key="main-key",
+        model_name="main-chat",
+        max_tokens=4096,
+        pool=ModelPool(enabled=True, strategy="random", models=[entry_a, entry_b]),
+    )
+    chat_picked = resolve_standalone_model_config(
+        chat_primary, global_pool_enabled=True
+    )
+    assert isinstance(chat_picked, ChatModelConfig)
+    assert chat_picked.model_name in {"pool-a", "pool-b"}
 
 
 @pytest.mark.asyncio
@@ -449,6 +555,145 @@ async def test_run_standalone_tool_loop_prefers_queued_llm_call() -> None:
     assert call["skip_prefetch_tools"] is True
     assert call["tools"] == [submit_tool]
     assert call["transport_state"] is None
+    assert "queue_key" not in call
+
+
+@pytest.mark.asyncio
+async def test_run_standalone_tool_loop_passes_queue_key_only_when_set() -> None:
+    submit_tool = _make_schema("submit_judge")
+    received_with_key: list[dict[str, Any]] = []
+    received_without_key: list[str | None] = []
+
+    async def _queued_with_key(**kwargs: Any) -> dict[str, Any]:
+        received_with_key.append(kwargs)
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": "call_q",
+                                "type": "function",
+                                "function": {
+                                    "name": "submit_judge",
+                                    "arguments": '{"ok": true}',
+                                },
+                            }
+                        ],
+                    }
+                }
+            ]
+        }
+
+    async def _queued_strict_sig(
+        *,
+        model_config: Any,
+        messages: Any,
+        tools: Any,
+        tool_choice: Any,
+        call_type: str,
+        max_tokens: int,
+        transport_state: Any,
+        queue_lane: str | None,
+        skip_prefetch_tools: bool,
+    ) -> dict[str, Any]:
+        _ = (
+            model_config,
+            messages,
+            tools,
+            tool_choice,
+            max_tokens,
+            transport_state,
+            skip_prefetch_tools,
+        )
+        received_without_key.append(f"{call_type}:{queue_lane}")
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": "call_q",
+                                "type": "function",
+                                "function": {
+                                    "name": "submit_judge",
+                                    "arguments": '{"ok": true}',
+                                },
+                            }
+                        ],
+                    }
+                }
+            ]
+        }
+
+    await run_standalone_tool_loop(
+        requester=_ScriptedRequester([]),
+        model_config=_DummyModelConfig(),
+        messages=[{"role": "user", "content": "check"}],
+        call_type="reply_judge",
+        max_tokens=256,
+        max_retries=0,
+        timeout_seconds=10.0,
+        max_tool_iterations=0,
+        readonly_tools=[],
+        tool_manager=None,
+        tool_context={},
+        submit_tool=submit_tool,
+        submit_tool_name="submit_judge",
+        queued_llm_call=_queued_with_key,
+        queue_lane="background",
+        queue_key="__reply_judge__",
+    )
+    assert received_with_key[0]["queue_key"] == "__reply_judge__"
+
+    await run_standalone_tool_loop(
+        requester=_ScriptedRequester([]),
+        model_config=_DummyModelConfig(),
+        messages=[{"role": "user", "content": "check"}],
+        call_type="reply_judge",
+        max_tokens=256,
+        max_retries=0,
+        timeout_seconds=10.0,
+        max_tool_iterations=0,
+        readonly_tools=[],
+        tool_manager=None,
+        tool_context={},
+        submit_tool=submit_tool,
+        submit_tool_name="submit_judge",
+        queued_llm_call=_queued_strict_sig,
+        queue_lane="background",
+    )
+    assert received_without_key == ["reply_judge:background"]
+
+
+@pytest.mark.asyncio
+async def test_run_standalone_tool_loop_does_not_inject_disabled_thinking_kwarg() -> (
+    None
+):
+    requester = _ScriptedRequester(
+        [{"choices": [{"message": {"role": "assistant", "content": "ok"}}]}]
+    )
+    _, text = await run_standalone_tool_loop(
+        requester=requester,
+        model_config=_DummyModelConfig(
+            api_mode="openai.chat_completions", thinking_enabled=False
+        ),
+        messages=[{"role": "user", "content": "hi"}],
+        call_type="message_polish",
+        max_tokens=256,
+        max_retries=0,
+        timeout_seconds=10.0,
+        max_tool_iterations=0,
+        readonly_tools=[],
+        tool_manager=None,
+        tool_context={},
+    )
+    assert text == "ok"
+    assert "thinking" not in requester.calls[0]
 
 
 def test_extract_current_batch_xml_preserves_footer_like_text_inside_content() -> None:

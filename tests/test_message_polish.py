@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from Undefined.config.models import AgentModelConfig, ModelPool, ModelPoolEntry
 from Undefined.services.message_polish import (
     MessagePolishService,
     has_polishable_prose,
@@ -23,24 +24,31 @@ def _make_config(
     timeout_seconds: float = 10.0,
     max_tool_iterations: int = 2,
     recent_messages_limit: int = 8,
-    max_tokens: int = 2048,
+    max_tokens: Any = 2048,
+    model_pool_enabled: bool = False,
+    message_polish_model: Any = None,
 ) -> Any:
     return SimpleNamespace(
         bot_qq=123456,
         ai_request_max_retries=0,
+        model_pool_enabled=model_pool_enabled,
         message_polish=SimpleNamespace(
             enabled=enabled,
             timeout_seconds=timeout_seconds,
             max_tool_iterations=max_tool_iterations,
             recent_messages_limit=recent_messages_limit,
         ),
-        message_polish_model=SimpleNamespace(
-            model_name="polish-model",
-            api_url="https://api.example.com/v1",
-            api_key="sk-test",
-            max_tokens=max_tokens,
-            api_mode="chat_completions",
-            thinking_enabled=False,
+        message_polish_model=(
+            message_polish_model
+            if message_polish_model is not None
+            else SimpleNamespace(
+                model_name="polish-model",
+                api_url="https://api.example.com/v1",
+                api_key="sk-test",
+                max_tokens=max_tokens,
+                api_mode="chat_completions",
+                thinking_enabled=False,
+            )
         ),
         chat_model=None,
         message_polish_enabled=lambda: enabled,
@@ -431,6 +439,7 @@ async def test_polish_routes_through_queued_llm_call() -> None:
     assert queued_calls[0]["call_type"] == "message_polish"
     assert queued_calls[0]["skip_prefetch_tools"] is True
     assert queued_calls[0]["queue_lane"] is None
+    assert queued_calls[0]["queue_key"] == "__message_polish__"
 
 
 def test_protect_url_stops_before_adjacent_inline_code_placeholder() -> None:
@@ -635,3 +644,106 @@ async def test_polish_does_not_inject_shared_end_summaries() -> None:
     joined = "\n".join(str(m.get("content") or "") for m in captured_messages)
     assert "来自其他群的机密摘要内容" not in joined
     assert "【短期行动记录" not in joined
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("configured_max_tokens", "expected_max_tokens"),
+    [
+        (0, 0),
+        (-1, -1),
+        (8192, 8192),
+        (True, 4096),
+        ("invalid", 4096),
+        (None, 4096),
+    ],
+)
+async def test_polish_passes_max_tokens_without_hard_clamping(
+    configured_max_tokens: Any,
+    expected_max_tokens: int,
+) -> None:
+    queued_calls: list[dict[str, Any]] = []
+
+    async def _fake_queued_call(**kwargs: Any) -> dict[str, Any]:
+        queued_calls.append(kwargs)
+        return _make_response("已润色")
+
+    service = MessagePolishService(
+        lambda: _make_config(max_tokens=configured_max_tokens),
+        SimpleNamespace(request=AsyncMock()),
+        queued_llm_call=_fake_queued_call,
+    )
+
+    result = await service.polish(
+        "您好，已完成。",
+        context={"request_type": "group", "group_id": 10001},
+    )
+
+    assert result == "已润色"
+    assert len(queued_calls) == 1
+    assert queued_calls[0]["queue_key"] == "__message_polish__"
+    assert queued_calls[0]["max_tokens"] == expected_max_tokens
+
+
+@pytest.mark.asyncio
+async def test_polish_selects_model_from_enabled_pool() -> None:
+    primary = AgentModelConfig(
+        api_url="https://primary.example.com/v1",
+        api_key="sk-primary",
+        model_name="polish-primary",
+        max_tokens=2048,
+        pool=ModelPool(
+            enabled=True,
+            strategy="round_robin",
+            models=[
+                ModelPoolEntry(
+                    api_url="https://pool-a.example.com/v1",
+                    api_key="sk-a",
+                    model_name="polish-pool-a",
+                    max_tokens=0,
+                ),
+                ModelPoolEntry(
+                    api_url="https://pool-b.example.com/v1",
+                    api_key="sk-b",
+                    model_name="polish-pool-b",
+                    max_tokens=8192,
+                ),
+            ],
+        ),
+    )
+    queued_calls: list[dict[str, Any]] = []
+
+    async def _fake_queued_call(**kwargs: Any) -> dict[str, Any]:
+        queued_calls.append(kwargs)
+        return _make_response("已润色")
+
+    service = MessagePolishService(
+        lambda: _make_config(
+            model_pool_enabled=True,
+            message_polish_model=primary,
+        ),
+        SimpleNamespace(request=AsyncMock()),
+        queued_llm_call=_fake_queued_call,
+    )
+
+    res1 = await service.polish(
+        "第一条消息。",
+        context={"request_type": "group", "group_id": 10001},
+    )
+    res2 = await service.polish(
+        "第二条消息。",
+        context={"request_type": "group", "group_id": 10001},
+    )
+
+    assert res1 == "已润色"
+    assert res2 == "已润色"
+    assert len(queued_calls) == 2
+    selected = [
+        (call["model_config"].model_name, call["max_tokens"]) for call in queued_calls
+    ]
+    assert {name for name, _ in selected} == {"polish-pool-a", "polish-pool-b"}
+    for name, tokens in selected:
+        if name == "polish-pool-a":
+            assert tokens == 0
+        else:
+            assert tokens == 8192

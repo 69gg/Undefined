@@ -20,6 +20,7 @@ from ..parsers import (
     _parse_message_polish_model_config,
     _parse_naga_model_config,
     _parse_reply_judge_model_config,
+    _parse_reply_judge_reviewers,
     _parse_reply_judge_secondary_model_config,
     _parse_security_model_config,
     _parse_silent_memory_model_config,
@@ -55,6 +56,7 @@ def load_models(
     reply_judge_secondary_model = _parse_reply_judge_secondary_model_config(
         data, reply_judge_model
     )
+    reply_judge_reviewers = _parse_reply_judge_reviewers(data, reply_judge_model)
     silent_memory_model = _parse_silent_memory_model_config(data, agent_model)
     message_polish_model = _parse_message_polish_model_config(data, chat_model)
     grok_model = _parse_grok_model_config(data)
@@ -75,6 +77,7 @@ def load_models(
         "summary_model_configured": summary_model_configured,
         "reply_judge_model": reply_judge_model,
         "reply_judge_secondary_model": reply_judge_secondary_model,
+        "reply_judge_reviewers": reply_judge_reviewers,
         "silent_memory_model": silent_memory_model,
         "message_polish_model": message_polish_model,
         "grok_model": grok_model,

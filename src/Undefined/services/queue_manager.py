@@ -7,7 +7,7 @@ import logging
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Callable, Coroutine
+from typing import Any, Callable, Coroutine, Final
 
 from Undefined.config.models import DEFAULT_GROUP_LLM_QUEUE_MAX_PENDING
 
@@ -21,6 +21,10 @@ QUEUE_LANE_GROUP_MENTION = "group_mention"
 QUEUE_LANE_GROUP_NORMAL = "group_normal"
 QUEUE_LANE_BACKGROUND = "background"
 LLM_CALL_REQUEST_TYPES = frozenset({"queued_llm_call", "background_llm_call"})
+QUEUE_KEY_REPLY_JUDGE: Final[str] = "__reply_judge__"
+QUEUE_KEY_SILENT_MEMORY: Final[str] = "__silent_memory__"
+QUEUE_KEY_MESSAGE_POLISH: Final[str] = "__message_polish__"
+BUNDLE_REQUEST_TYPES: Final[frozenset[str]] = frozenset({"reply_judge_bundle"})
 
 STRICT_PRIORITY_QUEUE_LANES = (
     QUEUE_LANE_SUPERADMIN,
@@ -124,14 +128,15 @@ class ModelQueue:
         return sum(queue.retry_count() for queue in self.lane_queues().values())
 
     def trim_normal_queue(self) -> None:
-        """普通队列过长时只裁剪外围请求，保留所有 LLM 子请求和重试。"""
+        """普通队列过长时只裁剪外围请求，保留所有 LLM 子请求、评审打包作业和重试。"""
         queue_size = self.group_normal_queue.qsize()
         if queue_size > 10:
             requests = self.group_normal_queue.drain()
+            preserved_request_types = LLM_CALL_REQUEST_TYPES | BUNDLE_REQUEST_TYPES
             outer_indices = [
                 index
                 for index, request in enumerate(requests)
-                if request.get("type") not in LLM_CALL_REQUEST_TYPES
+                if request.get("type") not in preserved_request_types
             ]
             discarded_indices = set(outer_indices[:-2])
             for index, request in enumerate(requests):
@@ -140,7 +145,7 @@ class ModelQueue:
             if not discarded_indices:
                 return
             logger.warning(
-                "[队列修剪][%s] 群聊普通队列长度=%s 超过阈值(10)，丢弃旧外围请求=%s，保留全部LLM子请求",
+                "[队列修剪][%s] 群聊普通队列长度=%s 超过阈值(10)，丢弃旧外围请求=%s，保留全部LLM子请求和评审作业包",
                 self.model_name,
                 queue_size,
                 len(discarded_indices),
@@ -595,6 +600,22 @@ class QueueManager:
             lane=lane,
             display_name="LLM 子请求" + ("重试" if insert_second else ""),
             insert_second=insert_second,
+        )
+
+    async def add_reply_judge_bundle_request(
+        self,
+        request: dict[str, Any],
+        *,
+        lane: str,
+        queue_key: str = QUEUE_KEY_REPLY_JUDGE,
+    ) -> QueueEnqueueReceipt:
+        """添加整包并发的回复评审作业请求到独立队列。"""
+        request["type"] = "reply_judge_bundle"
+        return await self._enqueue_lane_request(
+            request,
+            model_name=queue_key,
+            lane=lane,
+            display_name="回复评审打包作业",
         )
 
     async def _process_model_loop(self, model_name: str) -> None:

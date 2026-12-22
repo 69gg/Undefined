@@ -21,7 +21,10 @@ from .naga import _parse_naga_model_config
 from .pool import _parse_model_pool
 from .reply_judge import (
     _parse_reply_judge_model_config,
+    _parse_reply_judge_reviewers,
     _parse_reply_judge_secondary_model_config,
+    resolve_reply_judge_reviewer_slots,
+    validate_reply_judge_config,
 )
 from .security import _parse_security_model_config
 from .silent_memory import _parse_silent_memory_model_config
@@ -44,6 +47,7 @@ __all__ = [
     "_parse_model_pool",
     "_parse_naga_model_config",
     "_parse_reply_judge_model_config",
+    "_parse_reply_judge_reviewers",
     "_parse_reply_judge_secondary_model_config",
     "_parse_rerank_model_config",
     "_parse_security_model_config",
@@ -51,4 +55,6 @@ __all__ = [
     "_parse_summary_model_config",
     "_parse_vision_model_config",
     "_verify_required_fields",
+    "resolve_reply_judge_reviewer_slots",
+    "validate_reply_judge_config",
 ]

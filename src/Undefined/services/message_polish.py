@@ -10,12 +10,14 @@ import logging
 import re
 from typing import Any, Final
 
+from Undefined.services.queue_manager import QUEUE_KEY_MESSAGE_POLISH
 from Undefined.services.standalone_agent_runtime import (
     READONLY_POLISH_TOOL_NAMES,
     build_standalone_context_messages,
     collect_readonly_tools,
     extract_current_batch_xml,
     normalize_project_name_spelling,
+    resolve_standalone_model_config,
     run_standalone_tool_loop,
 )
 from Undefined.utils.resources import read_text_resource
@@ -204,6 +206,16 @@ def infer_polish_channel(
     return default
 
 
+def _resolve_max_tokens(model_config: Any) -> int:
+    raw = getattr(model_config, "max_tokens", 4096)
+    if isinstance(raw, bool):
+        return 4096
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return 4096
+
+
 def _build_polish_user_content(
     *,
     current_batch_xml: str,
@@ -342,14 +354,17 @@ class MessagePolishService:
             if model_config is None:
                 logger.warning("[消息润色] 未找到可用模型配置，回退原文")
                 return draft
+            model_config = resolve_standalone_model_config(
+                model_config,
+                global_pool_enabled=bool(
+                    getattr(cfg_root, "model_pool_enabled", False)
+                ),
+            )
 
             max_retries = max(
                 0, int(getattr(cfg_root, "ai_request_max_retries", 0) or 0)
             )
-            max_tokens = max(
-                256,
-                min(int(getattr(model_config, "max_tokens", 2048) or 2048), 4096),
-            )
+            max_tokens = _resolve_max_tokens(model_config)
             bot_qq = int(getattr(cfg_root, "bot_qq", 0) or 0)
 
             current_batch_xml = self._resolve_current_batch_xml(ctx)
@@ -398,6 +413,7 @@ class MessagePolishService:
                 tool_context=tool_context,
                 submit_tool=None,
                 queued_llm_call=self._queued_llm_call,
+                queue_key=QUEUE_KEY_MESSAGE_POLISH,
             )
 
             polished_text = final_text.strip()

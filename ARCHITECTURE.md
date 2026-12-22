@@ -62,9 +62,9 @@ graph TB
         MessageBatcher["MessageBatcher<br/>Same-Sender Short-Window Batching<br/>• Bucketed by (scope, sender_id)<br/>• T1=window_seconds ends batch<br/>• T2=pre_send_seconds speculative pre-send<br/>• Poke / in-buffer @bot bypass<br/>• Leading @bot routes batch to mention lane<br/>[services/message_batcher/]"]
 
         subgraph StandaloneAgents["Standalone Agent Pipeline (services/)"]
-            ReplyJudge["ReplyJudge<br/>Concurrent Dual Reply Judge<br/>• Ordinary group messages only<br/>• Fail-Open on error<br/>[services/reply_judge.py]"]
-            SilentMemory["SilentMemory<br/>Background Memory Extraction<br/>• Triggered on judge skip<br/>• register_sink extension point<br/>[services/silent_memory.py]"]
-            MessagePolish["MessagePolish<br/>Outbound Persona Polishing<br/>• AI-generated outbound text<br/>• Placeholder anchor protection<br/>[services/message_polish.py]"]
+            ReplyJudge["ReplyJudge<br/>Batched N-Reviewer Reply Judge<br/>• Queue: __reply_judge__<br/>• N concurrent reviewers / batch<br/>• Valid-vote silence % (Fail-Open)<br/>[services/reply_judge.py]"]
+            SilentMemory["SilentMemory<br/>Background Memory Extraction<br/>• Queue: __silent_memory__<br/>• Triggered on silence verdict<br/>• register_sink extension point<br/>[services/silent_memory.py]"]
+            MessagePolish["MessagePolish<br/>Outbound Persona Polishing<br/>• Queue: __message_polish__<br/>• AI-generated outbound text<br/>• Placeholder anchor protection<br/>[services/message_polish.py]"]
             StandaloneRuntime["StandaloneAgentRuntime<br/>Shared XML Context &<br/>Read-Only Tool Loop<br/>[standalone_agent_runtime.py]"]
         end
 
@@ -260,13 +260,13 @@ graph TB
     MessageHandler -->|"3. Auto Reply"| AICoordinator
     AICoordinator -->|"3.1 Bucket & Wait"| MessageBatcher
     MessageBatcher -->|"3.2 Flush Batch"| AICoordinator
-    AICoordinator -->|"3.3 Ordinary Group Judge"| ReplyJudge
-    ReplyJudge -->|"Skip Reply"| SilentMemory
+    AICoordinator -->|"3.3 __reply_judge__ batched queue (N concurrent)"| ReplyJudge
+    ReplyJudge -->|"Silence % reached -> __silent_memory__ queue"| SilentMemory
     SilentMemory -->|"register_sink / enqueue_job"| CognitiveService
     ReplyJudge -->|"Uses"| StandaloneRuntime
     SilentMemory -->|"Uses"| StandaloneRuntime
     MessagePolish -->|"Uses"| StandaloneRuntime
-    AICoordinator -->|"3.4 Outbound Polish"| MessagePolish
+    AICoordinator -->|"3.4 __message_polish__ queue"| MessagePolish
     MessagePolish -->|"Send"| OneBotClient
     AICoordinator -->|"Create Context"| RequestContext
     AICoordinator -->|"Enqueue"| QueueManager
@@ -450,12 +450,15 @@ sequenceDiagram
             QM->>QM: Per-model paced dispatch loop
             QM->>AC: execute_reply()
 
-            %% Standalone dual reply judge & silent memory
+            %% Standalone N-reviewer reply judge & silent memory
             opt ReplyJudge enabled & ordinary group message
-                AC->>AI: Concurrent dual reply judge (standalone_agent_runtime)
+                AC->>QM: Enqueue batch into __reply_judge__ queue
+                QM->>AI: Dispatch batch (N reviewers run concurrently)
+                AI-->>AC: Valid-vote silence % verdict (all-fail Fail-Open)
             end
-            alt Both judge votes decline
-                AC-->>ST: SilentMemory extracts observations (async, register_sink)
+            alt Silence threshold met
+                AC->>QM: Enqueue async job into __silent_memory__ queue
+                QM-->>ST: SilentMemory extracts observations (register_sink)
                 Note over AC,ST: Early return; skips ask() and outbound delivery
             else Bypassed or reply allowed
                 %% AI invocation
@@ -497,7 +500,9 @@ sequenceDiagram
                 AC->>ST: Save summary
                 AC->>ST: end tool enqueues cognitive job (async)
                 opt MessagePolish enabled
-                    AC->>AI: Outbound persona polish (anchor-protected)
+                    AC->>QM: Enqueue polish task into __message_polish__ queue
+                    QM->>AI: Outbound persona polish (anchor-protected)
+                    AI-->>AC: Polished outbound text (fallback on error)
                 end
                 AC->>OH: Send message
                 OH->>OB: WebSocket API
@@ -885,9 +890,9 @@ Use pdfplumber...
 | Category | Key Options | Description |
 |---------|-----------|------|
 | **Core** | `core.bot_qq`, `core.superadmin_qq`, `onebot.ws_url` | Bot identity and connection |
-| **Models** | `models.chat` / `models.vision` / `models.agent` / `models.security` / `models.reply_judge*` / `models.silent_memory` / `models.message_polish` | Independent configuration per model role (including `queue_interval_seconds`) |
-| **Reply Judge & Silent Memory** | `reply_judge.enabled`, `reply_judge.*` | Concurrent dual reply judging before main `ai.ask()` on ordinary group messages and background silent memory extraction on skip (default off) |
-| **Message Polish** | `message_polish.enabled`, `message_polish.*` | Persona polishing for AI-generated outbound messages with placeholder protection (default off) |
+| **Models** | `models.chat` / `models.vision` / `models.agent` / `models.security` / `models.reply_judge*` / `models.silent_memory` / `models.message_polish` | Independent configuration per model role (including `queue_interval_seconds`, full `ChatModelConfig` options, and `[models.<key>.pool]` pools for standalone agents) |
+| **Reply Judge & Silent Memory** | `reply_judge.enabled`, `reply_judge.*` | Batched N-reviewer reply judging via `__reply_judge__` with valid-vote `silence_pass_percent` arbitration and background silent memory extraction via `__silent_memory__` (default off) |
+| **Message Polish** | `message_polish.enabled`, `message_polish.*` | Persona polishing for AI-generated outbound messages via `__message_polish__` with placeholder protection (default off) |
 | **Feature Toggles** | `skills.hot_reload`, `skills.intro_autogen_enabled`, `skills.tool_search_enabled` | Hot reload, auto intro generation, and on-demand tool projection for the main AI |
 | **Logging** | `logging.level`, `logging.file_path`, `logging.max_size_mb` | Logging system |
 | **MCP** | `mcp.config_path` | Path to MCP configuration file |
@@ -923,11 +928,11 @@ WeChat integration is managed independently by the main process and does not dep
 
 OneBot message-processing tasks are tracked across connections by the client. A network disconnect only terminates the receive loop and notifies pending API requests of connection failure, allowing reconnection without waiting for ongoing media downloads or other handler tasks; existing processing tasks continue running. Explicitly disconnecting, stopping, or canceling the connection task cancels and awaits those tasks to completion, and cancellations during connection setup or reconnect backoff perform the same cleanup so no background tasks are left behind.
 
-### Standalone Agent Pipeline (Dual Reply Judge, Silent Memory & Message Polish)
+### Standalone Agent Pipeline (Batched N-Reviewer Reply Judge, Silent Memory & Message Polish)
 
 - **Shared Runtime** (`src/Undefined/services/standalone_agent_runtime.py`): All 3 standalone agents reuse the main model's XML context layout—separating `<history_archive readonly="true">` from `<current_input_batch>` (plus optional read-only long-term memories, short-term summaries, and current time)—and run through a controlled multi-turn read-only query tool loop (`run_standalone_tool_loop`) with strict per-agent tool allowlists (`READONLY_JUDGE_TOOL_NAMES`, `READONLY_SILENT_MEMORY_TOOL_NAMES`, `READONLY_POLISH_TOOL_NAMES`).
-- **Pre-reply Dual Judging & Silent Memory**: After security checks and `MessageBatcher`, and before the main `ai.ask()` invocation, ordinary group messages (excluding `@bot`, pokes, private chats, and WebChat) can pass through concurrent dual reply judging (`[models.reply_judge]` + `[models.reply_judge_secondary]`, Fail-Open on error). When the judges skip replying, silent memory extraction runs asynchronously using `[models.silent_memory]` and exposes a `register_sink` extension point for downstream memory sinks.
-- **Outbound Persona Polish**: Before delivery, AI-generated outbound messages (`send_message`, `send_private_message`, `ask_loop` fallback and final plain-text outputs; excluding slash commands, keyword replies, repeats, and auto-extraction pipelines) can pass through `[models.message_polish]` with anchor/placeholder protection (`⟦U_KEEP_*⟧`) so facts, links, code blocks, and attachment tags remain intact.
+- **Dedicated Queues & Batched N-Reviewer Judging**: After security checks and `MessageBatcher`, and before the main `ai.ask()` invocation, ordinary group messages (excluding `@bot`, pokes, private chats, and WebChat) enter the dedicated `__reply_judge__` batched queue (paced by `[reply_judge].queue_interval_seconds`). Each dispatched batch executes `reviewer_count` reviewers concurrently (`[[models.reply_judge.reviewers]]` with inheritance from `[models.reply_judge]`, cycling, or explicit `count` whose sum must strictly equal `reviewer_count` when any entry sets it; otherwise falling back to `[models.reply_judge]` / `[models.reply_judge_secondary]`). Silence is decided by the valid-vote ratio of "no reply" votes reaching `[reply_judge].silence_pass_percent` (failed votes are excluded; if all reviewers fail, it fails open). When silenced, silent memory extraction runs asynchronously via the dedicated `__silent_memory__` queue (`[reply_judge].silent_memory_queue_interval_seconds`, falling back to `[models.silent_memory].queue_interval_seconds`) and exposes a `register_sink` extension point for downstream memory sinks.
+- **Outbound Persona Polish**: Before delivery, AI-generated outbound messages (`send_message`, `send_private_message`, `ask_loop` fallback and final plain-text outputs; excluding slash commands, keyword replies, repeats, and auto-extraction pipelines) pass through the dedicated `__message_polish__` queue (`[message_polish].queue_interval_seconds`, falling back to `[models.message_polish].queue_interval_seconds`) using `[models.message_polish]` with anchor/placeholder protection (`⟦U_KEEP_*⟧`) so facts, links, code blocks, and attachment tags remain intact. All standalone agent model sections (`reply_judge`, `reply_judge_secondary`, `silent_memory`, `message_polish`, and `reviewers` entries) support full `ChatModelConfig`-level parameters and `[models.<key>.pool]` model pools.
 
 ### "Station-Train" Queue Model
 

@@ -5,21 +5,24 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Collection
 from copy import copy
-from dataclasses import is_dataclass, replace
+from dataclasses import fields, is_dataclass, replace
 from datetime import datetime
 import logging
+import random
 import re
+import threading
 from typing import Any, Final, cast
 
 from Undefined.ai.llm.retry import request_with_http_retries
+from Undefined.ai.model_selector import ModelSelector
 from Undefined.ai.prompts.current_input import drop_current_input_batch_if_duplicated
 from Undefined.ai.transports import (
-    API_MODE_CHAT_COMPLETIONS,
     API_MODE_RESPONSES,
     copy_transport_message_metadata,
     get_api_mode,
 )
 from Undefined.attachments.segments import build_attachment_scope, scope_from_context
+from Undefined.config.models import AgentModelConfig, ChatModelConfig, ModelPoolEntry
 from Undefined.context import RequestContext
 from Undefined.utils.tool_calls import (
     extract_required_tool_call_arguments,
@@ -362,27 +365,85 @@ def collect_readonly_tools(
     return selected
 
 
+_STANDALONE_POOL_RR_LOCK = threading.Lock()
+_STANDALONE_POOL_RR_COUNTERS: dict[tuple[int, tuple[str, ...]], int] = {}
+
+
+def resolve_standalone_model_config(
+    model_config: Any,
+    *,
+    global_pool_enabled: bool = False,
+) -> Any:
+    """按模型池策略为独立智能体选择本轮生效的模型配置。
+
+    ``default`` 策略返回主配置（与 :class:`ModelSelector` 保持一致）。
+    """
+    if model_config is None or not global_pool_enabled:
+        return model_config
+    pool = getattr(model_config, "pool", None)
+    if pool is None or not getattr(pool, "enabled", False):
+        return model_config
+    raw_models = getattr(pool, "models", None)
+    if not raw_models:
+        return model_config
+    models = [
+        entry
+        for entry in raw_models
+        if entry is not None and str(getattr(entry, "model_name", "") or "").strip()
+    ]
+    if not models:
+        return model_config
+
+    strategy = str(getattr(pool, "strategy", "default") or "default").strip().lower()
+    if strategy == "default":
+        return model_config
+    if strategy == "random":
+        selected = random.choice(models)
+    elif strategy == "round_robin":
+        rr_key = (
+            id(pool),
+            tuple(str(getattr(entry, "model_name", "")) for entry in models),
+        )
+        with _STANDALONE_POOL_RR_LOCK:
+            idx = _STANDALONE_POOL_RR_COUNTERS.get(rr_key, 0)
+            selected = models[idx % len(models)]
+            _STANDALONE_POOL_RR_COUNTERS[rr_key] = idx + 1
+    else:
+        return model_config
+
+    if isinstance(selected, type(model_config)):
+        return selected
+    if isinstance(model_config, ChatModelConfig) and isinstance(
+        selected, ModelPoolEntry
+    ):
+        return ModelSelector._entry_to_chat_config(selected, model_config)
+    if isinstance(model_config, AgentModelConfig) and isinstance(
+        selected, ModelPoolEntry
+    ):
+        return ModelSelector._entry_to_agent_config(selected, model_config)
+    if is_dataclass(model_config) and not isinstance(model_config, type):
+        target_fields = {f.name for f in fields(model_config)}
+        overrides = {
+            name: getattr(selected, name)
+            for name in target_fields
+            if name != "pool" and hasattr(selected, name)
+        }
+        if overrides:
+            return replace(cast(Any, model_config), **overrides)
+    return selected
+
+
 def prepare_structured_tool_model_config(model_config: Any) -> Any:
-    """为需要强制 tool call 的 Responses API 模型开启兼容模式。"""
+    """为需要强制 tool call 的 Responses API 模型开启兼容模式（保留全部推理参数）。"""
     if get_api_mode(model_config) != API_MODE_RESPONSES:
         return model_config
-    if is_dataclass(model_config):
+    if is_dataclass(model_config) and not isinstance(model_config, type):
         return replace(
             cast(Any, model_config),
             responses_tool_choice_compat=True,
-            thinking_enabled=False,
-            thinking_budget_tokens=0,
-            thinking_include_budget=False,
-            reasoning_enabled=False,
-            reasoning_effort="low",
         )
     cloned = copy(model_config)
     setattr(cloned, "responses_tool_choice_compat", True)
-    setattr(cloned, "thinking_enabled", False)
-    setattr(cloned, "thinking_budget_tokens", 0)
-    setattr(cloned, "thinking_include_budget", False)
-    setattr(cloned, "reasoning_enabled", False)
-    setattr(cloned, "reasoning_effort", "low")
     return cloned
 
 
@@ -406,12 +467,8 @@ def _build_required_tool_choice(model_config: Any, tool_name: str) -> Any:
 
 
 def _resolve_request_kwargs(model_config: Any) -> dict[str, Any]:
-    kwargs: dict[str, Any] = {}
-    if get_api_mode(model_config) == API_MODE_CHAT_COMPLETIONS and not getattr(
-        model_config, "thinking_enabled", False
-    ):
-        kwargs["thinking"] = {"enabled": False, "budget_tokens": 0}
-    return kwargs
+    _ = model_config
+    return {}
 
 
 _HISTORY_SCOPED_TOOL_NAMES: Final[frozenset[str]] = frozenset(
@@ -839,6 +896,7 @@ async def run_standalone_tool_loop(
     submit_tool_name: str | None = None,
     queued_llm_call: Callable[..., Awaitable[dict[str, Any]]] | None = None,
     queue_lane: str | None = None,
+    queue_key: str | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
     """运行受控多轮只读工具循环。
 
@@ -884,17 +942,22 @@ async def run_standalone_tool_loop(
                 tool_choice = "auto"
 
             if callable(queued_llm_call):
-                result = await queued_llm_call(
-                    model_config=effective_config,
-                    messages=working_messages,
-                    tools=tools_to_send,
-                    tool_choice=tool_choice if tools_to_send is not None else "auto",
-                    call_type=call_type,
-                    max_tokens=max_tokens,
-                    transport_state=transport_state,
-                    queue_lane=queue_lane,
-                    skip_prefetch_tools=True,
-                )
+                queued_kwargs: dict[str, Any] = {
+                    "model_config": effective_config,
+                    "messages": working_messages,
+                    "tools": tools_to_send,
+                    "tool_choice": (
+                        tool_choice if tools_to_send is not None else "auto"
+                    ),
+                    "call_type": call_type,
+                    "max_tokens": max_tokens,
+                    "transport_state": transport_state,
+                    "queue_lane": queue_lane,
+                    "skip_prefetch_tools": True,
+                }
+                if queue_key is not None:
+                    queued_kwargs["queue_key"] = queue_key
+                result = await queued_llm_call(**queued_kwargs)
             else:
                 call_kwargs: dict[str, Any] = dict(request_kwargs)
                 if transport_state is not None:
@@ -1072,5 +1135,6 @@ __all__ = [
     "extract_current_batch_xml",
     "normalize_project_name_spelling",
     "prepare_structured_tool_model_config",
+    "resolve_standalone_model_config",
     "run_standalone_tool_loop",
 ]

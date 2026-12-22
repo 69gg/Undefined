@@ -18,6 +18,7 @@ from .parsers import (
     _parse_model_pool,
     _parse_naga_model_config,
     _parse_reply_judge_model_config,
+    _parse_reply_judge_reviewers,
     _parse_reply_judge_secondary_model_config,
     _parse_rerank_model_config,
     _parse_security_model_config,
@@ -25,6 +26,8 @@ from .parsers import (
     _parse_summary_model_config,
     _parse_vision_model_config,
     _verify_required_fields,
+    resolve_reply_judge_reviewer_slots,
+    validate_reply_judge_config,
 )
 
 __all__ = [
@@ -43,6 +46,7 @@ __all__ = [
     "_parse_model_pool",
     "_parse_naga_model_config",
     "_parse_reply_judge_model_config",
+    "_parse_reply_judge_reviewers",
     "_parse_reply_judge_secondary_model_config",
     "_parse_rerank_model_config",
     "_parse_security_model_config",
@@ -50,4 +54,6 @@ __all__ = [
     "_parse_summary_model_config",
     "_parse_vision_model_config",
     "_verify_required_fields",
+    "resolve_reply_judge_reviewer_slots",
+    "validate_reply_judge_config",
 ]

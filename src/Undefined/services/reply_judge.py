@@ -1,19 +1,23 @@
-"""群聊并发回复双评服务（Fail-Open 双模型一致否决制）。"""
+"""群聊并发回复评审团服务（N 评打包并发与有效票百分比仲裁）。"""
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from decimal import Decimal
 import logging
+import math
 import time
 from typing import Any, Final
 
+from Undefined.config.parsers import resolve_reply_judge_reviewer_slots
 from Undefined.services.standalone_agent_runtime import (
     READONLY_JUDGE_TOOL_NAMES,
     build_standalone_context_messages,
     collect_readonly_tools,
     normalize_project_name_spelling,
+    resolve_standalone_model_config,
     run_standalone_tool_loop,
 )
 from Undefined.utils.coerce import safe_int
@@ -27,9 +31,8 @@ _DEFAULT_TIMEOUT_SECONDS: Final[float] = 30.0
 _DEFAULT_MAX_TOOL_ITERATIONS: Final[int] = 2
 _DEFAULT_RECENT_MESSAGES_LIMIT: Final[int] = 12
 _DEFAULT_MAX_RETRIES: Final[int] = 2
-_MIN_MAX_TOKENS: Final[int] = 256
-_DEFAULT_MAX_TOKENS: Final[int] = 512
-_MAX_MAX_TOKENS: Final[int] = 2048
+_DEFAULT_MAX_TOKENS: Final[int] = 4096
+_DEFAULT_SILENCE_PASS_PERCENT: Final[float] = 100.0
 
 _REPLY_JUDGE_TOOL: Final[dict[str, Any]] = {
     "type": "function",
@@ -75,12 +78,19 @@ class JudgeVote:
 
 @dataclass(frozen=True)
 class DualJudgeResult:
-    """双评仲裁结果。"""
+    """回复评审团仲裁结果。"""
 
     should_reply: bool
-    votes: tuple[JudgeVote, JudgeVote]
+    votes: tuple[JudgeVote, ...]
     bypassed: bool = False
     bypass_reason: str = ""
+    valid_votes: int = 0
+    no_reply_votes: int = 0
+    silence_ratio_percent: float = 0.0
+    required_pass_percent: float = _DEFAULT_SILENCE_PASS_PERCENT
+
+
+ReplyJudgeResult = DualJudgeResult
 
 
 def _parse_strict_bool(value: Any) -> bool:
@@ -106,12 +116,68 @@ def _parse_confidence(value: Any) -> str:
 
 
 def _resolve_max_tokens(model_config: Any) -> int:
-    """为双评调用计算保守合理的 ``max_tokens``。"""
+    """直接透传评审模型的 ``max_tokens``（仅非整数/None/bool 时回退 4096）。"""
     raw = getattr(model_config, "max_tokens", _DEFAULT_MAX_TOKENS)
-    parsed = safe_int(raw, _DEFAULT_MAX_TOKENS)
-    if parsed <= 0:
-        parsed = _DEFAULT_MAX_TOKENS
-    return max(_MIN_MAX_TOKENS, min(parsed, _MAX_MAX_TOKENS))
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return _DEFAULT_MAX_TOKENS
+    return raw
+
+
+def _resolve_silence_pass_percent(value: Any) -> float:
+    if isinstance(value, bool) or value is None:
+        raise ValueError(
+            f"reply_judge.silence_pass_percent 必须在 (0, 100] 区间内，当前值: {value!r}"
+        )
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"reply_judge.silence_pass_percent 必须是数值，当前值: {value!r}"
+        ) from exc
+    if not math.isfinite(parsed) or parsed <= 0.0 or parsed > 100.0:
+        raise ValueError(
+            f"reply_judge.silence_pass_percent 必须在 (0, 100] 区间内，当前值: {parsed!r}"
+        )
+    return parsed
+
+
+def _build_setup_failure_votes(
+    reviewer_slots: list[tuple[str, Any]] | None,
+    raw_reviewer_count: Any,
+    *,
+    reason: str,
+    error: str,
+) -> tuple[JudgeVote, ...]:
+    if reviewer_slots:
+        labels = [label for label, _ in reviewer_slots]
+    else:
+        if (
+            isinstance(raw_reviewer_count, bool)
+            or not isinstance(raw_reviewer_count, int)
+            or raw_reviewer_count < 1
+        ):
+            count = 2
+        else:
+            count = raw_reviewer_count
+        if count == 1:
+            labels = ["primary"]
+        elif count == 2:
+            labels = ["primary", "secondary"]
+        else:
+            labels = [f"reviewer-{i}" for i in range(1, count + 1)]
+    return tuple(
+        JudgeVote(
+            reviewer=label,
+            model_name="unknown",
+            should_reply=True,
+            confidence="low",
+            reason=reason,
+            duration_seconds=0.0,
+            ok=False,
+            error=error,
+        )
+        for label in labels
+    )
 
 
 def _resolve_timeout_seconds(value: Any) -> float:
@@ -125,7 +191,7 @@ def _resolve_timeout_seconds(value: Any) -> float:
 
 
 class ReplyJudgeService:
-    """并发双评服务：两名独立评委同时判定，仅当双方成功且均判 False 时才静默。"""
+    """并发回复评审团服务：N 位评审员同时判定，按有效票静默占比阈值仲裁。"""
 
     def __init__(
         self,
@@ -136,6 +202,7 @@ class ReplyJudgeService:
         memory_storage: Any = None,
         end_summaries_getter: Callable[[], Any] | None = None,
         queued_llm_call: Callable[..., Awaitable[dict[str, Any]]] | None = None,
+        bundle_dispatcher: Callable[..., Awaitable[Any]] | None = None,
         prompt_path: str = "res/prompts/reply_judge.xml",
     ) -> None:
         self._config_getter = config_getter
@@ -144,6 +211,7 @@ class ReplyJudgeService:
         self._memory_storage = memory_storage
         self._end_summaries_getter = end_summaries_getter
         self._queued_llm_call = queued_llm_call
+        self._bundle_dispatcher = bundle_dispatcher
         self._prompt_path = prompt_path
         self._cached_prompt: str | None = None
 
@@ -163,15 +231,16 @@ class ReplyJudgeService:
         timeout_seconds: float,
         max_tool_iterations: int,
         max_retries: int,
+        queued_llm_call: Callable[..., Awaitable[dict[str, Any]]] | None = None,
     ) -> JudgeVote:
         started = time.monotonic()
         model_name = str(getattr(model_config, "model_name", "") or "unknown")
         if model_config is None or (
-            self._requester is None and not callable(self._queued_llm_call)
+            self._requester is None and not callable(queued_llm_call)
         ):
             error = "judge_model_or_requester_unavailable"
             logger.warning(
-                "[回复双评][%s] 模型或 requester 不可用，触发 Fail-Open",
+                "[回复评审][%s] 模型或 requester 不可用，标记为失败票",
                 reviewer,
             )
             return JudgeVote(
@@ -179,7 +248,7 @@ class ReplyJudgeService:
                 model_name=model_name,
                 should_reply=True,
                 confidence="low",
-                reason="评审模型或请求器不可用（Fail-Open）",
+                reason="评审模型或请求器不可用（失败票）",
                 duration_seconds=time.monotonic() - started,
                 ok=False,
                 error=error,
@@ -201,7 +270,7 @@ class ReplyJudgeService:
                 tool_context=dict(tool_context),
                 submit_tool=_REPLY_JUDGE_TOOL,
                 submit_tool_name=_SUBMIT_TOOL_NAME,
-                queued_llm_call=self._queued_llm_call,
+                queued_llm_call=queued_llm_call,
             )
             if not isinstance(submitted, dict):
                 raise ValueError("未收到有效的 submit_reply_judge_decision 参数对象")
@@ -228,7 +297,7 @@ class ReplyJudgeService:
         except Exception as exc:
             error_text = str(exc).strip() or type(exc).__name__
             logger.warning(
-                "[回复双评][%s] 判定失败（Fail-Open）: model=%s err=%s",
+                "[回复评审][%s] 判定失败（失败票）: model=%s err=%s",
                 reviewer,
                 model_name,
                 error_text,
@@ -238,7 +307,7 @@ class ReplyJudgeService:
                 model_name=model_name,
                 should_reply=True,
                 confidence="low",
-                reason=f"评审异常（Fail-Open）：{error_text}",
+                reason=f"评审异常（失败票）：{error_text}",
                 duration_seconds=time.monotonic() - started,
                 ok=False,
                 error=error_text,
@@ -257,10 +326,15 @@ class ReplyJudgeService:
         is_batched: bool = False,
         tool_context: dict[str, Any] | None = None,
     ) -> DualJudgeResult:
-        """并发执行双评并按 Fail-Open 一致否决规则返回仲裁结论。"""
+        """并发执行 N 位评审员判定，并按有效票静默百分比阈值仲裁。"""
+        reviewer_slots: list[tuple[str, Any]] | None = None
+        raw_reviewer_count: Any = 2
         try:
             config = self._config_getter()
             cfg = getattr(config, "reply_judge", None)
+            raw_reviewer_count = (
+                getattr(cfg, "reviewer_count", 2) if cfg is not None else 2
+            )
             timeout_seconds = _resolve_timeout_seconds(
                 getattr(cfg, "timeout_seconds", _DEFAULT_TIMEOUT_SECONDS)
             )
@@ -280,11 +354,23 @@ class ReplyJudgeService:
                     _DEFAULT_RECENT_MESSAGES_LIMIT,
                 ),
             )
-            fallback_model = getattr(config, "agent_model", None)
-            primary_model = getattr(config, "reply_judge_model", None) or fallback_model
-            secondary_model = (
-                getattr(config, "reply_judge_secondary_model", None) or primary_model
+            silence_pass_percent = _resolve_silence_pass_percent(
+                getattr(cfg, "silence_pass_percent", _DEFAULT_SILENCE_PASS_PERCENT)
             )
+            reviewer_slots = resolve_reply_judge_reviewer_slots(config)
+            if not reviewer_slots:
+                raise ValueError("未配置可用的回复评审模型槽位")
+            global_pool_enabled = bool(getattr(config, "model_pool_enabled", False))
+            resolved_slots = [
+                (
+                    reviewer_label,
+                    resolve_standalone_model_config(
+                        slot_model,
+                        global_pool_enabled=global_pool_enabled,
+                    ),
+                )
+                for reviewer_label, slot_model in reviewer_slots
+            ]
             max_retries = max(
                 0,
                 safe_int(
@@ -326,7 +412,7 @@ class ReplyJudgeService:
         except Exception as exc:
             error_text = str(exc).strip() or type(exc).__name__
             logger.warning(
-                "[回复双评] 准备阶段失败，触发 Fail-Open 放行主对话: group=%s sender=%s err=%s",
+                "[回复评审] 准备阶段失败，触发 Fail-Open 放行主对话: group=%s sender=%s err=%s",
                 group_id,
                 sender_id,
                 error_text,
@@ -334,95 +420,106 @@ class ReplyJudgeService:
             fallback_reason = f"评审准备异常（Fail-Open）：{error_text}"
             return DualJudgeResult(
                 should_reply=True,
-                votes=(
-                    JudgeVote(
-                        reviewer="primary",
-                        model_name="unknown",
-                        should_reply=True,
-                        confidence="low",
-                        reason=fallback_reason,
-                        duration_seconds=0.0,
-                        ok=False,
-                        error=error_text,
-                    ),
-                    JudgeVote(
-                        reviewer="secondary",
-                        model_name="unknown",
-                        should_reply=True,
-                        confidence="low",
-                        reason=fallback_reason,
-                        duration_seconds=0.0,
-                        ok=False,
-                        error=error_text,
-                    ),
+                votes=_build_setup_failure_votes(
+                    reviewer_slots,
+                    raw_reviewer_count,
+                    reason=fallback_reason,
+                    error=error_text,
                 ),
                 bypassed=True,
                 bypass_reason=f"judge_setup_error:{error_text}",
+                valid_votes=0,
+                no_reply_votes=0,
+                silence_ratio_percent=0.0,
+                required_pass_percent=_DEFAULT_SILENCE_PASS_PERCENT,
             )
 
-        vote_a, vote_b = await asyncio.gather(
-            self._run_single_judge(
-                "primary",
-                primary_model,
-                messages=messages,
-                readonly_tools=readonly_tools,
-                tool_context=resolved_tool_context,
-                timeout_seconds=timeout_seconds,
-                max_tool_iterations=max_tool_iterations,
-                max_retries=max_retries,
-            ),
-            self._run_single_judge(
-                "secondary",
-                secondary_model,
-                messages=messages,
-                readonly_tools=readonly_tools,
-                tool_context=resolved_tool_context,
-                timeout_seconds=timeout_seconds,
-                max_tool_iterations=max_tool_iterations,
-                max_retries=max_retries,
-            ),
+        use_bundle_dispatcher = self._bundle_dispatcher is not None
+        effective_queued_llm_call = (
+            None if use_bundle_dispatcher else self._queued_llm_call
         )
 
-        # Fail-Open：仅当两位评委都成功返回且一致判定不回复时，才拦截主对话流程。
-        should_reply = not (
-            vote_a.ok
-            and vote_b.ok
-            and (not vote_a.should_reply)
-            and (not vote_b.should_reply)
-        )
+        async def _run_bundle() -> tuple[JudgeVote, ...]:
+            results = await asyncio.gather(
+                *(
+                    self._run_single_judge(
+                        reviewer_label,
+                        slot_model,
+                        messages=messages,
+                        readonly_tools=readonly_tools,
+                        tool_context=resolved_tool_context,
+                        timeout_seconds=timeout_seconds,
+                        max_tool_iterations=max_tool_iterations,
+                        max_retries=max_retries,
+                        queued_llm_call=effective_queued_llm_call,
+                    )
+                    for reviewer_label, slot_model in resolved_slots
+                )
+            )
+            return tuple(results)
 
+        if self._bundle_dispatcher is not None:
+            raw_votes = await self._bundle_dispatcher(
+                _run_bundle,
+                queue_lane=resolved_tool_context.get("queue_lane"),
+                metadata={
+                    "group_id": group_id,
+                    "sender_id": sender_id,
+                    "reviewer_count": len(resolved_slots),
+                },
+            )
+            votes: tuple[JudgeVote, ...] = tuple(raw_votes)
+        else:
+            votes = await _run_bundle()
+
+        valid_votes = [vote for vote in votes if vote.ok]
+        valid_count = len(valid_votes)
+        no_reply_count = sum(1 for vote in valid_votes if not vote.should_reply)
+        silence_ratio_percent = (
+            (no_reply_count * 100.0 / valid_count) if valid_count > 0 else 0.0
+        )
+        if valid_count == 0:
+            should_reply = True
+        else:
+            threshold_met = Decimal(no_reply_count) * Decimal(100) >= Decimal(
+                valid_count
+            ) * Decimal(str(silence_pass_percent))
+            should_reply = not threshold_met
+
+        vote_summary = " | ".join(
+            f"{vote.reviewer}({vote.model_name}): reply={vote.should_reply} "
+            f"ok={vote.ok} conf={vote.confidence} {vote.duration_seconds:.2f}s "
+            f"reason={vote.reason!r}"
+            for vote in votes
+        )
         logger.info(
-            "[回复双评] group=%s sender=%s(%s) decision=%s | "
-            "%s(%s): reply=%s ok=%s conf=%s %.2fs reason=%r | "
-            "%s(%s): reply=%s ok=%s conf=%s %.2fs reason=%r",
+            "[回复评审] group=%s sender=%s(%s) decision=%s valid=%s/%s "
+            "no_reply=%s ratio=%.2f%% threshold=%.2f%% | %s",
             group_id,
             sender_name,
             sender_id,
             "REPLY" if should_reply else "SILENT",
-            vote_a.reviewer,
-            vote_a.model_name,
-            vote_a.should_reply,
-            vote_a.ok,
-            vote_a.confidence,
-            vote_a.duration_seconds,
-            vote_a.reason,
-            vote_b.reviewer,
-            vote_b.model_name,
-            vote_b.should_reply,
-            vote_b.ok,
-            vote_b.confidence,
-            vote_b.duration_seconds,
-            vote_b.reason,
+            valid_count,
+            len(votes),
+            no_reply_count,
+            silence_ratio_percent,
+            silence_pass_percent,
+            vote_summary,
         )
 
         return DualJudgeResult(
             should_reply=should_reply,
-            votes=(vote_a, vote_b),
+            votes=votes,
+            valid_votes=valid_count,
+            no_reply_votes=no_reply_count,
+            silence_ratio_percent=silence_ratio_percent,
+            required_pass_percent=silence_pass_percent,
         )
 
 
 __all__ = [
     "DualJudgeResult",
     "JudgeVote",
+    "ReplyJudgeResult",
     "ReplyJudgeService",
 ]

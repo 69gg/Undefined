@@ -7,6 +7,12 @@ from typing import Any
 
 import pytest
 
+from Undefined.config.models import (
+    AgentModelConfig,
+    ModelPool,
+    ModelPoolEntry,
+    ReplyJudgeReviewerEntry,
+)
 from Undefined.services.reply_judge import ReplyJudgeService
 
 
@@ -15,34 +21,43 @@ def _make_config(
     timeout_seconds: float = 5.0,
     max_tool_iterations: int = 2,
     recent_messages_limit: int = 8,
+    reviewer_count: int = 2,
+    silence_pass_percent: float = 100.0,
     primary_model_name: str = "judge-a",
     secondary_model_name: str = "judge-b",
+    max_tokens: int = 512,
+    reviewers: list[ReplyJudgeReviewerEntry] | None = None,
+    model_pool_enabled: bool = False,
 ) -> Any:
     return SimpleNamespace(
         reply_judge=SimpleNamespace(
             enabled=True,
+            reviewer_count=reviewer_count,
+            silence_pass_percent=silence_pass_percent,
             timeout_seconds=timeout_seconds,
             max_tool_iterations=max_tool_iterations,
             recent_messages_limit=recent_messages_limit,
         ),
+        reply_judge_reviewers=list(reviewers or []),
         reply_judge_model=SimpleNamespace(
             model_name=primary_model_name,
             api_mode="chat_completions",
-            max_tokens=512,
+            max_tokens=max_tokens,
             thinking_enabled=False,
         ),
         reply_judge_secondary_model=SimpleNamespace(
             model_name=secondary_model_name,
             api_mode="chat_completions",
-            max_tokens=512,
+            max_tokens=max_tokens,
             thinking_enabled=False,
         ),
         agent_model=SimpleNamespace(
             model_name="fallback-agent",
             api_mode="chat_completions",
-            max_tokens=512,
+            max_tokens=max_tokens,
             thinking_enabled=False,
         ),
+        model_pool_enabled=model_pool_enabled,
         ai_request_max_retries=0,
     )
 
@@ -246,12 +261,257 @@ async def test_reply_judge_fail_open_on_single_reviewer_error(
         sender_name="张三",
     )
 
-    assert result.should_reply is True
+    assert result.should_reply is False
+    assert result.valid_votes == 1
+    assert result.no_reply_votes == 1
+    assert result.silence_ratio_percent == pytest.approx(100.0)
+    assert result.required_pass_percent == pytest.approx(100.0)
     assert result.votes[0].ok is True
     assert result.votes[0].should_reply is False
     assert result.votes[1].ok is False
     assert result.votes[1].should_reply is True
     assert result.votes[1].error
+
+
+@pytest.mark.asyncio
+async def test_reply_judge_all_reviewers_fail_open() -> None:
+    async def _always_fail(**_kwargs: Any) -> dict[str, Any]:
+        raise RuntimeError("all down")
+
+    service = ReplyJudgeService(
+        lambda: _make_config(reviewer_count=3, silence_pass_percent=50.0),
+        SimpleNamespace(request=_always_fail),
+    )
+    result = await service.evaluate(
+        current_batch_xml=_make_batch_xml(),
+        recent_messages=[],
+        bot_qq=10000,
+        group_id=12345,
+        group_name="测试群",
+        sender_id=20001,
+        sender_name="张三",
+    )
+    assert result.should_reply is True
+    assert result.valid_votes == 0
+    assert result.no_reply_votes == 0
+    assert result.silence_ratio_percent == 0.0
+    assert result.required_pass_percent == pytest.approx(50.0)
+    assert len(result.votes) == 3
+    assert all(not v.ok for v in result.votes)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    (
+        "reviewer_count",
+        "threshold",
+        "outcomes",
+        "expected_should_reply",
+        "expected_valid",
+        "expected_no_reply",
+    ),
+    [
+        # 1 评
+        (1, 100.0, [False], False, 1, 1),
+        (1, 100.0, [True], True, 1, 0),
+        # 2 评 50%
+        (2, 50.0, [False, True], False, 2, 1),
+        (2, 50.0, [True, True], True, 2, 0),
+        # 3 评 Decimal 精度：2/3 = 66.666...%
+        (3, 66.67, [False, False, True], True, 3, 2),
+        (3, 66.6, [False, False, True], False, 3, 2),
+        # 5 评 60%
+        (5, 60.0, [False, False, False, True, True], False, 5, 3),
+        (5, 60.0, [False, False, True, True, True], True, 5, 2),
+        # 剔除失败票后仅按有效票计算百分比：3 评 1 失败 2 否决 -> 2/2 = 100%
+        (3, 100.0, [False, None, False], False, 2, 2),
+        # 5 评 2 失败 2 否决 1 回复 -> 2/3 = 66.67% vs 60% -> SILENT
+        (5, 60.0, [False, None, False, None, True], False, 3, 2),
+        # 5 评 2 失败 2 否决 1 回复 -> 2/3 vs 66.67% -> REPLY
+        (5, 66.67, [False, None, False, None, True], True, 3, 2),
+    ],
+)
+async def test_reply_judge_n_reviewer_percentage_arbitration(
+    reviewer_count: int,
+    threshold: float,
+    outcomes: list[bool | None],
+    expected_should_reply: bool,
+    expected_valid: int,
+    expected_no_reply: int,
+) -> None:
+    reviewers = [
+        ReplyJudgeReviewerEntry(
+            name=f"r{idx}",
+            config=AgentModelConfig(
+                api_url="https://example.com/v1",
+                api_key="k",
+                model_name=f"model-{idx}",
+                max_tokens=512,
+            ),
+        )
+        for idx in range(reviewer_count)
+    ]
+    outcome_by_model = {f"model-{idx}": outcomes[idx] for idx in range(reviewer_count)}
+
+    async def _fake_request(**kwargs: Any) -> dict[str, Any]:
+        model_name = kwargs["model_config"].model_name
+        outcome = outcome_by_model[model_name]
+        if outcome is None:
+            raise RuntimeError("boom")
+        return _tool_call_response(
+            "submit_reply_judge_decision",
+            {"should_reply": outcome, "confidence": "high", "reason": f"{model_name}"},
+        )
+
+    service = ReplyJudgeService(
+        lambda: _make_config(
+            reviewer_count=reviewer_count,
+            silence_pass_percent=threshold,
+            reviewers=reviewers,
+        ),
+        SimpleNamespace(request=_fake_request),
+    )
+    result = await service.evaluate(
+        current_batch_xml=_make_batch_xml(),
+        recent_messages=[],
+        bot_qq=10000,
+        group_id=12345,
+        group_name="测试群",
+        sender_id=20001,
+        sender_name="张三",
+    )
+    assert result.should_reply is expected_should_reply
+    assert result.valid_votes == expected_valid
+    assert result.no_reply_votes == expected_no_reply
+    assert result.required_pass_percent == pytest.approx(threshold)
+    assert len(result.votes) == reviewer_count
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "raw_max_tokens,expected", [(0, 0), (8192, 8192), (None, 4096), (True, 4096)]
+)
+async def test_reply_judge_passes_through_max_tokens_without_clamping(
+    raw_max_tokens: Any,
+    expected: int,
+) -> None:
+    seen_max_tokens: list[int] = []
+
+    async def _fake_request(**kwargs: Any) -> dict[str, Any]:
+        seen_max_tokens.append(kwargs["max_tokens"])
+        return _tool_call_response(
+            "submit_reply_judge_decision",
+            {"should_reply": True, "confidence": "high", "reason": "ok"},
+        )
+
+    service = ReplyJudgeService(
+        lambda: _make_config(reviewer_count=1, max_tokens=raw_max_tokens),
+        SimpleNamespace(request=_fake_request),
+    )
+    await service.evaluate(
+        current_batch_xml=_make_batch_xml(),
+        recent_messages=[],
+        bot_qq=10000,
+        group_id=12345,
+        group_name="测试群",
+        sender_id=20001,
+        sender_name="张三",
+    )
+    assert seen_max_tokens == [expected]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_percent", [0.0, -5.0, 100.1, float("nan"), True, "bad"])
+async def test_reply_judge_invalid_silence_pass_percent_fails_open(
+    bad_percent: Any,
+) -> None:
+    service = ReplyJudgeService(
+        lambda: _make_config(reviewer_count=3, silence_pass_percent=bad_percent),
+        None,
+    )
+    result = await service.evaluate(
+        current_batch_xml=_make_batch_xml(),
+        recent_messages=[],
+        bot_qq=10000,
+        group_id=12345,
+        group_name="测试群",
+        sender_id=20001,
+        sender_name="张三",
+    )
+    assert result.should_reply is True
+    assert result.bypassed is True
+    assert result.valid_votes == 0
+    assert result.no_reply_votes == 0
+    assert result.silence_ratio_percent == 0.0
+    assert result.required_pass_percent == pytest.approx(100.0)
+    assert len(result.votes) == 3
+    assert all(not v.ok for v in result.votes)
+
+
+@pytest.mark.asyncio
+async def test_reply_judge_resolves_model_pool_per_reviewer_slot() -> None:
+    seen_models: list[tuple[str, bool, bool]] = []
+    pool = ModelPool(
+        enabled=True,
+        strategy="round_robin",
+        models=[
+            ModelPoolEntry(
+                api_url="https://a.example/v1",
+                api_key="k",
+                model_name="pool-a",
+                max_tokens=8192,
+                thinking_enabled=True,
+                reasoning_enabled=True,
+            ),
+            ModelPoolEntry(
+                api_url="https://b.example/v1",
+                api_key="k",
+                model_name="pool-b",
+                max_tokens=0,
+                thinking_enabled=False,
+                reasoning_enabled=True,
+            ),
+        ],
+    )
+    base_model = AgentModelConfig(
+        api_url="https://main.example/v1",
+        api_key="k",
+        model_name="main",
+        max_tokens=4096,
+        pool=pool,
+    )
+    cfg = _make_config(
+        reviewer_count=2,
+        reviewers=[
+            ReplyJudgeReviewerEntry(name="r1", config=base_model),
+            ReplyJudgeReviewerEntry(name="r2", config=base_model),
+        ],
+        model_pool_enabled=True,
+    )
+
+    async def _fake_request(**kwargs: Any) -> dict[str, Any]:
+        mc = kwargs["model_config"]
+        seen_models.append((mc.model_name, mc.thinking_enabled, mc.reasoning_enabled))
+        return _tool_call_response(
+            "submit_reply_judge_decision",
+            {"should_reply": False, "confidence": "high", "reason": "ok"},
+        )
+
+    service = ReplyJudgeService(lambda: cfg, SimpleNamespace(request=_fake_request))
+    result = await service.evaluate(
+        current_batch_xml=_make_batch_xml(),
+        recent_messages=[],
+        bot_qq=10000,
+        group_id=12345,
+        group_name="测试群",
+        sender_id=20001,
+        sender_name="张三",
+    )
+    assert result.should_reply is False
+    assert seen_models == [
+        ("pool-a", True, True),
+        ("pool-b", False, True),
+    ]
 
 
 @pytest.mark.asyncio
@@ -446,7 +706,11 @@ def test_coordinator_wires_queued_llm_call_to_standalone_services() -> None:
         scheduler=SimpleNamespace(),  # type: ignore[arg-type]
         security=SimpleNamespace(),  # type: ignore[arg-type]
     )
-    assert coordinator.reply_judge_service._queued_llm_call is _submit_queued
+    assert coordinator.reply_judge_service._queued_llm_call is None
+    assert (
+        coordinator.reply_judge_service._bundle_dispatcher
+        == coordinator._submit_reply_judge_bundle
+    )
     assert coordinator.silent_memory_service._queued_llm_call is _submit_queued
 
 
@@ -536,7 +800,9 @@ async def test_reply_judge_rejects_truncated_or_incomplete_veto(
         sender_id=20001,
         sender_name="张三",
     )
-    assert result.should_reply is True
+    assert result.should_reply is False
+    assert result.valid_votes == 1
+    assert result.no_reply_votes == 1
     votes_by_name = {v.reviewer: v for v in result.votes}
     assert votes_by_name["primary"].ok is False
     assert votes_by_name["secondary"].ok is True

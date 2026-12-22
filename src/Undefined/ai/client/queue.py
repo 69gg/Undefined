@@ -98,6 +98,7 @@ class ClientQueueMixin(ClientSetupMixin):
         transport_state: dict[str, Any] | None = None,
         queue_lane: str | None = None,
         skip_prefetch_tools: bool = False,
+        queue_key: str | None = None,
     ) -> dict[str, Any]:
         """将 LLM 调用投递到统一队列，走统一发车间隔和重试逻辑。
         无 queue_manager 时降级为直接调用。"""
@@ -125,6 +126,7 @@ class ClientQueueMixin(ClientSetupMixin):
         # 挂起表：QueueManager 回调 set_llm_call_result 时唤醒等待方
         self._pending_llm_calls[request_id] = (event, None)
         model_name = getattr(model_config, "model_name", "default")
+        resolved_queue_key = (queue_key or "").strip() or model_name
         request: dict[str, Any] = {
             "type": "queued_llm_call",
             "request_id": request_id,
@@ -145,10 +147,11 @@ class ClientQueueMixin(ClientSetupMixin):
             if ctx.user_id is not None:
                 request["user_id"] = ctx.user_id
         logger.info(
-            "[queued_llm_enqueue] request_id=%s call_type=%s model=%s lane=%s messages=%s tools=%s",
+            "[queued_llm_enqueue] request_id=%s call_type=%s model=%s queue_key=%s lane=%s messages=%s tools=%s",
             request_id,
             call_type,
             model_name,
+            resolved_queue_key,
             resolved_queue_lane,
             len(messages),
             bool(tools),
@@ -157,7 +160,7 @@ class ClientQueueMixin(ClientSetupMixin):
             receipt = await self._queue_manager.add_queued_llm_request(
                 request,
                 lane=resolved_queue_lane,
-                model_name=model_name,
+                model_name=resolved_queue_key,
             )
             wait_timeout = compute_queued_llm_timeout_seconds(
                 self._get_runtime_config(),
@@ -175,10 +178,11 @@ class ClientQueueMixin(ClientSetupMixin):
                 await asyncio.wait_for(event.wait(), timeout=wait_timeout)
             except asyncio.TimeoutError:
                 logger.exception(
-                    "[queued_llm_wait_timeout] request_id=%s call_type=%s model=%s lane=%s timeout=%.1fs",
+                    "[queued_llm_wait_timeout] request_id=%s call_type=%s model=%s queue_key=%s lane=%s timeout=%.1fs",
                     request_id,
                     call_type,
                     model_name,
+                    resolved_queue_key,
                     resolved_queue_lane,
                     wait_timeout,
                 )

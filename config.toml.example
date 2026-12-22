@@ -619,8 +619,10 @@ stream_enabled = false
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
 [models.summary.request_params]
 
-# zh: 回复双评主评审模型配置（未配置时回退到 agent 模型）。
+# zh: 回复评审主评审模型配置（未配置时回退到 agent 模型）。
+# zh: 说明：[models.reply_judge]、[models.reply_judge_secondary]、[models.silent_memory]、[models.message_polish] 均支持全量 Chat 模型参数与 [models.<key>.pool] 模型池。
 # en: Primary reply-judge model config (falls back to agent model when unset).
+# en: Note: [models.reply_judge], [models.reply_judge_secondary], [models.silent_memory], and [models.message_polish] all support full Chat model parameters and [models.<key>.pool] model pools.
 [models.reply_judge]
 # zh: 是否让该模型请求使用 [proxy] 代理地址。默认关闭；若未填写本段则继承 [models.agent]。
 # en: Whether this model uses proxy addresses from [proxy]. Disabled by default; inherits [models.agent] when this section is unset.
@@ -690,8 +692,28 @@ stream_enabled = false
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
 [models.reply_judge.request_params]
 
-# zh: 回复双评次评审模型配置（未配置时回退到 reply_judge 模型，可配置异构模型实现双评）。
-# en: Secondary reply-judge model config (falls back to reply_judge model when unset; configure a different model for heterogeneous dual judging).
+# zh: 可选：回复评审员列表（[[models.reply_judge.reviewers]]），用于 N 评异构或显式权重并发评审。
+# zh: - 每项支持全量 Chat 模型参数（含 request_params、pool、use_proxy 继承等），未填字段继承 [models.reply_judge]。
+# zh: - 可只配 1 个模型并发跑 N 次、配置多个模型循环补齐 N 位，或显式设置每项 count 指定每次评审被并发调用的次数。
+# zh: - 若任意项设置了 count，所有项的 count 之和（未设项按 1 计）必须严格等于 [reply_judge].reviewer_count，否则配置加载与热更新会被驳回。
+# en: Optional: reply-judge reviewer list ([[models.reply_judge.reviewers]]) for heterogeneous or explicitly weighted concurrent N-reviewer judging.
+# en: - Each entry supports full Chat model parameters (including request_params, pool, and use_proxy inheritance); unset fields inherit from [models.reply_judge].
+# en: - You can configure 1 model to run N times concurrently, multiple models cycled to fill N slots, or set explicit per-entry count for concurrent invocations per review.
+# en: - If any entry specifies count, the sum across all entries (unset entries count as 1) must strictly equal [reply_judge].reviewer_count, or config loading and hot reload are rejected.
+# [[models.reply_judge.reviewers]]
+# model_name = ""
+# api_url = ""
+# api_key = ""
+# use_proxy = false
+# count = 1
+# [models.reply_judge.reviewers.request_params]
+# [models.reply_judge.reviewers.pool]
+# enabled = false
+# strategy = "default"
+# models = []
+
+# zh: 回复评审次评审模型配置（未配置时回退到 reply_judge 模型，可配置异构模型；支持全量 Chat 模型参数与 [models.reply_judge_secondary.pool] 模型池）。
+# en: Secondary reply-judge model config (falls back to reply_judge model when unset; configure a different model for heterogeneous judging; supports full Chat model parameters and [models.reply_judge_secondary.pool] model pool).
 [models.reply_judge_secondary]
 # zh: 是否让该模型请求使用 [proxy] 代理地址。默认关闭；若未填写本段则继承 [models.reply_judge]。
 # en: Whether this model uses proxy addresses from [proxy]. Disabled by default; inherits [models.reply_judge] when this section is unset.
@@ -761,8 +783,8 @@ stream_enabled = false
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
 [models.reply_judge_secondary.request_params]
 
-# zh: 静默记忆提取模型配置（在决定不回复时异步提取值得记住的观察事实，未配置时回退到 agent 模型）。
-# en: Silent memory extraction model config (extracts memorable observations when choosing not to reply; falls back to agent model when unset).
+# zh: 静默记忆提取模型配置（在决定不回复时异步提取值得记住的观察事实，未配置时回退到 agent 模型；支持全量 Chat 模型参数与 [models.silent_memory.pool] 模型池）。
+# en: Silent memory extraction model config (extracts memorable observations when choosing not to reply; falls back to agent model when unset; supports full Chat model parameters and [models.silent_memory.pool] model pool).
 [models.silent_memory]
 # zh: 是否让该模型请求使用 [proxy] 代理地址。默认关闭；若未填写本段则继承 [models.agent]。
 # en: Whether this model uses proxy addresses from [proxy]. Disabled by default; inherits [models.agent] when this section is unset.
@@ -832,8 +854,8 @@ stream_enabled = false
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
 [models.silent_memory.request_params]
 
-# zh: 外发消息人格润色模型配置（未配置时回退到 chat 模型，不含模型池）。
-# en: Outbound message persona-polish model config (falls back to chat model without pool when unset).
+# zh: 外发消息人格润色模型配置（未配置时回退到 chat 模型；支持全量 Chat 模型参数与 [models.message_polish.pool] 模型池）。
+# en: Outbound message persona-polish model config (falls back to chat model when unset; supports full Chat model parameters and [models.message_polish.pool] model pool).
 [models.message_polish]
 # zh: 是否让该模型请求使用 [proxy] 代理地址。默认关闭；若未填写本段则继承 [models.chat]。
 # en: Whether this model uses proxy addresses from [proxy]. Disabled by default; inherits [models.chat] when this section is unset.
@@ -1374,12 +1396,21 @@ pre_send_seconds = 0.0
 # en: Whether to cancel an in-flight speculative LLM call even when it has already sent at least one message to the user. Default false (safe: do not cancel; the new message starts a new batch). Enabling this may cause duplicate replies.
 allow_cancel_after_send = false
 
-# zh: 回复双评与静默记忆提取配置。开启后会在决定是否回复前执行双模型评审，并在不回复时后台提取记忆观察。
-# en: Dual reply judging and silent memory extraction settings. Runs dual-model review before replying and extracts memory observations when skipping a reply.
+# zh: 回复评审与静默记忆提取配置。开启后会在决定是否回复前走 __reply_judge__ 独立打包队列并发执行 N 位评审员评审，并在判静默时经 __silent_memory__ 独立队列后台提取记忆观察。
+# en: Reply judging and silent memory extraction settings. Runs N concurrent reviewers via the dedicated __reply_judge__ batched queue before replying and extracts memory observations via the dedicated __silent_memory__ queue when skipping a reply.
 [reply_judge]
-# zh: 是否启用回复双评与静默记忆提取（默认关闭）。
-# en: Enable dual reply judging and silent memory extraction (disabled by default).
+# zh: 是否启用回复评审与静默记忆提取（默认关闭）。
+# en: Enable reply judging and silent memory extraction (disabled by default).
 enabled = false
+# zh: 回复评审总数（默认 2，最小 1）。
+# en: Total number of reply-judge reviewers per check (default 2, minimum 1).
+reviewer_count = 2
+# zh: 静默拦截通过百分比，范围 (0, 100]；仅按有效票计算判无需回复占比，全部失败时 Fail-Open 放行。
+# en: Silence-pass threshold percentage in (0, 100]; computed over valid votes only, and fails open if all reviewers fail.
+silence_pass_percent = 100.0
+# zh: __reply_judge__ 独立打包队列的包间发车间隔（秒；包内 N 位评审员并发执行，<=0 事件驱动立即发车）。
+# en: Batch-dispatch interval (seconds) for the dedicated __reply_judge__ queue (the N reviewers within a batch execute concurrently; <=0 dispatches immediately on arrival).
+queue_interval_seconds = 1.0
 # zh: 单次回复评审请求超时（秒，最小 1.0）。
 # en: Timeout in seconds for each reply-judge call (minimum 1.0).
 timeout_seconds = 30.0
@@ -1389,6 +1420,9 @@ max_tool_iterations = 2
 # zh: 评审参考的最近消息条数上限（最小 0）。
 # en: Maximum number of recent messages included for judging (minimum 0).
 recent_messages_limit = 12
+# zh: __silent_memory__ 独立队列的发车间隔（秒；不设置时回退到 [models.silent_memory].queue_interval_seconds）。
+# en: Dispatch interval (seconds) for the dedicated __silent_memory__ queue (falls back to [models.silent_memory].queue_interval_seconds when unset).
+silent_memory_queue_interval_seconds = 1.0
 # zh: 静默记忆提取请求超时（秒，最小 1.0）。
 # en: Timeout in seconds for silent memory extraction (minimum 1.0).
 silent_memory_timeout_seconds = 45.0
@@ -1396,12 +1430,15 @@ silent_memory_timeout_seconds = 45.0
 # en: Maximum tool-calling iterations for silent memory extraction (minimum 0).
 silent_memory_max_tool_iterations = 3
 
-# zh: 外发消息人格润色配置。开启后会在发送前按人格设定润色候选回复。
-# en: Outbound message persona-polish settings. Polishes candidate replies against persona instructions before sending.
+# zh: 外发消息人格润色配置。开启后会在发送前经 __message_polish__ 独立队列按人格设定润色候选回复。
+# en: Outbound message persona-polish settings. Polishes candidate replies against persona instructions via the dedicated __message_polish__ queue before sending.
 [message_polish]
 # zh: 是否启用外发消息人格润色（默认关闭）。
 # en: Enable outbound message persona polishing (disabled by default).
 enabled = false
+# zh: __message_polish__ 独立队列的发车间隔（秒；不设置时回退到 [models.message_polish].queue_interval_seconds）。
+# en: Dispatch interval (seconds) for the dedicated __message_polish__ queue (falls back to [models.message_polish].queue_interval_seconds when unset).
+queue_interval_seconds = 1.0
 # zh: 单次润色请求超时（秒，最小 1.0）。
 # en: Timeout in seconds for each polish call (minimum 1.0).
 timeout_seconds = 30.0

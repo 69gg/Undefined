@@ -147,7 +147,7 @@ def test_defaults_and_fallback_chains() -> None:
     assert cfg.silent_memory_model == cfg.agent_model
     assert cfg.silent_memory_model is not cfg.agent_model
 
-    # message_polish -> chat (converted to AgentModelConfig without pool)
+    # message_polish -> chat (converted to AgentModelConfig with cloned pool)
     assert isinstance(cfg.message_polish_model, AgentModelConfig)
     assert cfg.message_polish_model.api_url == cfg.chat_model.api_url
     assert cfg.message_polish_model.api_key == cfg.chat_model.api_key
@@ -174,7 +174,8 @@ def test_defaults_and_fallback_chains() -> None:
     assert cfg.message_polish_model.reasoning_effort == cfg.chat_model.reasoning_effort
     assert cfg.message_polish_model.stream_enabled == cfg.chat_model.stream_enabled
     assert cfg.message_polish_model.request_params == cfg.chat_model.request_params
-    assert cfg.message_polish_model.pool is None
+    assert cfg.message_polish_model.pool == cfg.chat_model.pool
+    assert cfg.message_polish_model.pool is not cfg.chat_model.pool
 
 
 def test_dedicated_heterogeneous_model_configs() -> None:
@@ -277,14 +278,15 @@ def test_dedicated_heterogeneous_model_configs() -> None:
     assert cfg.silent_memory_model.model_name == "silent-extractor"
     assert cfg.silent_memory_model.queue_interval_seconds == 3.0
     assert cfg.silent_memory_model.request_params == {"top_p": 0.9, "seed": 42}
-    assert cfg.silent_memory_model.use_proxy is False
+    assert cfg.silent_memory_model.use_proxy is True
 
     assert cfg.message_polish_model is not None
     assert cfg.message_polish_model.model_name == "polish-persona"
     assert cfg.message_polish_model.queue_interval_seconds == 0.0
-    assert cfg.message_polish_model.pool is None
+    assert cfg.message_polish_model.pool == cfg.chat_model.pool
+    assert cfg.message_polish_model.pool is not cfg.chat_model.pool
     assert cfg.message_polish_model.request_params == {"temperature": 0.9}
-    assert cfg.message_polish_model.use_proxy is False
+    assert cfg.message_polish_model.use_proxy is True
 
 
 def test_env_only_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -346,7 +348,8 @@ def test_env_only_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     assert cfg.message_polish_model is not None
     assert cfg.message_polish_model.model_name == "env-mp"
     assert cfg.message_polish_model.stream_enabled is False
-    assert cfg.message_polish_model.pool is None
+    assert cfg.message_polish_model.pool == cfg.chat_model.pool
+    assert cfg.message_polish_model.pool is not cfg.chat_model.pool
 
     assert "USE_PROXY" not in ENV_REGISTRY.values()
     assert (
@@ -432,7 +435,8 @@ def test_manual_config_post_init_backfills_models() -> None:
     assert manual.silent_memory_model is not manual.agent_model
     assert manual.message_polish_model is not None
     assert manual.message_polish_model.model_name == "manual-chat"
-    assert manual.message_polish_model.pool is None
+    assert manual.message_polish_model.pool == manual.chat_model.pool
+    assert manual.message_polish_model.pool is not manual.chat_model.pool
 
 
 def test_hot_reload_and_queue_intervals() -> None:

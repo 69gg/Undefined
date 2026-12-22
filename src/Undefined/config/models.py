@@ -624,13 +624,26 @@ class AutomationsConfig:
 
 
 @dataclass
+class ReplyJudgeReviewerEntry:
+    """回复评审团中的单个评审员条目。"""
+
+    config: AgentModelConfig
+    name: str = ""
+    count: int | None = None
+
+
+@dataclass
 class ReplyJudgeConfig:
-    """回复双评与静默记忆提取配置。"""
+    """回复评审团与静默记忆提取配置。"""
 
     enabled: bool = False
+    reviewer_count: int = 2
+    silence_pass_percent: float = 100.0
+    queue_interval_seconds: float = 1.0
     timeout_seconds: float = 30.0
     max_tool_iterations: int = 2
     recent_messages_limit: int = 12
+    silent_memory_queue_interval_seconds: float | None = None
     silent_memory_timeout_seconds: float = 45.0
     silent_memory_max_tool_iterations: int = 3
 
@@ -640,6 +653,7 @@ class MessagePolishConfig:
     """外发消息人格润色配置。"""
 
     enabled: bool = False
+    queue_interval_seconds: float | None = None
     timeout_seconds: float = 30.0
     max_tool_iterations: int = 2
     recent_messages_limit: int = 8

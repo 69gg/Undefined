@@ -7,11 +7,11 @@ from typing import Any
 from Undefined.utils.request_params import merge_request_params
 
 from ..models import AgentModelConfig, ChatModelConfig
-from .reply_judge import _parse_agent_fallback_model_config
+from .reply_judge import _clone_model_pool, _parse_agent_fallback_model_config
 
 
 def chat_to_agent_model_config(chat_model: ChatModelConfig) -> AgentModelConfig:
-    """将 ChatModelConfig 对应字段转换为 AgentModelConfig（不含 pool）。"""
+    """将 ChatModelConfig 对应字段转换为 AgentModelConfig（含 pool 深拷贝）。"""
     return AgentModelConfig(
         api_url=chat_model.api_url,
         api_key=chat_model.api_key,
@@ -35,6 +35,7 @@ def chat_to_agent_model_config(chat_model: ChatModelConfig) -> AgentModelConfig:
         reasoning_effort=chat_model.reasoning_effort,
         stream_enabled=chat_model.stream_enabled,
         request_params=merge_request_params(chat_model.request_params),
+        pool=_clone_model_pool(chat_model.pool),
     )
 
 

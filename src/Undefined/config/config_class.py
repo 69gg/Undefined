@@ -30,12 +30,14 @@ from .models import (
     PromptSystemInfoConfig,
     RenderCacheConfig,
     ReplyJudgeConfig,
+    ReplyJudgeReviewerEntry,
     RerankModelConfig,
     SecurityModelConfig,
     VisionModelConfig,
     WeixinConfig,
 )
 from .parsers.message_polish import chat_to_agent_model_config
+from .parsers.reply_judge import validate_reply_judge_config
 from .toml_io import _load_env, load_toml_data
 from .onebot import FileSendMode
 
@@ -295,6 +297,9 @@ class Config:
     )
     reply_judge_model: AgentModelConfig | None = None
     reply_judge_secondary_model: AgentModelConfig | None = None
+    reply_judge_reviewers: list[ReplyJudgeReviewerEntry] = dataclass_field(
+        default_factory=list
+    )
     silent_memory_model: AgentModelConfig | None = None
     message_polish_model: AgentModelConfig | None = None
     _allowed_group_ids_set: set[int] = dataclass_field(
@@ -393,6 +398,7 @@ class Config:
             )
         if self.message_polish_model is None:
             self.message_polish_model = chat_to_agent_model_config(self.chat_model)
+        validate_reply_judge_config(self.reply_judge, self.reply_judge_reviewers)
         self._refresh_runtime_sets()
 
     def _refresh_runtime_sets(self) -> None:

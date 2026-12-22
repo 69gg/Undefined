@@ -20,13 +20,17 @@ from Undefined.end_summary_storage import (
     EndSummaryStorage,
     MAX_END_SUMMARIES,
 )
-from Undefined.services.queue_manager import QUEUE_LANE_BACKGROUND
+from Undefined.services.queue_manager import (
+    QUEUE_KEY_SILENT_MEMORY,
+    QUEUE_LANE_BACKGROUND,
+)
 from Undefined.services.standalone_agent_runtime import (
     READONLY_SILENT_MEMORY_TOOL_NAMES,
     build_standalone_context_messages,
     collect_readonly_tools,
     extract_current_batch_xml,
     normalize_project_name_spelling,
+    resolve_standalone_model_config,
     run_standalone_tool_loop,
 )
 from Undefined.utils.coerce import safe_int
@@ -45,9 +49,6 @@ _DEFAULT_TIMEOUT_SECONDS: Final[float] = 45.0
 _DEFAULT_MAX_TOOL_ITERATIONS: Final[int] = 3
 _DEFAULT_RECENT_MESSAGES_LIMIT: Final[int] = 12
 _DEFAULT_MAX_RETRIES: Final[int] = 2
-_DEFAULT_MAX_TOKENS: Final[int] = 1024
-_MIN_MAX_TOKENS: Final[int] = 256
-_MAX_MAX_TOKENS: Final[int] = 4096
 
 _DEFAULT_HISTORIAN_TEXT_LEN: Final[int] = 800
 _MIN_HISTORIAN_TEXT_LEN: Final[int] = 16
@@ -175,11 +176,13 @@ def _resolve_timeout_seconds(value: Any) -> float:
 
 
 def _resolve_max_tokens(model_config: Any) -> int:
-    raw = getattr(model_config, "max_tokens", _DEFAULT_MAX_TOKENS)
-    parsed = safe_int(raw, _DEFAULT_MAX_TOKENS)
-    if parsed <= 0:
-        parsed = _DEFAULT_MAX_TOKENS
-    return max(_MIN_MAX_TOKENS, min(parsed, _MAX_MAX_TOKENS))
+    raw = getattr(model_config, "max_tokens", 4096)
+    if isinstance(raw, bool):
+        return 4096
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return 4096
 
 
 def _resolve_historian_limits(config: Any, fallback_recent_k: int) -> tuple[int, int]:
@@ -527,6 +530,12 @@ class SilentMemoryService:
             await self._dispatch_sinks(result, context)
             return result
 
+        model_config = resolve_standalone_model_config(
+            model_config,
+            global_pool_enabled=bool(getattr(config, "model_pool_enabled", False)),
+        )
+        model_name = str(getattr(model_config, "model_name", "") or "unknown")
+
         effective_batch_xml = str(current_batch_xml or "").strip() or (
             extract_current_batch_xml(full_question)
         )
@@ -568,6 +577,7 @@ class SilentMemoryService:
                 submit_tool_name=_SUBMIT_TOOL_NAME,
                 queued_llm_call=self._queued_llm_call,
                 queue_lane=QUEUE_LANE_BACKGROUND,
+                queue_key=QUEUE_KEY_SILENT_MEMORY,
             )
             if not isinstance(submitted, dict):
                 raise ValueError("未收到有效的 submit_silent_memory 参数对象")

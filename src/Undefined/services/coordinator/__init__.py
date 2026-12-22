@@ -66,7 +66,8 @@ class AICoordinator(
                 "end_summaries",
                 None,
             ),
-            queued_llm_call=getattr(ai, "submit_queued_llm_call", None),
+            queued_llm_call=None,
+            bundle_dispatcher=self._submit_reply_judge_bundle,
         )
         self.silent_memory_service = SilentMemoryService(
             lambda: self.config,

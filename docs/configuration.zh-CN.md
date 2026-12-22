@@ -453,33 +453,45 @@ Prompt caching 补充：
 - `thinking_param_enabled` 默认继承 agent，也可在 summary 节或 `SUMMARY_MODEL_THINKING_PARAM_ENABLED` 中独立覆盖。
 - `use_proxy` 不继承 agent；`[models.summary]` 存在时未显式配置仍默认 `false`。
 
-#### `[models.reply_judge]` 回复双评主评审模型
+#### `[models.reply_judge]` 回复评审主评审模型
 
-- 可选模型覆盖，用于回复双评中的主评审（配合 `[reply_judge]` 使用）。
+- 可选模型覆盖，用于回复评审（配合 `[reply_judge]` 使用）。支持全量 `ChatModelConfig` 级参数（含 `request_params`）与 `[models.reply_judge.pool]` 模型池。
 - 回退链：整个节缺失且无任何 `REPLY_JUDGE_MODEL_*` 环境变量覆盖时，完整回退到 `[models.agent]`（含 `use_proxy` 与 `request_params`）。
 - 节存在或存在任意 `REPLY_JUDGE_MODEL_*` 覆盖时，未填写字段逐项继承 `[models.agent]`（`request_params` 与回退项合并），**但** `use_proxy` 不继承、默认 `false`。
 - `config.toml.example` 默认值与通用生成字段一致（`max_tokens=4096`、`context_window_tokens=32768`、`queue_interval_seconds=1.0`、`api_mode="openai.chat_completions"`、`thinking_enabled=false`、`thinking_budget_tokens=0`、`reasoning_enabled=false`、`reasoning_effort="medium"`、`thinking_param_enabled=true`、`thinking_include_budget=true`、`thinking_tool_call_compat=true`、`reasoning_content_replay=true`、`system_prompt_as_user=false`、`responses_tool_choice_compat=false`、`responses_force_stateless_replay=false`、`prompt_cache_enabled=true`、`stream_enabled=false`、`use_proxy=false`）。
 - 环境变量前缀：`REPLY_JUDGE_MODEL_*`（覆盖全部 21 个通用生成模型字段）。
 
-#### `[models.reply_judge_secondary]` 回复双评次评审模型
+#### `[[models.reply_judge.reviewers]]` 评审员列表
 
-- 可选模型覆盖，用于回复双评中的次评审；可配置异构模型实现双评。
+- 可选表数组，用于配置每次 `__reply_judge__` 打包批次内并发执行的评审员。
+- 每项均支持全量 `ChatModelConfig` 级参数（含 `request_params`、`pool` 与 `use_proxy` 继承等）；未填写字段继承 `[models.reply_judge]`。
+- 席位分配方式：
+  - 仅配置 1 项：每次评审将该模型并发调用 `reviewer_count` 次。
+  - 配置多项且未设 `count`：按列表顺序循环补齐至 `reviewer_count` 位。
+  - 显式设置 `count`（正整数）：指定该评审员在每次评审中被并发调用的次数。
+- **加和校验规则**：若**任意**项设置了 `count`，所有项的 `count` 之和（未设项按 `1` 计）必须严格等于 `[reply_judge].reviewer_count`，否则配置加载与热更新会被驳回。
+
+#### `[models.reply_judge_secondary]` 回复评审次评审模型
+
+- 可选模型覆盖，用于未配置 `[[models.reply_judge.reviewers]]` 时的次评审；可配置异构模型实现差异化评审。支持全量 `ChatModelConfig` 级参数（含 `request_params`）与 `[models.reply_judge_secondary.pool]` 模型池。
 - 回退链：整个节缺失且无任何 `REPLY_JUDGE_SECONDARY_MODEL_*` 环境变量覆盖时，完整回退到 `[models.reply_judge]`（后者再回退到 `[models.agent]`）。
 - 存在覆盖时，未填写字段逐项继承 `[models.reply_judge]`（`request_params` 合并），**但** `use_proxy` 不继承、默认 `false`。
 - 环境变量前缀：`REPLY_JUDGE_SECONDARY_MODEL_*`（覆盖全部 21 个通用生成模型字段）。
 
 #### `[models.silent_memory]` 静默记忆提取模型
 
-- 可选模型覆盖，用于在双评决定不回复时异步提取值得记住的观察事实。
+- 可选模型覆盖，用于在回复评审达到静默阈值时经 `__silent_memory__` 独立队列异步提取值得记住的观察事实。支持全量 `ChatModelConfig` 级参数（含 `request_params`）与 `[models.silent_memory.pool]` 模型池。
 - 回退链：整个节缺失且无任何 `SILENT_MEMORY_MODEL_*` 环境变量覆盖时，完整回退到 `[models.agent]`。
 - 存在覆盖时，未填写字段逐项继承 `[models.agent]`（`request_params` 合并），**但** `use_proxy` 不继承、默认 `false`。
+- 当 `[reply_judge].silent_memory_queue_interval_seconds` 未设置时，`__silent_memory__` 独立队列发车间隔回退到 `models.silent_memory.queue_interval_seconds`。
 - 环境变量前缀：`SILENT_MEMORY_MODEL_*`（覆盖全部 21 个通用生成模型字段）。
 
 #### `[models.message_polish]` 外发消息人格润色模型
 
-- 可选模型覆盖，用于外发消息人格润色（配合 `[message_polish]` 使用）。
-- 回退链：整个节缺失且无任何 `MESSAGE_POLISH_MODEL_*` 环境变量覆盖时，完整回退到 `[models.chat]` **（不含模型池，经 `chat_to_agent_model_config` 转换）**。
+- 可选模型覆盖，用于外发消息人格润色（配合 `[message_polish]` 与 `__message_polish__` 独立队列使用）。支持全量 `ChatModelConfig` 级参数（含 `request_params`）与 `[models.message_polish.pool]` 模型池。
+- 回退链：整个节缺失且无任何 `MESSAGE_POLISH_MODEL_*` 环境变量覆盖时，完整回退到 `[models.chat]`（经 `chat_to_agent_model_config` 转换）。
 - 存在覆盖时，未填写字段逐项继承 `[models.chat]`（`request_params` 合并），**但** `use_proxy` 不继承、默认 `false`。
+- 当 `[message_polish].queue_interval_seconds` 未设置时，`__message_polish__` 独立队列发车间隔回退到 `models.message_polish.queue_interval_seconds`。
 - 环境变量前缀：`MESSAGE_POLISH_MODEL_*`（覆盖全部 21 个通用生成模型字段）。
 
 ### 4.4.8 `[models.grok]` Grok 搜索模型
@@ -511,10 +523,12 @@ Prompt caching 补充：
 ### 4.4.9 模型池
 
 相关节：
-- `[models.chat.pool]`
-- `[models.agent.pool]`
-- `[[models.chat.pool.models]]`
-- `[[models.agent.pool.models]]`
+- `[models.chat.pool]` / `[[models.chat.pool.models]]`
+- `[models.agent.pool]` / `[[models.agent.pool.models]]`
+- `[models.reply_judge.pool]` / `[[models.reply_judge.pool.models]]`（以及 `[[models.reply_judge.reviewers]]` 内嵌 `pool`）
+- `[models.reply_judge_secondary.pool]` / `[[models.reply_judge_secondary.pool.models]]`
+- `[models.silent_memory.pool]` / `[[models.silent_memory.pool.models]]`
+- `[models.message_polish.pool]` / `[[models.message_polish.pool.models]]`
 
 字段：
 
@@ -535,7 +549,7 @@ Prompt caching 补充：
 - `queue_interval_seconds<=0` 表示事件驱动立即发车；`>0` 时按间隔扫描。
 
 `request_params` 继承规则：
-- `[[models.chat.pool.models]]` 与 `[[models.agent.pool.models]]` 的 `request_params` 会与主模型按顶层键浅合并。
+- `[[models.<key>.pool.models]]` 的 `request_params` 会与主模型按顶层键浅合并。
 - 同名键由池条目覆盖；嵌套对象按整键替换，不做深合并。
 
 生效条件（全部满足才启用池）：
@@ -798,20 +812,26 @@ document_instruction = "passage: "
 
 ---
 
-### 4.10.4 `[reply_judge]` 回复双评与静默记忆提取
+### 4.10.4 `[reply_judge]` 打包并发 N 评与静默记忆提取
 
-| 字段 | 默认值 | 最小值 | 说明 | 环境变量 |
+| 字段 | 默认值 | 最小值 / 范围 | 说明 | 环境变量 |
 |---|---:|---:|---|---|
-| `enabled` | `false` | — | 回复双评与静默记忆提取共用总开关 | `REPLY_JUDGE_ENABLED` |
+| `enabled` | `false` | — | 回复评审与静默记忆提取共用总开关 | `REPLY_JUDGE_ENABLED` |
+| `reviewer_count` | `2` | `1` | 每次 `__reply_judge__` 打包批次内并发执行的评审员总数 | `REPLY_JUDGE_REVIEWER_COUNT` |
+| `silence_pass_percent` | `100.0` | `(0, 100]` | 静默拦截通过百分比；仅按**有效票**计算判无需回复占比（全员失败 Fail-Open） | `REPLY_JUDGE_SILENCE_PASS_PERCENT` |
+| `queue_interval_seconds` | `1.0` | — | `__reply_judge__` 独立打包队列的包间发车间隔（秒；`<=0` 到达即发车，包内 N 位评审员并发执行） | `REPLY_JUDGE_QUEUE_INTERVAL` |
 | `timeout_seconds` | `30.0` | `1.0` | 单次回复评审请求超时（秒） | `REPLY_JUDGE_TIMEOUT_SECONDS` |
 | `max_tool_iterations` | `2` | `0` | 回复评审最大只读工具调用轮次 | `REPLY_JUDGE_MAX_TOOL_ITERATIONS` |
 | `recent_messages_limit` | `12` | `0` | 评审注入 `<history_archive readonly="true">` 的最近消息条数上限 | `REPLY_JUDGE_RECENT_MESSAGES_LIMIT` |
+| `silent_memory_queue_interval_seconds` | `1.0` | — | `__silent_memory__` 独立队列的发车间隔（秒；不设置时回退到 `[models.silent_memory].queue_interval_seconds`） | `REPLY_JUDGE_SILENT_MEMORY_QUEUE_INTERVAL` |
 | `silent_memory_timeout_seconds` | `45.0` | `1.0` | 静默记忆提取请求超时（秒） | `REPLY_JUDGE_SILENT_MEMORY_TIMEOUT_SECONDS` |
 | `silent_memory_max_tool_iterations` | `3` | `0` | 静默记忆提取最大只读工具调用轮次 | `REPLY_JUDGE_SILENT_MEMORY_MAX_TOOL_ITERATIONS` |
 
 - **触发范围**：仅作用于群聊普通消息（在安全审查与 `MessageBatcher` 之后、主对话 `ai.ask()` 之前），跳过 `@bot`、拍一拍、私聊与 WebChat。
-- **Fail-Open 策略**：评审请求超时、异常或未返回有效判定时放行进入主对话流程，避免误吞消息。
-- **静默记忆联动**：与回复双评共用 `enabled` 开关；双评决定不回复时，使用 `[models.silent_memory]` 与 `res/prompts/silent_memory.xml` 后台异步提取观察。
+- **独立打包队列（`__reply_judge__`）**：评审请求进入隔离的 `__reply_judge__` 队列并按 `queue_interval_seconds` 控制包间发车间隔；单包发车后，包内 `reviewer_count` 位评审员并发执行（优先使用 `[[models.reply_judge.reviewers]]`，未配置时回退 `[models.reply_judge]` / `[models.reply_judge_secondary]`）。
+- **有效票静默百分比仲裁与 Fail-Open**：超时、异常或未返回有效判定的票会被剔除，仅按有效票计算判无需回复占比；占比 `>= silence_pass_percent` 时判定静默并跳过主对话回复。若全员失败（无有效票），则 Fail-Open 放行进入主对话流程。
+- **`count` 加和校验**：若任意 `[[models.reply_judge.reviewers]]` 项设置了 `count`，所有项之和（未设项按 `1` 计）必须严格等于 `reviewer_count`，否则配置加载与热更新会被驳回。
+- **静默记忆联动（`__silent_memory__`）**：与回复评审共用 `enabled` 开关；达到静默拦截阈值后，经隔离的 `__silent_memory__` 独立队列（间隔由 `silent_memory_queue_interval_seconds` 控制，缺省回退 `[models.silent_memory].queue_interval_seconds`），使用 `[models.silent_memory]` 与 `res/prompts/silent_memory.xml` 后台异步提取观察。
 - **共用运行时与只读工具**：两者共用 `src/Undefined/services/standalone_agent_runtime.py`（`READONLY_JUDGE_TOOL_NAMES` 与 `READONLY_SILENT_MEMORY_TOOL_NAMES`，共 9 个只读工具，涵盖 `cognitive.*`、`memory.list`、`messages.*` 与 `group.*`）。
 - **热更新**：`[reply_judge]` 全部字段支持热更新，无需重启（经 `apply_runtime_config` 刷新）。
 
@@ -822,10 +842,12 @@ document_instruction = "passage: "
 | 字段 | 默认值 | 最小值 | 说明 | 环境变量 |
 |---|---:|---:|---|---|
 | `enabled` | `false` | — | 外发消息人格润色独立开关 | `MESSAGE_POLISH_ENABLED` |
+| `queue_interval_seconds` | `1.0` | — | `__message_polish__` 独立队列的发车间隔（秒；不设置时回退到 `[models.message_polish].queue_interval_seconds`） | `MESSAGE_POLISH_QUEUE_INTERVAL` |
 | `timeout_seconds` | `30.0` | `1.0` | 单次润色请求超时（秒） | `MESSAGE_POLISH_TIMEOUT_SECONDS` |
 | `max_tool_iterations` | `2` | `0` | 润色最大只读工具调用轮次 | `MESSAGE_POLISH_MAX_TOOL_ITERATIONS` |
 | `recent_messages_limit` | `8` | `0` | 润色注入 `<history_archive readonly="true">` 的最近消息条数上限 | `MESSAGE_POLISH_RECENT_MESSAGES_LIMIT` |
 
+- **独立队列（`__message_polish__`）**：润色请求经隔离的 `__message_polish__` 独立队列调度，发车间隔由 `queue_interval_seconds` 控制（缺省回退 `[models.message_polish].queue_interval_seconds`）。
 - **覆盖范围**：所有 AI 生成的外发消息（`send_message`、`send_private_message`、`ask_loop` 回退与最终纯文本输出）；**不含**斜杠命令、关键词回复、复读与自动提取管线。
 - **锚点保护机制**：润色前将代码块、行内代码、链接、CQ 码与附件标签替换为受保护占位符（`⟦U_KEEP_*⟧`），润色后校验原样保留，防止破坏事实、格式与资源引用。
 - **共用运行时与只读工具**：共用 `src/Undefined/services/standalone_agent_runtime.py`（`READONLY_POLISH_TOOL_NAMES`，共 3 个只读工具：`memory.list`、`group.get_member_info`、`messages.get_recent_messages`）。
@@ -1948,6 +1970,7 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 |-----------|----------|
 | `message_polish.enabled` | `MESSAGE_POLISH_ENABLED` |
 | `message_polish.max_tool_iterations` | `MESSAGE_POLISH_MAX_TOOL_ITERATIONS` |
+| `message_polish.queue_interval_seconds` | `MESSAGE_POLISH_QUEUE_INTERVAL` |
 | `message_polish.recent_messages_limit` | `MESSAGE_POLISH_RECENT_MESSAGES_LIMIT` |
 | `message_polish.timeout_seconds` | `MESSAGE_POLISH_TIMEOUT_SECONDS` |
 
@@ -2061,8 +2084,12 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 |-----------|----------|
 | `reply_judge.enabled` | `REPLY_JUDGE_ENABLED` |
 | `reply_judge.max_tool_iterations` | `REPLY_JUDGE_MAX_TOOL_ITERATIONS` |
+| `reply_judge.queue_interval_seconds` | `REPLY_JUDGE_QUEUE_INTERVAL` |
 | `reply_judge.recent_messages_limit` | `REPLY_JUDGE_RECENT_MESSAGES_LIMIT` |
+| `reply_judge.reviewer_count` | `REPLY_JUDGE_REVIEWER_COUNT` |
+| `reply_judge.silence_pass_percent` | `REPLY_JUDGE_SILENCE_PASS_PERCENT` |
 | `reply_judge.silent_memory_max_tool_iterations` | `REPLY_JUDGE_SILENT_MEMORY_MAX_TOOL_ITERATIONS` |
+| `reply_judge.silent_memory_queue_interval_seconds` | `REPLY_JUDGE_SILENT_MEMORY_QUEUE_INTERVAL` |
 | `reply_judge.silent_memory_timeout_seconds` | `REPLY_JUDGE_SILENT_MEMORY_TIMEOUT_SECONDS` |
 | `reply_judge.timeout_seconds` | `REPLY_JUDGE_TIMEOUT_SECONDS` |
 

@@ -4,18 +4,31 @@ from __future__ import annotations
 
 
 import asyncio
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 import logging
 from typing import TYPE_CHECKING, Any, cast
 
 from Undefined.ai.queue_budget import resolve_effective_retry_count
 from Undefined.ai.client.queue import QueuedLLMCallState
-from Undefined.services.queue_manager import QUEUE_LANE_BACKGROUND
+from Undefined.context import RequestContext
+from Undefined.services.queue_manager import (
+    ALL_QUEUE_LANES,
+    QUEUE_KEY_REPLY_JUDGE,
+    QUEUE_LANE_BACKGROUND,
+    QUEUE_LANE_GROUP_MENTION,
+    QUEUE_LANE_GROUP_NORMAL,
+    QUEUE_LANE_GROUP_SUPERADMIN,
+    QUEUE_LANE_PRIVATE,
+    QUEUE_LANE_SUPERADMIN,
+)
 from Undefined.utils.resources import read_text_resource
 
 if TYPE_CHECKING:
     from Undefined.ai import AIClient
     from Undefined.config import Config
     from Undefined.services.command import CommandDispatcher
+    from Undefined.services.queue_manager import QueueManager
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +42,19 @@ _STATS_ANALYSIS_FALLBACK_PROMPT = (
 )
 
 
+@dataclass(slots=True)
+class QueuedBundleState:
+    """在协调器与排队评审作业包之间共享取消状态。"""
+
+    cancelled: bool = False
+    task: asyncio.Task[Any] | None = None
+
+    def cancel(self) -> None:
+        self.cancelled = True
+        if self.task is not None and not self.task.done():
+            self.task.cancel()
+
+
 class BackgroundMixin:
     """队列分发入口与后台 LLM 任务执行。"""
 
@@ -36,6 +62,7 @@ class BackgroundMixin:
         ai: AIClient
         config: Config
         command_dispatcher: CommandDispatcher
+        queue_manager: QueueManager
 
         async def _execute_auto_reply(self, request: dict[str, Any]) -> None: ...
         async def _execute_private_reply(self, request: dict[str, Any]) -> None: ...
@@ -69,6 +96,120 @@ class BackgroundMixin:
             await self._execute_agent_intro_generation(request)
         elif req_type in {"queued_llm_call", "background_llm_call"}:
             await self._execute_queued_llm_call(request)
+        elif req_type == "reply_judge_bundle":
+            await self._execute_reply_judge_bundle(request)
+
+    def _resolve_bundle_queue_lane(self, queue_lane: Any = None) -> str:
+        queue_lane_text = str(queue_lane or "").strip().lower()
+        if queue_lane_text in ALL_QUEUE_LANES:
+            return queue_lane_text
+
+        ctx = RequestContext.current()
+        if ctx is not None:
+            ctx_lane = str(ctx.get_resource("queue_lane") or "").strip().lower()
+            if ctx_lane in ALL_QUEUE_LANES:
+                return ctx_lane
+            superadmin_qq = int(getattr(self.config, "superadmin_qq", 0) or 0)
+            if ctx.request_type == "group":
+                if superadmin_qq > 0 and ctx.sender_id == superadmin_qq:
+                    return QUEUE_LANE_GROUP_SUPERADMIN
+                if bool(ctx.get_resource("is_at_bot")):
+                    return QUEUE_LANE_GROUP_MENTION
+                return QUEUE_LANE_GROUP_NORMAL
+            if ctx.request_type == "private":
+                if superadmin_qq > 0 and (
+                    ctx.user_id == superadmin_qq or ctx.sender_id == superadmin_qq
+                ):
+                    return QUEUE_LANE_SUPERADMIN
+                return QUEUE_LANE_PRIVATE
+
+        return QUEUE_LANE_GROUP_NORMAL
+
+    async def _submit_reply_judge_bundle(
+        self,
+        runner: Callable[[], Awaitable[Any]],
+        *,
+        queue_lane: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> Any:
+        resolved_lane = self._resolve_bundle_queue_lane(queue_lane)
+        event = asyncio.Event()
+        result_holder: dict[str, Any] = {}
+        bundle_state = QueuedBundleState()
+        request: dict[str, Any] = {
+            "type": "reply_judge_bundle",
+            "runner": runner,
+            "event": event,
+            "result_holder": result_holder,
+            "_bundle_state": bundle_state,
+        }
+        if metadata:
+            for key, value in metadata.items():
+                if key not in request and not str(key).startswith("_"):
+                    request[key] = value
+            if "user_id" not in request and "sender_id" in metadata:
+                request["user_id"] = metadata["sender_id"]
+        try:
+            await self.queue_manager.add_reply_judge_bundle_request(
+                request,
+                lane=resolved_lane,
+                queue_key=QUEUE_KEY_REPLY_JUDGE,
+            )
+            await event.wait()
+        finally:
+            bundle_state.cancel()
+        error = result_holder.get("error")
+        if isinstance(error, BaseException):
+            raise error
+        return result_holder.get("value")
+
+    async def _execute_reply_judge_bundle(self, request: dict[str, Any]) -> None:
+        """执行整包并发的回复评审作业。"""
+        runner = request.get("runner")
+        event = request.get("event")
+        result_holder = request.get("result_holder")
+        bundle_state = request.get("_bundle_state")
+
+        def _finish(*, value: Any = None, error: BaseException | None = None) -> None:
+            if isinstance(result_holder, dict):
+                if error is not None:
+                    result_holder["error"] = error
+                else:
+                    result_holder["value"] = value
+            if isinstance(event, asyncio.Event):
+                event.set()
+
+        if isinstance(bundle_state, QueuedBundleState) and bundle_state.cancelled:
+            logger.info("[reply_judge_bundle_cancelled] 跳过已取消的评审作业包")
+            _finish(error=asyncio.CancelledError())
+            return
+
+        if not callable(runner):
+            err = ValueError("reply_judge_bundle 缺少可执行 runner")
+            _finish(error=err)
+            return
+
+        async def _invoke_runner() -> Any:
+            return await runner()
+
+        task: asyncio.Task[Any] = asyncio.create_task(_invoke_runner())
+        if isinstance(bundle_state, QueuedBundleState):
+            bundle_state.task = task
+            if bundle_state.cancelled:
+                task.cancel()
+        try:
+            value = await task
+        except asyncio.CancelledError as exc:
+            _finish(error=exc)
+            raise
+        except Exception as exc:
+            _finish(error=exc)
+            raise
+        else:
+            _finish(value=value)
+        finally:
+            if isinstance(bundle_state, QueuedBundleState):
+                bundle_state.task = None
 
     async def _execute_stats_analysis(self, request: dict[str, Any]) -> None:
         """执行 stats 命令的 AI 分析"""

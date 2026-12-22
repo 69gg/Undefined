@@ -62,9 +62,9 @@ graph TB
         MessageBatcher["MessageBatcher<br/>同 sender 短时合并<br/>• 按 (scope, sender_id) 分桶<br/>• T1=window_seconds 结束 batch<br/>• T2=pre_send_seconds 投机预发送<br/>• 拍一拍/buffer 内 @bot 旁路<br/>• 首条 @bot 整批走 mention 队列<br/>[services/message_batcher/]"]
 
         subgraph StandaloneAgents["独立智能体流水线 (services/)"]
-            ReplyJudge["ReplyJudge<br/>并发回复双评<br/>• 仅群聊普通消息<br/>• 异常 Fail-Open 放行<br/>[services/reply_judge.py]"]
-            SilentMemory["SilentMemory<br/>静默记忆提取<br/>• 判定不回复后异步触发<br/>• register_sink 扩展点<br/>[services/silent_memory.py]"]
-            MessagePolish["MessagePolish<br/>外发消息人格润色<br/>• 覆盖 AI 外发文本<br/>• 锚点占位符保护<br/>[services/message_polish.py]"]
+            ReplyJudge["ReplyJudge<br/>打包并发 N 评回复评审<br/>• 队列: __reply_judge__<br/>• 包内 N 位评审员并发<br/>• 有效票静默 % 仲裁 (Fail-Open)<br/>[services/reply_judge.py]"]
+            SilentMemory["SilentMemory<br/>静默记忆提取<br/>• 队列: __silent_memory__<br/>• 判静默后异步触发<br/>• register_sink 扩展点<br/>[services/silent_memory.py]"]
+            MessagePolish["MessagePolish<br/>外发消息人格润色<br/>• 队列: __message_polish__<br/>• 覆盖 AI 外发文本<br/>• 锚点占位符保护<br/>[services/message_polish.py]"]
             StandaloneRuntime["StandaloneAgentRuntime<br/>共用 XML 上下文与<br/>受控只读工具循环<br/>[standalone_agent_runtime.py]"]
         end
 
@@ -260,13 +260,13 @@ graph TB
     MessageHandler -->|"3. 自动回复"| AICoordinator
     AICoordinator -->|"3.1 入桶等待合并"| MessageBatcher
     MessageBatcher -->|"3.2 flush 合并批次"| AICoordinator
-    AICoordinator -->|"3.3 群聊普通消息双评"| ReplyJudge
-    ReplyJudge -->|"跳过回复"| SilentMemory
+    AICoordinator -->|"3.3 __reply_judge__ 独立打包队列 (包内 N 评并发)"| ReplyJudge
+    ReplyJudge -->|"达静默阈值 -> __silent_memory__ 队列"| SilentMemory
     SilentMemory -->|"register_sink / enqueue_job"| CognitiveService
     ReplyJudge -->|"复用"| StandaloneRuntime
     SilentMemory -->|"复用"| StandaloneRuntime
     MessagePolish -->|"复用"| StandaloneRuntime
-    AICoordinator -->|"3.4 外发润色"| MessagePolish
+    AICoordinator -->|"3.4 __message_polish__ 独立队列"| MessagePolish
     MessagePolish -->|"发送"| OneBotClient
     AICoordinator -->|"创建上下文"| RequestContext
     AICoordinator -->|"入队"| QueueManager
@@ -450,14 +450,17 @@ sequenceDiagram
             QM->>QM: 按模型节奏发车循环
             QM->>AC: execute_reply()
 
-            %% 独立回复双评与静默记忆提取
-            opt 启用回复双评且为群聊普通消息
-                AC->>AI: 并发回复双评 (standalone_agent_runtime)
+            %% 独立 N 评回复评审与静默记忆提取
+            opt 启用回复评审且为群聊普通消息
+                AC->>QM: 入队 __reply_judge__ 独立打包队列
+                QM->>AI: 按包发车（包内 N 位评审员并发执行）
+                AI-->>AC: 有效票静默 % 仲裁（全员失败 Fail-Open）
             end
-            alt 双方一致判定不回复
-                AC-->>ST: 静默记忆异步提取观察 (register_sink)
+            alt 达到静默拦截阈值
+                AC->>QM: 异步入队 __silent_memory__ 独立队列
+                QM-->>ST: 静默记忆提取观察 (register_sink)
                 Note over AC,ST: 提前返回；跳过 ask() 与消息外发
-            else 跳过双评或允许回复
+            else 跳过评审或允许回复
                 %% AI 调用
                 AC->>AI: ask()
                 
@@ -497,7 +500,9 @@ sequenceDiagram
                 AC->>ST: 保存总结
                 AC->>ST: end 工具入队认知任务（异步）
                 opt 启用外发润色
-                    AC->>AI: 外发消息人格润色（锚点保护）
+                    AC->>QM: 入队 __message_polish__ 独立队列
+                    QM->>AI: 外发消息人格润色（锚点保护）
+                    AI-->>AC: 返回润色文本（异常回退原文）
                 end
                 AC->>OH: 发送消息
                 OH->>OB: WebSocket API
@@ -885,9 +890,9 @@ description: 从 PDF 文件中提取文本和表格，填写表单。当用户�
 | 配置类别 | 关键配置项 | 说明 |
 |---------|-----------|------|
 | **基础配置** | `core.bot_qq`, `core.superadmin_qq`, `onebot.ws_url` | 机器人身份和连接 |
-| **模型配置** | `models.chat` / `models.vision` / `models.agent` / `models.security` / `models.reply_judge*` / `models.silent_memory` / `models.message_polish` | 各模型角色独立配置（含 `queue_interval_seconds`） |
-| **回复双评与静默记忆** | `reply_judge.enabled`, `reply_judge.*` | 群聊普通消息在主 `ai.ask()` 前执行并发双评，不回复时后台提取静默记忆（默认关闭） |
-| **外发润色** | `message_polish.enabled`, `message_polish.*` | 对 AI 生成的外发消息执行人格润色与占位符保护（默认关闭） |
+| **模型配置** | `models.chat` / `models.vision` / `models.agent` / `models.security` / `models.reply_judge*` / `models.silent_memory` / `models.message_polish` | 各模型角色独立配置（含 `queue_interval_seconds`；独立智能体模型均支持全量 `ChatModelConfig` 参数与 `[models.<key>.pool]` 模型池） |
+| **回复评审与静默记忆** | `reply_judge.enabled`, `reply_judge.*` | 群聊普通消息经 `__reply_judge__` 独立打包队列并发执行 N 评与有效票静默百分比仲裁，判静默时经 `__silent_memory__` 队列提取记忆（默认关闭） |
+| **外发润色** | `message_polish.enabled`, `message_polish.*` | 对 AI 生成的外发消息经 `__message_polish__` 独立队列执行人格润色与占位符保护（默认关闭） |
 | **功能开关** | `skills.hot_reload`, `skills.intro_autogen_enabled`, `skills.tool_search_enabled` | 热重载、自动生成和主 AI 按需工具投影 |
 | **日志配置** | `logging.level`, `logging.file_path`, `logging.max_size_mb` | 日志系统 |
 | **MCP 配置** | `mcp.config_path` | MCP 配置文件路径 |
@@ -923,11 +928,11 @@ description: 从 PDF 文件中提取文本和表格，填写表单。当用户�
 
 OneBot 消息处理任务由客户端跨连接跟踪。网络断线只结束接收循环、通知未完成的 API 请求连接失败，不等待媒体下载等处理任务即可重连；已有处理任务继续运行。主动断开、停止或取消连接任务时，会取消并等待这些处理任务收尾，连接建立或重连等待阶段收到取消也会执行同样的清理，避免后台任务遗留。
 
-### 独立智能体流水线（回复双评、静默记忆与外发润色）
+### 独立智能体流水线（打包并发 N 评、静默记忆与外发润色）
 
 - **共用运行时**（`src/Undefined/services/standalone_agent_runtime.py`）：3 个独立智能体均复用与主模型一致的 XML 上下文序列——严格分隔 `<history_archive readonly="true">` 与 `<current_input_batch>`（并按需注入只读长期记忆、短期行动记录与当前时间）——并通过 `run_standalone_tool_loop` 运行受控多轮只读查询工具循环，各自限定白名单工具集（`READONLY_JUDGE_TOOL_NAMES`、`READONLY_SILENT_MEMORY_TOOL_NAMES`、`READONLY_POLISH_TOOL_NAMES`）。
-- **前置回复双评与联动静默记忆**：在安全审查与 `MessageBatcher` 之后、主对话 `ai.ask()` 之前，仅针对群聊普通消息（跳过 `@bot`/拍一拍/私聊/WebChat）执行并发双评（`[models.reply_judge]` + `[models.reply_judge_secondary]`，异常时 Fail-Open 放行）。当判定不回复时，异步触发静默记忆提取（`[models.silent_memory]`），并提供 `register_sink` 扩展点供下游记忆接收端接入。
-- **外发出口人格润色**：所有 AI 生成的外发消息（`send_message`、`send_private_message`、`ask_loop` 回退与最终纯文本输出；不含命令/关键词/复读/自动管线）在发送前可经过 `[models.message_polish]` 润色层，并通过锚点占位符保护（`⟦U_KEEP_*⟧`）确保事实、链接、代码块与附件标签不被破坏。
+- **独立打包队列与 N 评静默仲裁**：在安全审查与 `MessageBatcher` 之后、主对话 `ai.ask()` 之前，仅针对群聊普通消息（跳过 `@bot`/拍一拍/私聊/WebChat）投递至 `__reply_judge__` 独立打包队列（包间发车间隔由 `[reply_judge].queue_interval_seconds` 控制），包内并发执行 `reviewer_count` 位评审员（支持 `[[models.reply_judge.reviewers]]` 继承 `[models.reply_judge]`、循环补齐或显式 `count`，若任意项设 `count` 则加和必须严格等于 `reviewer_count`；未配置列表时回退 `[models.reply_judge]` / `[models.reply_judge_secondary]`）。仲裁仅按有效票计算判无需回复占比，达到 `[reply_judge].silence_pass_percent` 时拦截回复（失败票被剔除，全员失败 Fail-Open 放行）。判静默后经 `__silent_memory__` 独立队列（间隔由 `[reply_judge].silent_memory_queue_interval_seconds` 控制，缺省回退 `[models.silent_memory].queue_interval_seconds`）异步触发静默记忆提取，并提供 `register_sink` 扩展点。
+- **外发出口人格润色**：所有 AI 生成的外发消息（`send_message`、`send_private_message`、`ask_loop` 回退与最终纯文本输出；不含命令/关键词/复读/自动管线）在发送前可经 `__message_polish__` 独立队列（间隔由 `[message_polish].queue_interval_seconds` 控制，缺省回退 `[models.message_polish].queue_interval_seconds`）进入 `[models.message_polish]` 润色层，并通过锚点占位符保护（`⟦U_KEEP_*⟧`）确保事实、链接、代码块与附件标签不被破坏。4 个独立智能体模型段及 `[[models.reply_judge.reviewers]]` 条目均支持全量 `ChatModelConfig` 级参数与 `[models.<key>.pool]` 模型池。
 
 ### "车站-列车" 队列模型
 
