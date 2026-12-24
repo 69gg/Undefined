@@ -1,3 +1,15 @@
+## v3.26.0 提示词规则补齐与安全检测解码工具循环
+
+本版本补齐主对话与独立智能体在超时回执、收件人闸门、静默记忆元否定与外发润色保真上的提示词规则缺口，同时移除安全检测与 Naga 外发审核中硬编码的 `max_tokens` 与手工 `thinking` 覆写，并为注入检测接入支持 5 个常用纯内存解码工具的多轮工具循环。
+
+- 超时回执重试授权与并发安抚收紧：同步更新 `res/prompts/undefined.xml`、`res/prompts/undefined_nagaagent.xml`、`res/IMPORTANT/each.md` 与 `res/prompts/reply_judge.xml`，明确历史超时或失败回执（如 `TimeoutError`）不构成自动重试授权，区分无 `@` 催促静默结束、有 `@` 无显式重试指令时如实说明未完成并询问是否重试、以及明确重试指令按新请求执行；并发安抚/熔断回应须先通过收件人闸门（`forbidden_trigger` 与收件人闸门优先），且在【进行中的任务】无对应记录时禁止虚构后台进度。
+- 静默记忆元否定二分法：同步更新 `res/prompts/silent_memory.xml`、两个主提示词、`res/IMPORTANT/each.md` 及 `res/prompts/historian_rewrite.md`、`res/prompts/historian_profile_merge.md`，明确无旧误记的纯玩笑、玩梗或复读直接丢弃（`observations=[]`、`memo=""`），严禁写入冗余元否定记录；仅当已核实旧记忆/旧侧写确有误记且本人明确澄清时才记录纠错观察并交由史官清理旧条目。
+- 外发润色否定强调与软锚点保真：更新 `res/prompts/message_polish.xml`，要求保留承载否定、排除或状态限定的加粗强调标记（如 `**不**`、`**未**`、`**非**`）或改写为无歧义短语，禁止裸删加粗引发词边界歧义，并在输出前逐项核对普通正文中的数字、百分比、区间、版本号、日期时间、端口/错误码、金额单位与完成状态词；主提示词同步补充避免单字裸加粗的源头规范。
+- 安全检测与 Naga 审核全量配置透传：在 `src/Undefined/services/security.py` 中移除 `detect_injection` 硬编码的 `max_tokens=10`、`moderate_naga_message` 硬编码的 `max_tokens=160` 以及两处绕过 `thinking_param_enabled` 的手工 `thinking` 覆写，改为通过 `_resolve_model_max_tokens` 原样透传配置（遵循 OpenAI 模式非正数省略上限、Anthropic Messages 要求正整数语义），并同步完善 `config.toml.example` 注释。
+- 注入检测解码工具循环：新增纯内存白名单解码模块 `src/Undefined/services/security_decode_tools.py`，提供 `decode_base64`（标准/URL-safe/自动补 padding）、`decode_html_entities`（`html5`/`xml`）、`decode_url`（按连续 `%XX` 逐段解码并可选 `plus_as_space`）、`decode_unicode_escape`（含多层双反斜杠折叠与 UTF-16 代理对合并）和 `decode_hex`（兼容前缀与常见分隔符）5 个工具，均支持文本字符集 `encoding` 校验、多层解码 `layers`（1..5）与长度截断保护；`detect_injection` 接入 `run_standalone_tool_loop`（沿用主对话 `1000` 轮与 `compute_queued_llm_timeout_seconds` 预算）并更新 `res/prompts/injection_detector.txt`，维持异常与截断 Fail-Closed 语义，配套补齐单元与回归测试。
+
+---
+
 ## v3.25.0 群聊回复双评、静默记忆提取与外发人格润色智能体
 
 本版本新增两套默认关闭、支持独立开关与热更新的独立智能体流水线：群聊普通消息在安全审查与消息合并之后、进入主对话之前，可并发执行双评判断并按一致否决联动触发静默记忆提取；所有 AI 生成的外发对话消息在发送前可经过独立人格润色智能体优化表达。三个独立智能体均使用从主提示词拆分并专项优化的独立提示词，复用与主模型同构的 XML 历史归档与整批输入分隔格式，并具备受控只读查询工具能力。
