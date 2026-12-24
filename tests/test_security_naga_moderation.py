@@ -108,3 +108,37 @@ async def test_moderate_naga_message_returns_error_allowed_when_tool_call_missin
 
     assert result.blocked is False
     assert result.status == "error_allowed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("configured_max_tokens", [0, 320])
+async def test_moderate_naga_message_passes_max_tokens_and_no_forced_thinking(
+    configured_max_tokens: int,
+) -> None:
+    service = object.__new__(SecurityService)
+    requester = _FakeRequester()
+    model_config = SimpleNamespace(
+        api_mode="chat_completions",
+        thinking_enabled=False,
+        thinking_param_enabled=False,
+        model_name="naga-model",
+        max_tokens=configured_max_tokens,
+    )
+    service.config = cast(
+        Any,
+        SimpleNamespace(
+            naga_model=model_config,
+            security_model=model_config,
+        ),
+    )
+    service._requester = cast(Any, requester)
+
+    result = await service.moderate_naga_message(
+        message_format="text",
+        content="hello",
+    )
+
+    assert result.blocked is True
+    assert len(requester.calls) == 1
+    assert requester.calls[0]["max_tokens"] == configured_max_tokens
+    assert "thinking" not in requester.calls[0]

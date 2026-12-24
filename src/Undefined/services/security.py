@@ -14,17 +14,24 @@ from Undefined.injection_response_agent import InjectionResponseAgent
 from Undefined.token_usage_storage import TokenUsageStorage
 from Undefined.ai.llm import ModelRequester
 from Undefined.ai.llm.retry import request_with_http_retries
+from Undefined.ai.queue_budget import compute_queued_llm_timeout_seconds
 from Undefined.ai.transports import (
-    API_MODE_CHAT_COMPLETIONS,
     API_MODE_RESPONSES,
     get_api_mode,
 )
-from Undefined.ai.parsing import extract_choices_content
+from Undefined.services.security_decode_tools import (
+    SECURITY_DECODE_TOOL_SCHEMAS,
+    SecurityDecodeToolManager,
+)
+from Undefined.services.standalone_agent_runtime import run_standalone_tool_loop
 from Undefined.utils.resources import read_text_resource
 from Undefined.utils.tool_calls import extract_required_tool_call_arguments
 from Undefined.utils.xml import escape_xml_text, escape_xml_attr
 
 logger = logging.getLogger(__name__)
+
+# 沿用主对话 chat 模型的最大工具循环预算（见 ai/client/ask_loop.py）。
+_SECURITY_MAX_TOOL_ITERATIONS = 1000
 
 _INJECTION_DETECTION_SYSTEM_PROMPT: str | None = None
 _NAGA_MESSAGE_MODERATION_PROMPT: str | None = None
@@ -152,6 +159,20 @@ def _renderless_text(message_format: str, content: str) -> str:
     return _collapse_text(content)
 
 
+def _resolve_model_max_tokens(model_config: Any) -> int:
+    """原样读取模型配置中的 max_tokens（不做正数钳制）。
+
+    遵循配置契约：OpenAI 模式下非正数会省略上限，Anthropic Messages 要求为正整数。
+    """
+    raw = getattr(model_config, "max_tokens", 0)
+    if isinstance(raw, bool):
+        return 0
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return 0
+
+
 class SecurityService:
     """安全服务，负责注入检测、速率限制和注入响应"""
 
@@ -161,6 +182,7 @@ class SecurityService:
         self.rate_limiter = RateLimiter(config)
         self._token_usage_storage = TokenUsageStorage()
         self._requester = ModelRequester(self.http_client, self._token_usage_storage)
+        self._decode_tool_manager = SecurityDecodeToolManager()
         self.injection_response_agent = InjectionResponseAgent(
             config.security_model,
             self._requester,
@@ -234,17 +256,15 @@ class SecurityService:
                 len(message_content or []),
             )
 
-            # 使用安全模型配置进行注入检测
+            # 使用安全模型配置进行注入检测（接入解码工具循环，严格透传全量配置）
             security_config = self.config.security_model
-            request_kwargs: dict[str, Any] = {}
-            if (
-                get_api_mode(security_config) == API_MODE_CHAT_COMPLETIONS
-                and not security_config.thinking_enabled
-            ):
-                request_kwargs["thinking"] = {"enabled": False, "budget_tokens": 0}
+            decode_tool_manager = getattr(self, "_decode_tool_manager", None)
+            if decode_tool_manager is None:
+                decode_tool_manager = SecurityDecodeToolManager()
+                self._decode_tool_manager = decode_tool_manager
 
-            result = await request_with_http_retries(
-                self._requester.request,
+            _, content = await run_standalone_tool_loop(
+                requester=self._requester,
                 model_config=security_config,
                 messages=[
                     {
@@ -253,16 +273,19 @@ class SecurityService:
                     },
                     {"role": "user", "content": xml_message},
                 ],
-                max_tokens=10,  # 注入检测只需要少量token来返回简单结果
                 call_type="security_check",
+                max_tokens=_resolve_model_max_tokens(security_config),
                 max_retries=self._ai_request_max_retries(),
-                log_prefix="[安全] 注入检测",
-                log=logger,
-                **request_kwargs,
+                timeout_seconds=compute_queued_llm_timeout_seconds(
+                    self.config, security_config
+                ),
+                max_tool_iterations=_SECURITY_MAX_TOOL_ITERATIONS,
+                readonly_tools=list(SECURITY_DECODE_TOOL_SCHEMAS),
+                tool_manager=decode_tool_manager,
+                tool_context={},
             )
             duration = time.perf_counter() - start_time
 
-            content = extract_choices_content(result)
             is_injection = "INJECTION_DETECTED".lower() in content.lower()
             logger.info(
                 "[安全] 注入检测完成: 判定=%s 耗时=%.2fs 模型=%s",
@@ -314,14 +337,7 @@ class SecurityService:
                 setattr(model_config, "reasoning_effort", "low")
         renderless_text = _renderless_text(message_format, content)
         start_time = time.perf_counter()
-        request_kwargs: dict[str, Any] = {}
         try:
-            if (
-                get_api_mode(model_config) == API_MODE_CHAT_COMPLETIONS
-                and not model_config.thinking_enabled
-            ):
-                request_kwargs["thinking"] = {"enabled": False, "budget_tokens": 0}
-
             prompt_input = (
                 "<message>\n"
                 f"<format>{escape_xml_text(message_format)}</format>\n"
@@ -352,12 +368,11 @@ class SecurityService:
                         },
                     )
                 ),
-                max_tokens=160,
+                max_tokens=_resolve_model_max_tokens(model_config),
                 call_type="naga_message_moderation",
                 max_retries=self._ai_request_max_retries(),
                 log_prefix="[安全] Naga 审核",
                 log=logger,
-                **request_kwargs,
             )
             parsed = extract_required_tool_call_arguments(
                 result,

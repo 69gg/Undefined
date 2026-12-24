@@ -262,8 +262,8 @@ api_key = ""
 # zh: Security 模型名称。
 # en: Security model name.
 model_name = ""
-# zh: 可选限制：OpenAI 模式下非正数会省略上限，Anthropic Messages 要求为正整数。
-# en: Optional generation limit; non-positive values omit it in OpenAI modes, while Anthropic Messages requires a positive integer.
+# zh: 可选限制：OpenAI 模式下非正数会省略上限，Anthropic Messages 要求为正整数。安全检测已接入按需解码工具循环并严格透传此值；开启 thinking 或工具调用时建议调大或设为 0（OpenAI 模式）。
+# en: Optional generation limit; non-positive values omit it in OpenAI modes, while Anthropic Messages requires a positive integer. Injection detection uses a decode tool loop and passes this value through directly; raise it or set 0 (OpenAI modes) when enabling thinking or tool calls.
 max_tokens = 100
 
 # zh: 模型上下文窗口上限（token），用于 /summary 分块与 Prompt 预算；须与上游模型能力一致。
@@ -336,8 +336,8 @@ api_key = ""
 # zh: Naga 审核模型名称。
 # en: Naga moderation model name.
 model_name = ""
-# zh: 可选限制：OpenAI 模式下非正数会省略上限，Anthropic Messages 要求为正整数。
-# en: Optional generation limit; non-positive values omit it in OpenAI modes, while Anthropic Messages requires a positive integer.
+# zh: 可选限制：OpenAI 模式下非正数会省略上限，Anthropic Messages 要求为正整数。Naga 外发审核严格透传此值；开启 thinking 或结构化工具调用时请确保上限充足。
+# en: Optional generation limit; non-positive values omit it in OpenAI modes, while Anthropic Messages requires a positive integer. Naga outbound moderation passes this value through directly; keep enough headroom when thinking or structured tool calls are enabled.
 max_tokens = 160
 
 # zh: 模型上下文窗口上限（token），用于 /summary 分块与 Prompt 预算；须与上游模型能力一致。
