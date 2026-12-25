@@ -203,7 +203,9 @@ model_name = "gpt-4o-mini"
 | `process_every_message` | `true` | 群聊是否处理每条消息 | 关闭后仅处理 @ 触发 |
 | `process_private_message` | `true` | 是否处理私聊回复 | 关闭后私聊只记录历史，不回复 |
 | `process_poke_message` | `true` | 是否响应拍一拍 | 关闭后忽略 poke |
-| `mention_only_group_ids` | `[]` | 仅响应 @机器人 的群号列表 | 对包括超级管理员在内的所有人生效；引用回复机器人消息不算 @。名单内群的普通消息跳过 AI 回复；历史记录、关键词回复、复读、自动提取管线、自动化工作流与 @/私聊/拍一拍不受影响。与 `process_every_message=false` 叠加时普通消息更早被丢弃（管线/自动化也不会运行）；普通消息仍写入历史但不做注入检测。支持热更新 |
+| `process_every_message_mode` | `"off"` | 群聊“处理每条普通消息”黑白名单模式（语义对齐 `[access]`）：`off` / `blacklist` / `allowlist` | `allowlist` 模式下 `process_every_message_allowed_group_ids` 留空 = 不限制（所有群都启用），仅非空时才按名单放行。受限群的普通消息跳过 AI 自动回复，历史记录、关键词回复、复读、自动提取管线、自动化工作流与 @/私聊/拍一拍不受影响；引用回复机器人消息不算 @。与 `process_every_message=false` 叠加时普通消息更早被丢弃。支持热更新 |
+| `process_every_message_allowed_group_ids` | `[]` | 允许处理每条普通群消息的群号白名单 | `allowlist` 模式生效；留空 = 不限制（所有群都启用）。支持热更新 |
+| `process_every_message_blocked_group_ids` | `[]` | 仅响应 @机器人 的群号黑名单 | `blacklist` 模式生效；对包括超级管理员在内的所有人生效。支持热更新 |
 | `context_recent_messages_limit` | `20` | 注入到提示词的最近历史条数；当前输入批次发车入队前冻结为请求级快照 | `<0` 视为 `0`（关闭注入）；无固定上限，受 `max_records` 与存储约束；已入队请求不受后续消息或配置热更新影响 |
 | `ai_request_max_retries` | `2` | 单次 LLM 请求失败重试次数；无工具调用且实际 `assistant.content` 为空白时也走此路径，原样重试同一轮请求。安全模型注入检测、Naga 审核与注入回复在遇到可重试 HTTP 错误（429 / 5xx）时同样使用该次数 | `<0` 自动回退到 `0`；支持热更新 |
 | `group_llm_queue_max_pending` | `128` | 每模型普通群聊 LLM 等待队列的新请求准入上限；支持环境变量 `GROUP_LLM_QUEUE_MAX_PENDING` | 必须为正整数，非法值报错；支持热更新，调低不会丢弃已接收请求 |
@@ -463,20 +465,19 @@ Prompt caching 补充：
 
 #### `[[models.reply_judge.reviewers]]` 评审员列表
 
-- 可选表数组，用于配置每次 `__reply_judge__` 打包批次内并发执行的评审员。
-- 每项均支持全量 `ChatModelConfig` 级参数（含 `request_params`、`pool` 与 `use_proxy` 继承等）；未填写字段继承 `[models.reply_judge]`。
-- 席位分配方式：
-  - 仅配置 1 项：每次评审将该模型并发调用 `reviewer_count` 次。
+- 可选表数组，用于配置多个异构评审模型或按群专属评审团（配置体验对齐 `models.pool`）。
+- 每项均支持全量 `ChatModelConfig` 级参数（含 `request_params`、`pool` 与 `use_proxy` 继承等），未填写字段继承 `[models.reply_judge]`。
+- 新增字段：`name`（可选标识名）、`group_ids`（可选，留空 = 通用评审员，填群号 = 仅用于这些群）、`count`（可选正整数，留空表示未指定）。
+- **按群回退顺序（从高到低）**：
+  1. 当前群匹配了带 `group_ids` 的专属评审员 → 只使用该群专属的评审员列表；
+  2. 没有匹配到专属评审员，但配置了 `group_ids` 留空的通用评审员 → 使用通用评审员列表；
+  3. 以上都没有 → 使用该群对应的主评审模型（先看 `[[models.reply_judge.group_models]]`，再回退 `[models.reply_judge]`）。
+- **席位分配与 `count` 校验**：
+  - 仅配置 1 项：并发调用 `reviewer_count` 次。
   - 配置多项且未设 `count`：按列表顺序循环补齐至 `reviewer_count` 位。
-  - 显式设置 `count`（正整数）：指定该评审员在每次评审中被并发调用的次数。
-- **加和校验规则**：若**任意**项设置了 `count`，所有项的 `count` 之和（未设项按 `1` 计）必须严格等于 `[reply_judge].reviewer_count`，否则配置加载与热更新会被驳回。
+  - 通用评审员与每个有专属评审员的群分别独立校验：若某组内任意项设置了 `count`，该组 `count` 之和（未设项按 `1` 计）必须严格等于 `[reply_judge].reviewer_count`，否则配置加载、热更新与 WebUI 保存会被驳回。
 
-#### `[models.reply_judge_secondary]` 回复评审次评审模型
-
-- 可选模型覆盖，用于未配置 `[[models.reply_judge.reviewers]]` 时的次评审；可配置异构模型实现差异化评审。支持全量 `ChatModelConfig` 级参数（含 `request_params`）与 `[models.reply_judge_secondary.pool]` 模型池。
-- 回退链：整个节缺失且无任何 `REPLY_JUDGE_SECONDARY_MODEL_*` 环境变量覆盖时，完整回退到 `[models.reply_judge]`（后者再回退到 `[models.agent]`）。
-- 存在覆盖时，未填写字段（含 `use_proxy`）逐项继承 `[models.reply_judge]`（`request_params` 合并）；如需关闭继承的代理，必须显式设置 `use_proxy = false`。
-- 环境变量前缀：`REPLY_JUDGE_SECONDARY_MODEL_*`（覆盖全部 21 个通用生成模型字段）。
+> 若需配置多个异构评审模型，请统一使用 `[[models.reply_judge.reviewers]]`。旧配置 `[models.reply_judge_secondary]` 已从模板与文档移除，解析层仍保留兼容并输出弃用告警。
 
 #### `[models.silent_memory]` 静默记忆提取模型
 
@@ -526,7 +527,6 @@ Prompt caching 补充：
 - `[models.chat.pool]` / `[[models.chat.pool.models]]`
 - `[models.agent.pool]` / `[[models.agent.pool.models]]`
 - `[models.reply_judge.pool]` / `[[models.reply_judge.pool.models]]`（以及 `[[models.reply_judge.reviewers]]` 内嵌 `pool`）
-- `[models.reply_judge_secondary.pool]` / `[[models.reply_judge_secondary.pool.models]]`
 - `[models.silent_memory.pool]` / `[[models.silent_memory.pool.models]]`
 - `[models.message_polish.pool]` / `[[models.message_polish.pool.models]]`
 
@@ -547,6 +547,26 @@ Prompt caching 补充：
 - 以上可选字段缺省继承主模型
 - `use_proxy` 是每个池条目独立开关，默认 `false`，不继承主模型，也没有池级总开关
 - `queue_interval_seconds<=0` 表示事件驱动立即发车；`>0` 时按间隔扫描。
+
+### 4.4.10 按群指定全量模型配置（`[[models.<kind>.group_models]]`）
+
+支持全部 11 种对话/生成/判断类模型：`chat`、`vision`、`security`、`naga`、`agent`、`historian`、`summary`、`reply_judge`、`silent_memory`、`message_polish`、`grok`（`embedding` / `rerank` / `image_gen` / `image_edit` 保持全局配置）。
+
+- **全量参数无阉割**：每条 `[[models.<kind>.group_models]]` 都支持 `group_ids = [群号, ...]` 以及全部 22 项 LLM 参数（含 `api_url`、`api_key`、`model_name`、`max_tokens`、`context_window_tokens`、`queue_interval_seconds`、`api_mode`、`thinking_*`、`reasoning_*`、`responses_*`、`prompt_cache_enabled`、`stream_enabled`、`use_proxy`、`request_params`）；未填写字段逐项继承对应主模型。
+- **优先级与回退**：
+  - 群号命中 `group_models` 时，优先使用群专属配置（跳过默认模型池）；
+  - 未命中的群自动回退到主模型（模型池未开启时不产生任何额外影响）；
+  - 同一模型中若同一群号重复出现在多条 `group_models` 里，或某条缺少有效正整数 `group_ids`，配置加载、热更新与 WebUI 保存会直接报错拒绝。
+- **示例**：
+
+```toml
+[[models.chat.group_models]]
+group_ids = [123456, 234567]
+model_name = "claude-sonnet-4"
+api_url = "https://api.example.com/v1"
+api_key = "sk-vip"
+max_tokens = 8192
+```
 
 `request_params` 继承规则：
 - `[[models.<key>.pool.models]]` 的 `request_params` 会与主模型按顶层键浅合并。
@@ -817,6 +837,9 @@ document_instruction = "passage: "
 | 字段 | 默认值 | 最小值 / 范围 | 说明 | 环境变量 |
 |---|---:|---:|---|---|
 | `enabled` | `false` | — | 回复评审与静默记忆提取共用总开关 | `REPLY_JUDGE_ENABLED` |
+| `mode` | `"off"` | `off` / `blacklist` / `allowlist` | 回复评审与静默记忆提取共用的群黑白名单模式（语义对齐 `[access]`；`allowlist` 模式下 `allowed_group_ids` 留空 = 不限制） | `REPLY_JUDGE_MODE` |
+| `allowed_group_ids` | `[]` | — | 允许启用回复评审与静默记忆提取的群号白名单（留空 = 不限制） | `REPLY_JUDGE_ALLOWED_GROUP_IDS` |
+| `blocked_group_ids` | `[]` | — | 禁用回复评审与静默记忆提取的群号黑名单（`blacklist` 模式生效） | `REPLY_JUDGE_BLOCKED_GROUP_IDS` |
 | `reviewer_count` | `2` | `1` | 每次 `__reply_judge__` 打包批次内并发执行的评审员总数 | `REPLY_JUDGE_REVIEWER_COUNT` |
 | `silence_pass_percent` | `100.0` | `(0, 100]` | 静默拦截通过百分比；仅按**有效票**计算判无需回复占比（全员失败 Fail-Open） | `REPLY_JUDGE_SILENCE_PASS_PERCENT` |
 | `queue_interval_seconds` | `1.0` | — | `__reply_judge__` 独立打包队列的包间发车间隔（秒；`<=0` 到达即发车，包内 N 位评审员并发执行） | `REPLY_JUDGE_QUEUE_INTERVAL` |
@@ -828,7 +851,7 @@ document_instruction = "passage: "
 | `silent_memory_max_tool_iterations` | `3` | `0` | 静默记忆提取最大只读工具调用轮次 | `REPLY_JUDGE_SILENT_MEMORY_MAX_TOOL_ITERATIONS` |
 
 - **触发范围**：仅作用于群聊普通消息（在安全审查与 `MessageBatcher` 之后、主对话 `ai.ask()` 之前），跳过 `@bot`、拍一拍、私聊与 WebChat。
-- **独立打包队列（`__reply_judge__`）**：评审请求进入隔离的 `__reply_judge__` 队列并按 `queue_interval_seconds` 控制包间发车间隔；排队等待默认上限 `60s`，超时自动 Fail-Open 放行进入主对话（取消仍原样传播），已取消/超时的作业包出队时立即跳过且不占用发车间隔。单包发车后，包内 `reviewer_count` 位评审员并发执行（优先使用 `[[models.reply_judge.reviewers]]`，未配置时回退 `[models.reply_judge]` / `[models.reply_judge_secondary]`）。
+- **独立打包队列（`__reply_judge__`）**：评审请求进入隔离的 `__reply_judge__` 队列并按 `queue_interval_seconds` 控制包间发车间隔；排队等待默认上限 `60s`，超时自动 Fail-Open 放行进入主对话（取消仍原样传播），已取消/超时的作业包出队时立即跳过且不占用发车间隔。单包发车后，包内 `reviewer_count` 位评审员并发执行（优先按群匹配 `[[models.reply_judge.reviewers]]`，其次通用评审员，再回退 `[[models.reply_judge.group_models]]` / `[models.reply_judge]`）。
 - **有效票静默百分比仲裁与 Fail-Open**：超时、异常或未返回有效判定的票会被剔除，仅按有效票计算判无需回复占比；占比 `>= silence_pass_percent` 时判定静默并跳过主对话回复。若全员失败（无有效票），则 Fail-Open 放行进入主对话流程。
 - **`count` 加和校验**：若任意 `[[models.reply_judge.reviewers]]` 项设置了 `count`，所有项之和（未设项按 `1` 计）必须严格等于 `reviewer_count`，否则配置加载与热更新会被驳回。
 - **静默记忆联动（`__silent_memory__`）**：与回复评审共用 `enabled` 开关；达到静默拦截阈值后，经隔离的 `__silent_memory__` 独立队列（间隔由 `silent_memory_queue_interval_seconds` 控制，缺省回退 `[models.silent_memory].queue_interval_seconds`），使用 `[models.silent_memory]` 与 `res/prompts/silent_memory.xml` 后台异步提取观察。
@@ -843,6 +866,11 @@ document_instruction = "passage: "
 | 字段 | 默认值 | 最小值 | 说明 | 环境变量 |
 |---|---:|---:|---|---|
 | `enabled` | `false` | — | 外发消息人格润色独立开关 | `MESSAGE_POLISH_ENABLED` |
+| `mode` | `"off"` | `off` / `blacklist` / `allowlist` | 润色会话黑白名单模式（语义对齐 `[access]`；`allowlist` 模式下群聊/私聊各自判断，某维度留空 = 该维度不限制） | `MESSAGE_POLISH_MODE` |
+| `allowed_group_ids` | `[]` | — | 允许启用润色的群号白名单（留空 = 群聊不限制） | `MESSAGE_POLISH_ALLOWED_GROUP_IDS` |
+| `blocked_group_ids` | `[]` | — | 禁用润色的群号黑名单（`blacklist` 模式生效） | `MESSAGE_POLISH_BLOCKED_GROUP_IDS` |
+| `allowed_private_ids` | `[]` | — | 允许启用润色的私聊 QQ 白名单（留空 = 私聊不限制） | `MESSAGE_POLISH_ALLOWED_PRIVATE_IDS` |
+| `blocked_private_ids` | `[]` | — | 禁用润色的私聊 QQ 黑名单（`blacklist` 模式生效） | `MESSAGE_POLISH_BLOCKED_PRIVATE_IDS` |
 | `queue_interval_seconds` | `1.0` | — | `__message_polish__` 独立队列的发车间隔（秒；不设置时回退到 `[models.message_polish].queue_interval_seconds`） | `MESSAGE_POLISH_QUEUE_INTERVAL` |
 | `timeout_seconds` | `30.0` | `1.0` | 单次润色请求超时（秒） | `MESSAGE_POLISH_TIMEOUT_SECONDS` |
 | `max_tool_iterations` | `2` | `0` | 润色最大只读工具调用轮次 | `MESSAGE_POLISH_MAX_TOOL_ITERATIONS` |
@@ -1593,7 +1621,7 @@ Management 的 WebUI 配置按 [§4.23](#423-webui) 的时机生效：密码和�
 - 模型发车间隔 / 模型名 / 模型池变更（队列间隔刷新）
 - `models.grok.model_name` / `models.grok.queue_interval_seconds`（队列间隔刷新）
 - `models.summary` / `models.historian` / `models.grok` 的非队列字段会刷新 AI 运行时配置，但不会重建聊天、视觉或 Agent 模型客户端；其中 `models.summary` 热更新会重建摘要服务，`/summary`/`/sum`、SummaryService（如 `/bugfix`）会立即使用专用 summary 模型配置；主 AI 调用的 `summary_agent` 始终走 `models.agent`（及 agent 模型池）。
-- `[reply_judge]` / `[message_polish]` 以及 4 个可选模型覆盖段（`models.reply_judge`、`models.reply_judge_secondary`、`models.silent_memory`、`models.message_polish`）均支持经 `apply_runtime_config` 热应用，无需重启；其中 `queue_interval_seconds` 或 `model_name` 变更同时会刷新队列间隔。
+- `[reply_judge]` / `[message_polish]`（含各自 `mode` 与黑白名单字段）、`core.process_every_message_mode` / `process_every_message_allowed_group_ids` / `process_every_message_blocked_group_ids`、11 种模型的 `group_models`、以及可选模型覆盖段（`models.reply_judge`、`models.reply_judge.reviewers`、`models.silent_memory`、`models.message_polish`）均支持热更新，无需重启；其中 `queue_interval_seconds`、`model_name` 或 `group_models` 变更同时会刷新队列间隔。
 
 #### 消息总结模型路由（易混淆）
 
@@ -2026,32 +2054,6 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 | `models.reply_judge.thinking_param_enabled` | `REPLY_JUDGE_MODEL_THINKING_PARAM_ENABLED` |
 | `models.reply_judge.thinking_tool_call_compat` | `REPLY_JUDGE_MODEL_THINKING_TOOL_CALL_COMPAT` |
 | `models.reply_judge.use_proxy` | `REPLY_JUDGE_MODEL_USE_PROXY` |
-
-#### `models.reply_judge_secondary`
-
-| TOML 路径 | 环境变量 |
-|-----------|----------|
-| `models.reply_judge_secondary.api_key` | `REPLY_JUDGE_SECONDARY_MODEL_API_KEY` |
-| `models.reply_judge_secondary.api_mode` | `REPLY_JUDGE_SECONDARY_MODEL_API_MODE` |
-| `models.reply_judge_secondary.api_url` | `REPLY_JUDGE_SECONDARY_MODEL_API_URL` |
-| `models.reply_judge_secondary.context_window_tokens` | `REPLY_JUDGE_SECONDARY_MODEL_CONTEXT_WINDOW_TOKENS` |
-| `models.reply_judge_secondary.max_tokens` | `REPLY_JUDGE_SECONDARY_MODEL_MAX_TOKENS` |
-| `models.reply_judge_secondary.model_name` | `REPLY_JUDGE_SECONDARY_MODEL_NAME` |
-| `models.reply_judge_secondary.prompt_cache_enabled` | `REPLY_JUDGE_SECONDARY_MODEL_PROMPT_CACHE_ENABLED` |
-| `models.reply_judge_secondary.queue_interval_seconds` | `REPLY_JUDGE_SECONDARY_MODEL_QUEUE_INTERVAL` |
-| `models.reply_judge_secondary.reasoning_content_replay` | `REPLY_JUDGE_SECONDARY_MODEL_REASONING_CONTENT_REPLAY` |
-| `models.reply_judge_secondary.reasoning_effort` | `REPLY_JUDGE_SECONDARY_MODEL_REASONING_EFFORT` |
-| `models.reply_judge_secondary.reasoning_enabled` | `REPLY_JUDGE_SECONDARY_MODEL_REASONING_ENABLED` |
-| `models.reply_judge_secondary.responses_force_stateless_replay` | `REPLY_JUDGE_SECONDARY_MODEL_RESPONSES_FORCE_STATELESS_REPLAY` |
-| `models.reply_judge_secondary.responses_tool_choice_compat` | `REPLY_JUDGE_SECONDARY_MODEL_RESPONSES_TOOL_CHOICE_COMPAT` |
-| `models.reply_judge_secondary.stream_enabled` | `REPLY_JUDGE_SECONDARY_MODEL_STREAM_ENABLED` |
-| `models.reply_judge_secondary.system_prompt_as_user` | `REPLY_JUDGE_SECONDARY_MODEL_SYSTEM_PROMPT_AS_USER` |
-| `models.reply_judge_secondary.thinking_budget_tokens` | `REPLY_JUDGE_SECONDARY_MODEL_THINKING_BUDGET_TOKENS` |
-| `models.reply_judge_secondary.thinking_enabled` | `REPLY_JUDGE_SECONDARY_MODEL_THINKING_ENABLED` |
-| `models.reply_judge_secondary.thinking_include_budget` | `REPLY_JUDGE_SECONDARY_MODEL_THINKING_INCLUDE_BUDGET` |
-| `models.reply_judge_secondary.thinking_param_enabled` | `REPLY_JUDGE_SECONDARY_MODEL_THINKING_PARAM_ENABLED` |
-| `models.reply_judge_secondary.thinking_tool_call_compat` | `REPLY_JUDGE_SECONDARY_MODEL_THINKING_TOOL_CALL_COMPAT` |
-| `models.reply_judge_secondary.use_proxy` | `REPLY_JUDGE_SECONDARY_MODEL_USE_PROXY` |
 
 #### `models.silent_memory`
 

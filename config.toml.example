@@ -22,9 +22,19 @@ process_private_message = true
 # zh: 是否响应拍一拍。关闭后拍一拍事件将被忽略。
 # en: Respond to poke events. If disabled, poke events are ignored.
 process_poke_message = true
-# zh: 仅响应 @机器人 的群号列表（对包括超级管理员在内的所有人生效）。名单内群的普通消息不触发 AI 回复，但历史记录、关键词回复、复读、自动提取管线、自动化工作流与 @/私聊/拍一拍照常；引用回复机器人消息不算 @，不会触发。支持热更新。
-# en: Group IDs that only respond to @mentions (applies to everyone, including superadmins). In listed groups, plain messages skip the AI reply while history, keyword replies, repeats, auto-extract pipelines, automations, @/private/poke handling all keep working; quoting a bot message does not count as an @ mention and will not trigger. Hot reload supported.
-mention_only_group_ids = []
+# zh: 群消息“处理每条普通消息”的黑白名单模式（语义对齐 [access]）：off（不限制）/ blacklist（按黑名单排除）/ allowlist（仅白名单内启用）。
+# zh: 注意：allowlist 模式下，如果 allowed_group_ids 留空，表示不限制（所有群都启用），仅非空时才按名单放行。
+# zh: 受限群的普通消息仍保留历史记录、关键词回复、复读、自动提取管线和自动化工作流，仅跳过非 @ 的 AI 自动回复；@机器人/引用不触发限制。支持热更新。
+# en: Allowlist/blacklist mode for handling every ordinary group message (matches [access]): off (unrestricted) / blacklist / allowlist.
+# en: Note: In allowlist mode, an empty allowed_group_ids list means unrestricted (enabled for all groups); filtering applies only when non-empty.
+# en: In restricted groups, history, keyword replies, repeats, auto-extract pipelines, and automations keep working; only non-@ AI auto-replies are skipped. Hot reload supported.
+process_every_message_mode = "off"
+# zh: 允许处理每条普通群消息的群号白名单（allowlist 模式生效；留空 = 不限制，所有群都启用）。
+# en: Group IDs allowed to process every ordinary message (allowlist mode; empty = unrestricted, all groups enabled).
+process_every_message_allowed_group_ids = []
+# zh: 仅响应 @机器人 的群号黑名单（blacklist 模式生效；对包括超级管理员在内的所有人生效，引用回复机器人消息不算 @）。
+# en: Group IDs restricted to @mentions only (blacklist mode; applies to everyone including superadmins; quoting a bot message does not count as @).
+process_every_message_blocked_group_ids = []
 # zh: 注入给模型的最近历史消息条数（0 表示不注入；无固定上限，受 max_records 与存储约束）。
 # en: Recent messages injected as model context (0 disables; no fixed cap; bounded by max_records/storage).
 context_recent_messages_limit = 20
@@ -155,6 +165,14 @@ prompt_cache_enabled = true
 # en: Enable streaming requests to the upstream model API.
 stream_enabled = false
 
+# zh: 按群指定全量模型配置（可选，数组表 [[models.chat.group_models]]）。
+# zh: 每项需填 group_ids = [群号, ...] 与全量模型参数（未填字段继承主 [models.chat]）；同一群号不可重复出现在多条中。
+# zh: 命中群专属配置时优先于默认模型池；未命中的群自动回退到主模型（模型池未开启时不受任何影响）。
+# en: Optional per-group full-parameter model overrides ([[models.chat.group_models]]).
+# en: Each entry sets group_ids = [...] plus full model parameters (unset fields inherit from [models.chat]); duplicate group IDs across entries are rejected.
+# en: Matching a group override takes precedence over the default pool; non-matching groups fall back to the primary model (pool-off behavior is unaffected).
+group_models = []
+
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
 [models.chat.request_params]
@@ -240,6 +258,10 @@ prompt_cache_enabled = true
 # en: Enable streaming requests to the upstream model API.
 stream_enabled = false
 
+# zh: 按群指定全量视觉模型配置（可选，[[models.vision.group_models]]；未填字段继承 [models.vision]，同群重复报错，未命中回退主模型）。
+# en: Optional per-group full-parameter vision model overrides ([[models.vision.group_models]]; inherits [models.vision], rejects duplicates, falls back to primary).
+group_models = []
+
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
 [models.vision.request_params]
@@ -315,6 +337,10 @@ prompt_cache_enabled = true
 # en: Enable streaming requests to the upstream model API.
 stream_enabled = false
 
+# zh: 按群指定全量安全模型配置（可选，[[models.security.group_models]]；未填字段继承 [models.security]，同群重复报错，未命中回退主模型）。
+# en: Optional per-group full-parameter security model overrides ([[models.security.group_models]]; inherits [models.security], rejects duplicates, falls back to primary).
+group_models = []
+
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
 [models.security.request_params]
@@ -385,6 +411,10 @@ responses_force_stateless_replay = false
 # zh: 是否对上游模型 API 启用流式请求。
 # en: Enable streaming requests to the upstream model API.
 stream_enabled = false
+
+# zh: 按群指定全量 Naga 审核模型配置（可选，[[models.naga.group_models]]；未填字段继承 [models.naga]，同群重复报错，未命中回退主模型）。
+# en: Optional per-group full-parameter Naga moderation model overrides ([[models.naga.group_models]]; inherits [models.naga], rejects duplicates, falls back to primary).
+group_models = []
 
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
@@ -457,6 +487,10 @@ prompt_cache_enabled = true
 # zh: 是否对上游模型 API 启用流式请求。
 # en: Enable streaming requests to the upstream model API.
 stream_enabled = false
+
+# zh: 按群指定全量 Agent 模型配置（可选，[[models.agent.group_models]]；未填字段继承 [models.agent]，优先于默认模型池，同群重复报错，未命中回退主模型）。
+# en: Optional per-group full-parameter Agent model overrides ([[models.agent.group_models]]; inherits [models.agent], takes precedence over default pool, rejects duplicates, falls back to primary).
+group_models = []
 
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
@@ -543,6 +577,10 @@ prompt_cache_enabled = true
 # en: Enable streaming requests to the upstream model API.
 stream_enabled = false
 
+# zh: 按群指定全量史官模型配置（可选，[[models.historian.group_models]]；未填字段继承 [models.historian]，同群重复报错，未命中回退主模型）。
+# en: Optional per-group full-parameter historian model overrides ([[models.historian.group_models]]; inherits [models.historian], rejects duplicates, falls back to primary).
+group_models = []
+
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
 [models.historian.request_params]
@@ -615,14 +653,20 @@ prompt_cache_enabled = true
 # en: Enable streaming requests to the upstream model API.
 stream_enabled = false
 
+# zh: 按群指定全量总结模型配置（可选，[[models.summary.group_models]]；未填字段继承 [models.summary]，同群重复报错，未命中回退主模型）。
+# en: Optional per-group full-parameter summary model overrides ([[models.summary.group_models]]; inherits [models.summary], rejects duplicates, falls back to primary).
+group_models = []
+
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
 [models.summary.request_params]
 
 # zh: 回复评审主评审模型配置（未配置时回退到 agent 模型）。
-# zh: 说明：[models.reply_judge]、[models.reply_judge_secondary]、[models.silent_memory]、[models.message_polish] 均支持全量 Chat 模型参数与 [models.<key>.pool] 模型池。
+# zh: 说明：[models.reply_judge]、[models.silent_memory]、[models.message_polish] 均支持全量 Chat 模型参数、model pool（[models.<key>.pool]）与按群覆写（[[models.<key>.group_models]]）。
+# zh: 若需配置多个异构评审模型，请直接使用下方的 reviewers 列表（[[models.reply_judge.reviewers]]），无需再配置已弃用的 models.reply_judge_secondary。
 # en: Primary reply-judge model config (falls back to agent model when unset).
-# en: Note: [models.reply_judge], [models.reply_judge_secondary], [models.silent_memory], and [models.message_polish] all support full Chat model parameters and [models.<key>.pool] model pools.
+# en: Note: [models.reply_judge], [models.silent_memory], and [models.message_polish] all support full Chat model parameters, [models.<key>.pool], and [[models.<key>.group_models]].
+# en: To configure multiple heterogeneous judges, use reviewers ([[models.reply_judge.reviewers]]) below instead of the deprecated models.reply_judge_secondary section.
 [models.reply_judge]
 # zh: 是否让该模型请求使用 [proxy] 代理地址。默认关闭；若未填写本段则继承 [models.agent]。
 # en: Whether this model uses proxy addresses from [proxy]. Disabled by default; inherits [models.agent] when this section is unset.
@@ -688,100 +732,54 @@ prompt_cache_enabled = true
 # en: Enable streaming requests to the upstream model API.
 stream_enabled = false
 
-# zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
-# en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
-[models.reply_judge.request_params]
+# zh: 按群指定全量主评审模型配置（可选，[[models.reply_judge.group_models]]；未填字段继承 [models.reply_judge]，同群重复报错）。
+# en: Optional per-group full-parameter primary judge overrides ([[models.reply_judge.group_models]]; inherits [models.reply_judge], rejects duplicates).
+group_models = []
 
-# zh: 可选：回复评审员列表（[[models.reply_judge.reviewers]]），用于 N 评异构或显式权重并发评审。
-# zh: - 每项支持全量 Chat 模型参数（含 request_params、pool、use_proxy 继承等），未填字段继承 [models.reply_judge]。
-# zh: - 可只配 1 个模型并发跑 N 次、配置多个模型循环补齐 N 位，或显式设置每项 count 指定每次评审被并发调用的次数。
-# zh: - 若任意项设置了 count，所有项的 count 之和（未设项按 1 计）必须严格等于 [reply_judge].reviewer_count，否则配置加载与热更新会被驳回。
-# en: Optional: reply-judge reviewer list ([[models.reply_judge.reviewers]]) for heterogeneous or explicitly weighted concurrent N-reviewer judging.
-# en: - Each entry supports full Chat model parameters (including request_params, pool, and use_proxy inheritance); unset fields inherit from [models.reply_judge].
-# en: - You can configure 1 model to run N times concurrently, multiple models cycled to fill N slots, or set explicit per-entry count for concurrent invocations per review.
-# en: - If any entry specifies count, the sum across all entries (unset entries count as 1) must strictly equal [reply_judge].reviewer_count, or config loading and hot reload are rejected.
+# zh: 回复评审员列表（[[models.reply_judge.reviewers]]），用于配置多个异构模型或按群专属评审团。
+# zh: 回退顺序（从高到低）：
+# zh:   1. 当前群匹配了带 group_ids 的专属评审员 -> 只用该群的专属评审员列表；
+# zh:   2. 未匹配专属评审员，但存在未填 group_ids（留空）的通用评审员 -> 使用通用评审员列表；
+# zh:   3. 以上都没有 -> 使用该群对应的主评审模型（先看 [[models.reply_judge.group_models]]，再回退 [models.reply_judge]）。
+# zh: 权重与校验规则：
+# zh:   - 可选填 name（标识名）、group_ids（留空=通用评审员）、count（正整数，留空表示未指定，多个模型循环补齐 reviewer_count）；
+# zh:   - 每组（通用评审员、以及每个有专属评审员的群）独立校验：若该组任意项填了 count，该组 count 之和（未填项按 1 计）必须等于 [reply_judge].reviewer_count。
+# en: Reply-judge reviewer list ([[models.reply_judge.reviewers]]) for heterogeneous or per-group judge panels.
+# en: Resolution order (highest to lowest):
+# en:   1. Reviewers whose group_ids match the current group -> use only that group's reviewers;
+# en:   2. Otherwise, generic reviewers with empty group_ids -> use generic reviewers;
+# en:   3. Otherwise -> use the group's primary judge ([[models.reply_judge.group_models]], then [models.reply_judge]).
+# en: Weight & validation rules:
+# en:   - Optional name, group_ids (empty = generic), and count (positive int; omit/blank to cycle models up to reviewer_count).
+# en:   - Validated per scope (generic and each group separately): if any entry sets count, the sum (unset counts as 1) must equal [reply_judge].reviewer_count.
+reviewers = []
+# 示例 / Example:
 # [[models.reply_judge.reviewers]]
+# name = "fast-judge"
+# group_ids = []        # 留空 = 通用评审员；填 [123456] = 仅用于该群
 # model_name = ""
 # api_url = ""
 # api_key = ""
 # use_proxy = false
-# count = 1
+# count = 1             # 可选：留空表示不固定次数，按顺序循环补齐 reviewer_count
 # [models.reply_judge.reviewers.request_params]
-# [models.reply_judge.reviewers.pool]
-# enabled = false
-# strategy = "default"
-# models = []
-
-# zh: 回复评审次评审模型配置（未配置时回退到 reply_judge 模型，可配置异构模型；支持全量 Chat 模型参数与 [models.reply_judge_secondary.pool] 模型池）。
-# en: Secondary reply-judge model config (falls back to reply_judge model when unset; configure a different model for heterogeneous judging; supports full Chat model parameters and [models.reply_judge_secondary.pool] model pool).
-[models.reply_judge_secondary]
-# zh: 是否让该模型请求使用 [proxy] 代理地址。默认关闭；若未填写本段则继承 [models.reply_judge]。
-# en: Whether this model uses proxy addresses from [proxy]. Disabled by default; inherits [models.reply_judge] when this section is unset.
-use_proxy = false
-# zh: Provider 基址；OpenAI 兼容接口通常为 .../v1，Anthropic 原生接口可写站点根地址或 .../v1。
-# en: Provider base URL; OpenAI-compatible APIs usually use .../v1, while native Anthropic accepts the site root or .../v1.
-api_url = ""
-# zh: 回复双评次评审模型 API Key。
-# en: Secondary reply-judge model API key.
-api_key = ""
-# zh: 回复双评次评审模型名称。
-# en: Secondary reply-judge model name.
-model_name = ""
-# zh: 可选限制：OpenAI 模式下非正数会省略上限，Anthropic Messages 要求为正整数。
-# en: Optional generation limit; non-positive values omit it in OpenAI modes, while Anthropic Messages requires a positive integer.
-max_tokens = 4096
-# zh: 模型上下文窗口上限（token）；须与上游模型能力一致。
-# en: Model context window cap (tokens); must match upstream capability.
-context_window_tokens = 32768
-# zh: 队列发车间隔（秒；<=0 事件驱动立即发车且空闲不扫描，>0 按间隔扫描）。
-# en: Queue interval (seconds; <=0 dispatches on arrival without idle polling; >0 polls periodically).
-queue_interval_seconds = 1.0
-# zh: API 模式：openai.chat_completions、openai.responses 或 anthropic.messages；旧无前缀值仍兼容但已弃用。
-# en: API mode: openai.chat_completions, openai.responses, or anthropic.messages. Legacy unprefixed values remain compatible but are deprecated.
-api_mode = "openai.chat_completions"
-# zh: 是否启用 reasoning.effort。
-# en: Enable reasoning.effort.
-reasoning_enabled = false
-# zh: 自定义 reasoning effort；值为 adaptive 时原样发送 adaptive，其余值也原样透传。
-# en: Custom reasoning effort; adaptive is sent as adaptive and every other value is passed through unchanged.
-reasoning_effort = "medium"
-# zh: 是否发送由 thinking_enabled 自动生成的顶层 thinking 参数；调用方显式 thinking 不受影响。
-# en: Send the top-level thinking parameter generated by thinking_enabled; explicit caller overrides are unaffected.
-thinking_param_enabled = true
-# zh: 是否启用 thinking（思维链）。
-# en: Enable thinking (reasoning).
-thinking_enabled = false
-# zh: thinking 预算 tokens。
-# en: Thinking-budget tokens.
-thinking_budget_tokens = 0
-# zh: 是否发送手动 thinking 预算；anthropic.messages 下关闭时使用 adaptive thinking。
-# en: Send a manual thinking budget; in anthropic.messages mode, disabling this selects adaptive thinking.
-thinking_include_budget = true
-# zh: 思维链工具调用兼容：在本地历史保留可读 reasoning_content；是否向上游回传由 reasoning_content_replay 控制。
-# en: Thinking tool-call compatibility: retain readable reasoning_content locally; reasoning_content_replay controls upstream replay.
-thinking_tool_call_compat = true
-# zh: 是否原样回传推理结构（Chat 兼容字段、Responses reasoning items/encrypted_content、Anthropic thinking/redacted blocks）。默认开启。
-# en: Replay native reasoning structures (Chat compatibility fields, Responses reasoning items/encrypted_content, Anthropic thinking/redacted blocks). Enabled by default.
-reasoning_content_replay = true
-# zh: 是否将所有 system 提示词合并注入第一条 user 消息（仅 openai.chat_completions）。默认关闭。
-# en: Merge all system prompts into the first user message (openai.chat_completions only). Disabled by default.
-system_prompt_as_user = false
-# zh: Responses API 的 tool_choice 兼容模式：仅在上游不兼容对象型 tool_choice 返回 500 时开启。默认关闭。
-# en: Responses API tool_choice compatibility mode; enable only when upstream rejects object-style tool_choice with HTTP 500. Disabled by default.
-responses_tool_choice_compat = false
-# zh: Responses API 续轮强制降级：启用后始终跳过 previous_response_id，使用完整消息重放。默认关闭。
-# en: Responses API force stateless replay: skip previous_response_id and replay full message history. Disabled by default.
-responses_force_stateless_replay = false
-# zh: OpenAI 模式下是否自动生成 prompt_cache_key；Anthropic 模式请通过 request_params.cache_control 配置缓存。
-# en: Generate prompt_cache_key in OpenAI modes; use request_params.cache_control for Anthropic caching.
-prompt_cache_enabled = true
-# zh: 是否对上游模型 API 启用流式请求。
-# en: Enable streaming requests to the upstream model API.
-stream_enabled = false
 
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
-[models.reply_judge_secondary.request_params]
+[models.reply_judge.request_params]
+
+# zh: 回复评审主模型池配置（可选，对齐 [models.chat.pool]）。
+# en: Reply-judge model pool config (optional, matches [models.chat.pool]).
+[models.reply_judge.pool]
+# zh: 是否启用模型池。
+# en: Enable model pool.
+enabled = false
+# zh: 分配策略：default（用户指定）/ round_robin（轮询）/ random（随机）。
+# en: Strategy: default (user-specified) / round_robin / random.
+strategy = "default"
+# zh: 模型池列表（每项支持全量模型参数，缺省继承 [models.reply_judge]）。
+# en: Model pool entries (full model parameters, unset fields inherit from [models.reply_judge]).
+models = []
 
 # zh: 静默记忆提取模型配置（在决定不回复时异步提取值得记住的观察事实，未配置时回退到 agent 模型；支持全量 Chat 模型参数与 [models.silent_memory.pool] 模型池）。
 # en: Silent memory extraction model config (extracts memorable observations when choosing not to reply; falls back to agent model when unset; supports full Chat model parameters and [models.silent_memory.pool] model pool).
@@ -850,9 +848,26 @@ prompt_cache_enabled = true
 # en: Enable streaming requests to the upstream model API.
 stream_enabled = false
 
+# zh: 按群指定全量静默记忆模型配置（可选，[[models.silent_memory.group_models]]；未填字段继承 [models.silent_memory]，优先于默认模型池，同群重复报错）。
+# en: Optional per-group full-parameter silent memory overrides ([[models.silent_memory.group_models]]; inherits [models.silent_memory], beats default pool, rejects duplicates).
+group_models = []
+
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
 [models.silent_memory.request_params]
+
+# zh: 静默记忆提取模型池配置（可选，对齐 [models.chat.pool]）。
+# en: Silent memory extraction model pool config (optional, matches [models.chat.pool]).
+[models.silent_memory.pool]
+# zh: 是否启用模型池。
+# en: Enable model pool.
+enabled = false
+# zh: 分配策略：default（用户指定）/ round_robin（轮询）/ random（随机）。
+# en: Strategy: default (user-specified) / round_robin / random.
+strategy = "default"
+# zh: 模型池列表（每项支持全量模型参数，缺省继承 [models.silent_memory]）。
+# en: Model pool entries (full model parameters, unset fields inherit from [models.silent_memory]).
+models = []
 
 # zh: 外发消息人格润色模型配置（未配置时回退到 chat 模型；支持全量 Chat 模型参数与 [models.message_polish.pool] 模型池）。
 # en: Outbound message persona-polish model config (falls back to chat model when unset; supports full Chat model parameters and [models.message_polish.pool] model pool).
@@ -921,9 +936,26 @@ prompt_cache_enabled = true
 # en: Enable streaming requests to the upstream model API.
 stream_enabled = false
 
+# zh: 按群指定全量外发润色模型配置（可选，[[models.message_polish.group_models]]；未填字段继承 [models.message_polish]，优先于默认模型池，同群重复报错）。
+# en: Optional per-group full-parameter message-polish overrides ([[models.message_polish.group_models]]; inherits [models.message_polish], beats default pool, rejects duplicates).
+group_models = []
+
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
 [models.message_polish.request_params]
+
+# zh: 外发消息人格润色模型池配置（可选，对齐 [models.chat.pool]）。
+# en: Outbound message polish model pool config (optional, matches [models.chat.pool]).
+[models.message_polish.pool]
+# zh: 是否启用模型池。
+# en: Enable model pool.
+enabled = false
+# zh: 分配策略：default（用户指定）/ round_robin（轮询）/ random（随机）。
+# en: Strategy: default (user-specified) / round_robin / random.
+strategy = "default"
+# zh: 模型池列表（每项支持全量模型参数，缺省继承 [models.message_polish]）。
+# en: Model pool entries (full model parameters, unset fields inherit from [models.message_polish]).
+models = []
 
 # zh: Grok 搜索模型配置（仅供 web_agent 内的 grok_search 使用，支持与其他生成模型相同的 API/推理配置）。
 # en: Grok search model config (used only by grok_search inside web_agent, with the same API/reasoning controls as other generation models).
@@ -992,6 +1024,10 @@ prompt_cache_enabled = true
 # zh: 是否对上游模型 API 启用流式请求。
 # en: Enable streaming requests to the upstream model API.
 stream_enabled = false
+
+# zh: 按群指定全量 Grok 搜索模型配置（可选，[[models.grok.group_models]]；未填字段继承 [models.grok]，同群重复报错，未命中回退主模型）。
+# en: Optional per-group full-parameter Grok search model overrides ([[models.grok.group_models]]; inherits [models.grok], rejects duplicates, falls back to primary).
+group_models = []
 
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
@@ -1402,6 +1438,17 @@ allow_cancel_after_send = false
 # zh: 是否启用回复评审与静默记忆提取（默认关闭）。
 # en: Enable reply judging and silent memory extraction (disabled by default).
 enabled = false
+# zh: 回复评审与静默记忆提取共用的群黑白名单模式（语义对齐 [access]）：off（不限制）/ blacklist（按黑名单排除）/ allowlist（仅白名单内启用）。
+# zh: 注意：allowlist 模式下，allowed_group_ids 留空表示不限制（所有群都启用），仅非空时才按名单放行。
+# en: Shared group allowlist/blacklist mode for reply judging and silent memory extraction (matches [access]): off / blacklist / allowlist.
+# en: Note: In allowlist mode, an empty allowed_group_ids list means unrestricted (all groups enabled); filtering applies only when non-empty.
+mode = "off"
+# zh: 允许启用回复评审与静默记忆提取的群号白名单（allowlist 模式生效；留空 = 不限制）。
+# en: Allowed group IDs for reply judging and silent memory extraction (allowlist mode; empty = unrestricted).
+allowed_group_ids = []
+# zh: 禁用回复评审与静默记忆提取的群号黑名单（blacklist 模式生效）。
+# en: Blocked group IDs for reply judging and silent memory extraction (blacklist mode).
+blocked_group_ids = []
 # zh: 回复评审总数（默认 2，最小 1）。
 # en: Total number of reply-judge reviewers per check (default 2, minimum 1).
 reviewer_count = 2
@@ -1436,6 +1483,23 @@ silent_memory_max_tool_iterations = 3
 # zh: 是否启用外发消息人格润色（默认关闭）。
 # en: Enable outbound message persona polishing (disabled by default).
 enabled = false
+# zh: 外发消息人格润色的会话黑白名单模式（语义对齐 [access]）：off（不限制）/ blacklist（按黑名单排除）/ allowlist（仅白名单内启用）。
+# zh: 注意：allowlist 模式下，群聊与私聊按维度各自判断——某维度名单留空表示该维度不限制（全部启用），仅非空时才按名单放行。
+# en: Session allowlist/blacklist mode for outbound message persona polishing (matches [access]): off / blacklist / allowlist.
+# en: Note: In allowlist mode, group and private lists apply independently — an empty list for a dimension means unrestricted for that dimension.
+mode = "off"
+# zh: 允许启用润色的群号白名单（allowlist 模式生效；留空 = 群聊不限制）。
+# en: Allowed group IDs for polishing (allowlist mode; empty = unrestricted for groups).
+allowed_group_ids = []
+# zh: 禁用润色的群号黑名单（blacklist 模式生效）。
+# en: Blocked group IDs for polishing (blacklist mode).
+blocked_group_ids = []
+# zh: 允许启用润色的私聊 QQ 白名单（allowlist 模式生效；留空 = 私聊不限制）。
+# en: Allowed private user IDs for polishing (allowlist mode; empty = unrestricted for private chats).
+allowed_private_ids = []
+# zh: 禁用润色的私聊 QQ 黑名单（blacklist 模式生效）。
+# en: Blocked private user IDs for polishing (blacklist mode).
+blocked_private_ids = []
 # zh: __message_polish__ 独立队列的发车间隔（秒；不设置时回退到 [models.message_polish].queue_interval_seconds）。
 # en: Dispatch interval (seconds) for the dedicated __message_polish__ queue (falls back to [models.message_polish].queue_interval_seconds when unset).
 queue_interval_seconds = 1.0

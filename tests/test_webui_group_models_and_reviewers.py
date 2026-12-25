@@ -32,12 +32,47 @@ ALL_11_MODELS: tuple[str, ...] = (
 
 
 def test_aot_paths_cover_pools_group_models_and_reviewers() -> None:
+    if shutil.which("node") is None:
+        pytest.skip("node is required")
     source = CONFIG_FORM_JS.read_text(encoding="utf-8")
-    for kind in ("chat", "agent", "reply_judge", "silent_memory", "message_polish"):
-        assert f'"models.{kind}.pool.models"' in source
-    for kind in ALL_11_MODELS:
-        assert f'"models.{kind}.group_models"' in source
-    assert '"models.reply_judge.reviewers"' in source
+    expected = [
+        *(
+            f"models.{k}.pool.models"
+            for k in (
+                "chat",
+                "agent",
+                "reply_judge",
+                "silent_memory",
+                "message_polish",
+            )
+        ),
+        *(f"models.{k}.group_models" for k in ALL_11_MODELS),
+        "models.reply_judge.reviewers",
+    ]
+    script = r"""
+const fs = require("node:fs");
+const vm = require("node:vm");
+const assert = require("node:assert/strict");
+const payload = JSON.parse(fs.readFileSync(0, "utf8"));
+const start = payload.source.indexOf("const AOT_PATHS = new Set(");
+const end = payload.source.indexOf("]);", start) + 3;
+const ctx = { Set };
+vm.createContext(ctx);
+const aotPaths = vm.runInContext(payload.source.slice(start, end) + "\nAOT_PATHS;", ctx);
+for (const path of payload.expected) {
+  assert.equal(aotPaths.has(path), true, `missing AOT path: ${path}`);
+}
+"""
+    import json
+
+    result = subprocess.run(
+        ["node", "-e", script],
+        input=json.dumps({"source": source, "expected": expected}),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_frontend_aot_group_ids_select_and_optional_count() -> None:

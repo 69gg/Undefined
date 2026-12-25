@@ -581,7 +581,8 @@ def test_config_toml_example_contains_all_six_new_sections() -> None:
     parsed = tomllib.loads(template_path.read_text(encoding="utf-8"))
 
     assert "reply_judge" in parsed["models"]
-    assert "reply_judge_secondary" in parsed["models"]
+    assert "reply_judge_secondary" not in parsed["models"]
+    assert "reviewers" in parsed["models"]["reply_judge"]
     assert "silent_memory" in parsed["models"]
     assert "message_polish" in parsed["models"]
     assert "reply_judge" in parsed
@@ -590,9 +591,26 @@ def test_config_toml_example_contains_all_six_new_sections() -> None:
     assert parsed["reply_judge"]["enabled"] is False
     assert parsed["message_polish"]["enabled"] is False
     assert parsed["models"]["reply_judge"]["model_name"] == ""
-    assert parsed["models"]["reply_judge_secondary"]["model_name"] == ""
     assert parsed["models"]["silent_memory"]["model_name"] == ""
     assert parsed["models"]["message_polish"]["model_name"] == ""
+    for kind in (
+        "chat",
+        "vision",
+        "security",
+        "naga",
+        "agent",
+        "historian",
+        "summary",
+        "reply_judge",
+        "silent_memory",
+        "message_polish",
+        "grok",
+    ):
+        assert parsed["models"][kind]["group_models"] == [], (
+            f"models.{kind}.group_models 应位于 [models.{kind}] 顶层而非 request_params"
+        )
+        assert "group_models" not in parsed["models"][kind].get("request_params", {})
+    assert "reviewers" not in parsed["models"]["reply_judge"].get("request_params", {})
 
 
 def test_env_fallback_does_not_leak_across_models() -> None:
