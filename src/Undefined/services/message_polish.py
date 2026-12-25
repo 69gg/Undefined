@@ -20,6 +20,7 @@ from Undefined.services.standalone_agent_runtime import (
     resolve_standalone_model_config,
     run_standalone_tool_loop,
 )
+from Undefined.utils.coerce import safe_int
 from Undefined.utils.resources import read_text_resource
 
 logger = logging.getLogger(__name__)
@@ -452,7 +453,31 @@ class MessagePolishService:
         if not str(draft or "").strip():
             return draft
 
-        resolved_channel = (channel or infer_polish_channel(context)).strip() or (
+        ctx = dict(context) if isinstance(context, dict) else {}
+        polish_cfg = getattr(cfg_root, "message_polish", None)
+        if polish_cfg is not None:
+            raw_req_type = str(ctx.get("request_type") or "").strip().lower()
+            is_private_ctx = bool(ctx.get("is_private_chat")) or (
+                raw_req_type == "private"
+            )
+            raw_gid = safe_int(ctx.get("group_id"))
+            raw_uid = safe_int(ctx.get("user_id"))
+            if not is_private_ctx and raw_gid is not None and raw_gid > 0:
+                is_group_allowed_fn = getattr(polish_cfg, "is_group_allowed", None)
+                if callable(is_group_allowed_fn) and not is_group_allowed_fn(raw_gid):
+                    return draft
+            elif (
+                (is_private_ctx or raw_gid is None or raw_gid <= 0)
+                and raw_uid is not None
+                and raw_uid > 0
+            ):
+                is_private_allowed_fn = getattr(polish_cfg, "is_private_allowed", None)
+                if callable(is_private_allowed_fn) and not is_private_allowed_fn(
+                    raw_uid
+                ):
+                    return draft
+
+        resolved_channel = (channel or infer_polish_channel(ctx)).strip() or (
             "qq_group"
         )
         try:
@@ -462,9 +487,6 @@ class MessagePolishService:
             # 按源文本实际出现顺序记录占位符序列（不依赖分配编号大小）
             expected_sequence = _TOKEN_RE.findall(protected)
 
-            ctx = dict(context) if isinstance(context, dict) else {}
-
-            polish_cfg = getattr(cfg_root, "message_polish", None)
             timeout_seconds = float(
                 getattr(polish_cfg, "timeout_seconds", 30.0) or 30.0
             )

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 from ipaddress import ip_address
 from typing import Any
 
+from .access_policy import is_id_allowed_by_mode
 from .api_modes import API_MODE_OPENAI_CHAT_COMPLETIONS, normalize_api_mode
 
 HISTORIAN_MIN_POLL_INTERVAL_SECONDS: float = 0.1
@@ -637,6 +638,9 @@ class ReplyJudgeConfig:
     """回复评审团与静默记忆提取配置。"""
 
     enabled: bool = False
+    mode: str = "off"
+    allowed_group_ids: list[int] = field(default_factory=list)
+    blocked_group_ids: list[int] = field(default_factory=list)
     reviewer_count: int = 2
     silence_pass_percent: float = 100.0
     queue_interval_seconds: float = 1.0
@@ -647,16 +651,48 @@ class ReplyJudgeConfig:
     silent_memory_timeout_seconds: float = 45.0
     silent_memory_max_tool_iterations: int = 3
 
+    def is_group_allowed(self, group_id: int) -> bool:
+        """群聊是否允许启用回复评审与静默记忆提取（对齐 [access] 语义）。"""
+        return is_id_allowed_by_mode(
+            group_id,
+            mode=self.mode,
+            allowed_ids=self.allowed_group_ids,
+            blocked_ids=self.blocked_group_ids,
+        )
+
 
 @dataclass
 class MessagePolishConfig:
     """外发消息人格润色配置。"""
 
     enabled: bool = False
+    mode: str = "off"
+    allowed_group_ids: list[int] = field(default_factory=list)
+    blocked_group_ids: list[int] = field(default_factory=list)
+    allowed_private_ids: list[int] = field(default_factory=list)
+    blocked_private_ids: list[int] = field(default_factory=list)
     queue_interval_seconds: float | None = None
     timeout_seconds: float = 30.0
     max_tool_iterations: int = 2
     recent_messages_limit: int = 8
+
+    def is_group_allowed(self, group_id: int) -> bool:
+        """群聊是否允许启用外发消息人格润色（对齐 [access] 语义）。"""
+        return is_id_allowed_by_mode(
+            group_id,
+            mode=self.mode,
+            allowed_ids=self.allowed_group_ids,
+            blocked_ids=self.blocked_group_ids,
+        )
+
+    def is_private_allowed(self, user_id: int) -> bool:
+        """私聊是否允许启用外发消息人格润色（对齐 [access] 语义）。"""
+        return is_id_allowed_by_mode(
+            user_id,
+            mode=self.mode,
+            allowed_ids=self.allowed_private_ids,
+            blocked_ids=self.blocked_private_ids,
+        )
 
 
 @dataclass

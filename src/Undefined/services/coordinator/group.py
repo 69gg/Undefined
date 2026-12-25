@@ -614,6 +614,19 @@ class GroupReplyMixin:
                         if callable(judge_enabled_fn)
                         else False
                     )
+                    if reply_judge_enabled and group_id > 0:
+                        reply_judge_cfg = getattr(self.config, "reply_judge", None)
+                        is_group_allowed_fn = getattr(
+                            reply_judge_cfg, "is_group_allowed", None
+                        )
+                        if callable(is_group_allowed_fn) and not is_group_allowed_fn(
+                            group_id
+                        ):
+                            logger.debug(
+                                "[回复双评] 群 %s 未命中 reply_judge 黑白名单，跳过评审与静默记忆",
+                                group_id,
+                            )
+                            reply_judge_enabled = False
                     reply_judge_service = getattr(self, "reply_judge_service", None)
                     if (
                         reply_judge_enabled
