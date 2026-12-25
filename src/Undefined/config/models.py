@@ -631,6 +631,7 @@ class ReplyJudgeReviewerEntry:
     config: AgentModelConfig
     name: str = ""
     count: int | None = None
+    group_ids: tuple[int, ...] = ()
 
 
 @dataclass

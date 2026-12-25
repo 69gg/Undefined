@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 from collections.abc import Sequence
@@ -15,6 +16,7 @@ from ..coercers import (
     _coerce_bool,
     _coerce_float,
     _coerce_int,
+    _coerce_int_list,
     _coerce_str,
     _get_value,
     _normalize_queue_interval,
@@ -36,6 +38,8 @@ from ..resolvers import (
     _resolve_thinking_param_enabled,
 )
 from .pool import _parse_model_pool
+
+logger = logging.getLogger(__name__)
 
 _RESOLVER_ENV_SUFFIXES: tuple[str, ...] = (
     "API_MODE",
@@ -273,9 +277,50 @@ def _parse_reply_judge_model_config(
     )
 
 
+def _has_agent_fallback_override(
+    data: dict[str, Any],
+    *,
+    model_key: str,
+    env_prefix: str,
+) -> bool:
+    models_raw = data.get("models", {})
+    raw_section = models_raw.get(model_key, {}) if isinstance(models_raw, dict) else {}
+    section = raw_section if isinstance(raw_section, dict) else {}
+    if bool(section):
+        return True
+    standard_env_suffixes = (
+        "API_URL",
+        "API_KEY",
+        "NAME",
+        "MAX_TOKENS",
+        "CONTEXT_WINDOW_TOKENS",
+        "QUEUE_INTERVAL",
+        "THINKING_ENABLED",
+        "THINKING_BUDGET_TOKENS",
+        "PROMPT_CACHE_ENABLED",
+        "REASONING_ENABLED",
+        "REASONING_EFFORT",
+        "STREAM_ENABLED",
+        "USE_PROXY",
+    )
+    return any(
+        bool(os.getenv(f"{env_prefix}{suffix}", "").strip())
+        for suffix in (*standard_env_suffixes, *_RESOLVER_ENV_SUFFIXES)
+    )
+
+
 def _parse_reply_judge_secondary_model_config(
     data: dict[str, Any], fallback: AgentModelConfig
 ) -> AgentModelConfig:
+    if _has_agent_fallback_override(
+        data,
+        model_key="reply_judge_secondary",
+        env_prefix="REPLY_JUDGE_SECONDARY_MODEL_",
+    ):
+        logger.warning(
+            "配置项 [models.reply_judge_secondary] 已弃用，请改用 "
+            "[[models.reply_judge.reviewers]] 配置多个异构评审模型"
+        )
     return _parse_agent_fallback_model_config(
         data,
         fallback,
@@ -305,7 +350,9 @@ def _parse_reply_judge_reviewers(
         count: int | None = None
         if "count" in item and item["count"] is not None:
             raw_count = item["count"]
-            if (
+            if isinstance(raw_count, str) and not raw_count.strip():
+                count = None
+            elif (
                 isinstance(raw_count, bool)
                 or not isinstance(raw_count, int)
                 or raw_count < 1
@@ -314,7 +361,16 @@ def _parse_reply_judge_reviewers(
                     f"models.reply_judge.reviewers[{idx}].count 必须是 >= 1 的整数，"
                     f"当前值: {raw_count!r}"
                 )
-            count = raw_count
+            else:
+                count = raw_count
+
+        deduped_group_ids: list[int] = []
+        seen_group_ids: set[int] = set()
+        for gid in _coerce_int_list(item.get("group_ids")):
+            if gid > 0 and gid not in seen_group_ids:
+                deduped_group_ids.append(gid)
+                seen_group_ids.add(gid)
+        group_ids = tuple(deduped_group_ids)
 
         name = _coerce_str(item.get("name"), "").strip()
         queue_interval_seconds = _normalize_queue_interval(
@@ -403,15 +459,56 @@ def _parse_reply_judge_reviewers(
             if parsed_pool is not None
             else _clone_model_pool(primary_model.pool)
         )
-        entries.append(ReplyJudgeReviewerEntry(config=parsed, name=name, count=count))
+        entries.append(
+            ReplyJudgeReviewerEntry(
+                config=parsed,
+                name=name,
+                count=count,
+                group_ids=group_ids,
+            )
+        )
     return entries
+
+
+def _validate_reviewer_bucket(
+    bucket: Sequence[ReplyJudgeReviewerEntry],
+    reviewer_count: int,
+    *,
+    label: str,
+) -> None:
+    """校验单个评审员作用域（通用或某群专属）的 count 总和约束。"""
+    if not bucket:
+        return
+    has_explicit_count = any(entry.count is not None for entry in bucket)
+    if not has_explicit_count:
+        return
+    total = 0
+    for idx, entry in enumerate(bucket):
+        if entry.count is not None:
+            if (
+                isinstance(entry.count, bool)
+                or not isinstance(entry.count, int)
+                or entry.count < 1
+            ):
+                raise ValueError(
+                    f"models.reply_judge.reviewers（{label}）第 {idx} 项 count 必须是 >= 1 的整数，"
+                    f"当前值: {entry.count!r}"
+                )
+            total += entry.count
+        else:
+            total += 1
+    if total != reviewer_count:
+        raise ValueError(
+            f"models.reply_judge.reviewers（{label}）的 count 总和 ({total}) "
+            f"必须等于 reply_judge.reviewer_count ({reviewer_count})"
+        )
 
 
 def validate_reply_judge_config(
     reply_judge: ReplyJudgeConfig,
     reviewers: Sequence[ReplyJudgeReviewerEntry],
 ) -> None:
-    """严格校验 reply_judge 评审团参数及 reviewers 的 count 约束。"""
+    """严格校验 reply_judge 评审团参数及 reviewers 的按群分组 count 约束。"""
     reviewer_count = reply_judge.reviewer_count
     if (
         isinstance(reviewer_count, bool)
@@ -434,27 +531,27 @@ def validate_reply_judge_config(
             f"当前值: {silence_pass_percent!r}"
         )
 
-    if any(entry.count is not None for entry in reviewers):
-        total = 0
-        for idx, entry in enumerate(reviewers):
-            if entry.count is not None:
-                if (
-                    isinstance(entry.count, bool)
-                    or not isinstance(entry.count, int)
-                    or entry.count < 1
-                ):
-                    raise ValueError(
-                        f"models.reply_judge.reviewers[{idx}].count 必须是 >= 1 的整数，"
-                        f"当前值: {entry.count!r}"
-                    )
-                total += entry.count
-            else:
-                total += 1
-        if total != reviewer_count:
+    # 先校验所有显式 count 的合法性，再按通用/各群独立校验总和
+    for idx, entry in enumerate(reviewers):
+        if entry.count is not None and (
+            isinstance(entry.count, bool)
+            or not isinstance(entry.count, int)
+            or entry.count < 1
+        ):
             raise ValueError(
-                f"models.reply_judge.reviewers 的 count 总和 ({total}) "
-                f"必须等于 reply_judge.reviewer_count ({reviewer_count})"
+                f"models.reply_judge.reviewers[{idx}].count 必须是 >= 1 的整数，"
+                f"当前值: {entry.count!r}"
             )
+
+    generic_reviewers = [entry for entry in reviewers if not entry.group_ids]
+    _validate_reviewer_bucket(generic_reviewers, reviewer_count, label="通用评审员")
+
+    group_buckets: dict[int, list[ReplyJudgeReviewerEntry]] = {}
+    for entry in reviewers:
+        for gid in entry.group_ids:
+            group_buckets.setdefault(int(gid), []).append(entry)
+    for gid in sorted(group_buckets):
+        _validate_reviewer_bucket(group_buckets[gid], reviewer_count, label=f"群 {gid}")
 
 
 def _format_reviewer_slot_names(
@@ -483,8 +580,16 @@ def _format_reviewer_slot_names(
 
 def resolve_reply_judge_reviewer_slots(
     config: Any,
+    *,
+    group_id: int | None = None,
 ) -> list[tuple[str, AgentModelConfig]]:
-    """将配置展开为有序评审员槽位列表 `[(slot_name, AgentModelConfig), ...]`。"""
+    """将配置展开为有序评审员槽位列表 `[(slot_name, AgentModelConfig), ...]`。
+
+    解析优先级：
+    1. ``group_id`` 命中的专属 ``[[models.reply_judge.reviewers]]`` 条目；
+    2. ``group_ids`` 为空的通用 ``[[models.reply_judge.reviewers]]`` 条目；
+    3. 主评审模型（回退到 ``reply_judge_model`` / ``agent_model``，兼容旧 ``reply_judge_secondary_model``）。
+    """
     reply_judge = getattr(config, "reply_judge", None)
     raw_reviewer_count = (
         getattr(reply_judge, "reviewer_count", 2) if reply_judge is not None else 2
@@ -502,24 +607,44 @@ def resolve_reply_judge_reviewer_slots(
     reviewers: list[ReplyJudgeReviewerEntry] = list(
         getattr(config, "reply_judge_reviewers", None) or []
     )
+    target_gid = int(group_id) if group_id is not None and int(group_id) > 0 else None
 
     if reviewers:
-        has_explicit_count = any(entry.count is not None for entry in reviewers)
-        if has_explicit_count:
-            if reply_judge is not None:
-                validate_reply_judge_config(reply_judge, reviewers)
-            expanded: list[tuple[str, AgentModelConfig]] = []
-            for entry in reviewers:
-                repeat = entry.count if entry.count is not None else 1
-                for _ in range(repeat):
-                    expanded.append((entry.name, entry.config))
-            return _format_reviewer_slot_names(expanded)
+        selected_reviewers: list[ReplyJudgeReviewerEntry] = []
+        bucket_label = "通用评审员"
+        if target_gid is not None:
+            group_reviewers = [
+                entry for entry in reviewers if target_gid in entry.group_ids
+            ]
+            if group_reviewers:
+                selected_reviewers = group_reviewers
+                bucket_label = f"群 {target_gid}"
+        if not selected_reviewers:
+            generic_reviewers = [entry for entry in reviewers if not entry.group_ids]
+            if generic_reviewers:
+                selected_reviewers = generic_reviewers
+                bucket_label = "通用评审员"
 
-        expanded = []
-        for idx in range(reviewer_count):
-            entry = reviewers[idx % len(reviewers)]
-            expanded.append((entry.name, entry.config))
-        return _format_reviewer_slot_names(expanded)
+        if selected_reviewers:
+            has_explicit_count = any(
+                entry.count is not None for entry in selected_reviewers
+            )
+            if has_explicit_count:
+                _validate_reviewer_bucket(
+                    selected_reviewers, reviewer_count, label=bucket_label
+                )
+                expanded: list[tuple[str, AgentModelConfig]] = []
+                for entry in selected_reviewers:
+                    repeat = entry.count if entry.count is not None else 1
+                    for _ in range(repeat):
+                        expanded.append((entry.name, entry.config))
+                return _format_reviewer_slot_names(expanded)
+
+            expanded = []
+            for idx in range(reviewer_count):
+                entry = selected_reviewers[idx % len(selected_reviewers)]
+                expanded.append((entry.name, entry.config))
+            return _format_reviewer_slot_names(expanded)
 
     primary: AgentModelConfig | None = getattr(
         config, "reply_judge_model", None
