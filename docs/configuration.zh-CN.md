@@ -853,7 +853,7 @@ document_instruction = "passage: "
 - **触发范围**：仅作用于群聊普通消息（在安全审查与 `MessageBatcher` 之后、主对话 `ai.ask()` 之前），跳过 `@bot`、拍一拍、私聊与 WebChat。
 - **独立打包队列（`__reply_judge__`）**：评审请求进入隔离的 `__reply_judge__` 队列并按 `queue_interval_seconds` 控制包间发车间隔；排队等待默认上限 `60s`，超时自动 Fail-Open 放行进入主对话（取消仍原样传播），已取消/超时的作业包出队时立即跳过且不占用发车间隔。单包发车后，包内 `reviewer_count` 位评审员并发执行（优先按群匹配 `[[models.reply_judge.reviewers]]`，其次通用评审员，再回退 `[[models.reply_judge.group_models]]` / `[models.reply_judge]`）。
 - **有效票静默百分比仲裁与 Fail-Open**：超时、异常或未返回有效判定的票会被剔除，仅按有效票计算判无需回复占比；占比 `>= silence_pass_percent` 时判定静默并跳过主对话回复。若全员失败（无有效票），则 Fail-Open 放行进入主对话流程。
-- **`count` 加和校验**：若任意 `[[models.reply_judge.reviewers]]` 项设置了 `count`，所有项之和（未设项按 `1` 计）必须严格等于 `reviewer_count`，否则配置加载与热更新会被驳回。
+- **`count` 加和校验**：通用评审员与每个有专属评审员的群分别独立校验；若某组内任意项设置了 `count`，该组之和（未设项按 `1` 计）必须严格等于 `reviewer_count`，否则配置加载、热更新与 WebUI 保存会被驳回。
 - **静默记忆联动（`__silent_memory__`）**：与回复评审共用 `enabled` 开关；达到静默拦截阈值后，经隔离的 `__silent_memory__` 独立队列（间隔由 `silent_memory_queue_interval_seconds` 控制，缺省回退 `[models.silent_memory].queue_interval_seconds`），使用 `[models.silent_memory]` 与 `res/prompts/silent_memory.xml` 后台异步提取观察。
 - **`MessageBatcher` 协同与同桶去重**：回复评审与静默记忆完全遵循 `MessageBatcher` 原生的投机预发送与 `was_message_sent` 取消语义，不对合并器做任何特化豁免。若投机静默轮次在窗口结束前已成功提交记忆，随后同一发送者补发新消息触发合并重跑，协调器会把该桶已提取的记忆透传给下一轮静默记忆或主对话（提示注入 + `SilentMemoryService` / `end` 服务端精确去重），避免重复提取旧事实，同时继续提取新消息的新内容。
 - **共用运行时与只读工具**：两者共用 `src/Undefined/services/standalone_agent_runtime.py`（`READONLY_JUDGE_TOOL_NAMES` 与 `READONLY_SILENT_MEMORY_TOOL_NAMES`，共 9 个只读工具，涵盖 `cognitive.*`、`memory.list`、`messages.*` 与 `group.*`）。
@@ -1737,6 +1737,9 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 | `core.admin_qq` | `ADMIN_QQ` |
 | `core.bot_qq` | `BOT_QQ` |
 | `core.forward_proxy_qq` | `FORWARD_PROXY_QQ` |
+| `core.process_every_message_allowed_group_ids` | `PROCESS_EVERY_MESSAGE_ALLOWED_GROUP_IDS` |
+| `core.process_every_message_blocked_group_ids` | `PROCESS_EVERY_MESSAGE_BLOCKED_GROUP_IDS` |
+| `core.process_every_message_mode` | `PROCESS_EVERY_MESSAGE_MODE` |
 | `core.superadmin_qq` | `SUPERADMIN_QQ` |
 
 #### `features`
@@ -1997,8 +2000,13 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 | TOML 路径 | 环境变量 |
 |-----------|----------|
+| `message_polish.allowed_group_ids` | `MESSAGE_POLISH_ALLOWED_GROUP_IDS` |
+| `message_polish.allowed_private_ids` | `MESSAGE_POLISH_ALLOWED_PRIVATE_IDS` |
+| `message_polish.blocked_group_ids` | `MESSAGE_POLISH_BLOCKED_GROUP_IDS` |
+| `message_polish.blocked_private_ids` | `MESSAGE_POLISH_BLOCKED_PRIVATE_IDS` |
 | `message_polish.enabled` | `MESSAGE_POLISH_ENABLED` |
 | `message_polish.max_tool_iterations` | `MESSAGE_POLISH_MAX_TOOL_ITERATIONS` |
+| `message_polish.mode` | `MESSAGE_POLISH_MODE` |
 | `message_polish.queue_interval_seconds` | `MESSAGE_POLISH_QUEUE_INTERVAL` |
 | `message_polish.recent_messages_limit` | `MESSAGE_POLISH_RECENT_MESSAGES_LIMIT` |
 | `message_polish.timeout_seconds` | `MESSAGE_POLISH_TIMEOUT_SECONDS` |
@@ -2085,8 +2093,11 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 | TOML 路径 | 环境变量 |
 |-----------|----------|
+| `reply_judge.allowed_group_ids` | `REPLY_JUDGE_ALLOWED_GROUP_IDS` |
+| `reply_judge.blocked_group_ids` | `REPLY_JUDGE_BLOCKED_GROUP_IDS` |
 | `reply_judge.enabled` | `REPLY_JUDGE_ENABLED` |
 | `reply_judge.max_tool_iterations` | `REPLY_JUDGE_MAX_TOOL_ITERATIONS` |
+| `reply_judge.mode` | `REPLY_JUDGE_MODE` |
 | `reply_judge.queue_interval_seconds` | `REPLY_JUDGE_QUEUE_INTERVAL` |
 | `reply_judge.recent_messages_limit` | `REPLY_JUDGE_RECENT_MESSAGES_LIMIT` |
 | `reply_judge.reviewer_count` | `REPLY_JUDGE_REVIEWER_COUNT` |

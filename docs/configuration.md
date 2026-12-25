@@ -853,7 +853,7 @@ Per-task `enabled=false` differs from the master switch: it immediately removes 
 - **Trigger scope**: Applies only to ordinary group messages (after security checks and `MessageBatcher`, before the main `ai.ask()` call). Explicitly skips `@bot` mentions, pokes, private chats, and WebChat.
 - **Dedicated batched queue (`__reply_judge__`)**: Requests are dispatched through the isolated `__reply_judge__` queue at `queue_interval_seconds` batch cadence. Queue waiting is bounded by a 60-second default timeout (failing open to the main reply on timeout while preserving cancellation); cancelled or timed-out bundles are skipped immediately without consuming pacing intervals. Within each dispatched batch, all `reviewer_count` reviewers execute concurrently (matching per-group `[[models.reply_judge.reviewers]]` first, then generic reviewers, then `[[models.reply_judge.group_models]]` / `[models.reply_judge]`).
 - **Valid-vote silence arbitration & Fail-Open**: Failed, timed-out, or invalid reviewer votes are excluded before computing the share of "no reply" votes. The reply is suppressed only when the valid-vote silence percentage is `>= silence_pass_percent`. If **all** reviewers fail (zero valid votes), the pipeline fails open and proceeds to the main AI reply flow.
-- **`count` sum validation**: When any `[[models.reply_judge.reviewers]]` entry specifies `count`, the sum across all entries (entries without `count` count as `1`) must strictly equal `reviewer_count`, or configuration loading and hot reload are rejected.
+- **`count` sum validation**: Validated independently per scope (generic reviewers and each group's dedicated reviewers): when any entry in a scope specifies `count`, the sum for that scope (entries without `count` count as `1`) must strictly equal `reviewer_count`, or configuration loading, hot reload, and WebUI saves are rejected.
 - **Silent memory extraction (`__silent_memory__`)**: Uses the same `enabled` switch; when the silence threshold is met, silent memory runs asynchronously through the isolated `__silent_memory__` queue (paced by `silent_memory_queue_interval_seconds`, falling back to `[models.silent_memory].queue_interval_seconds`) using `[models.silent_memory]` and `res/prompts/silent_memory.xml`.
 - **`MessageBatcher` coordination & bucket dedup**: Reply judging and silent memory follow `MessageBatcher`'s native speculative pre-fire and `was_message_sent` cancellation semantics with no special exemptions. If a speculative silent pass commits memory before the batch window closes and a follow-up message from the same sender re-merges the bucket, the coordinator forwards the bucket's already-extracted memories to the next silent-memory or main-AI turn (via prompt injection and server-side exact-match dedup in `SilentMemoryService` / `end`) so earlier facts are not duplicated while new messages are still extracted.
 - **Shared runtime & read-only tools**: Both agents share `src/Undefined/services/standalone_agent_runtime.py` (`READONLY_JUDGE_TOOL_NAMES` and `READONLY_SILENT_MEMORY_TOOL_NAMES`, 9 read-only tools across `cognitive.*`, `memory.list`, `messages.*`, and `group.*`).
@@ -1737,6 +1737,9 @@ See `src/Undefined/config/env_registry.py` for the full registry.
 | `core.admin_qq` | `ADMIN_QQ` |
 | `core.bot_qq` | `BOT_QQ` |
 | `core.forward_proxy_qq` | `FORWARD_PROXY_QQ` |
+| `core.process_every_message_allowed_group_ids` | `PROCESS_EVERY_MESSAGE_ALLOWED_GROUP_IDS` |
+| `core.process_every_message_blocked_group_ids` | `PROCESS_EVERY_MESSAGE_BLOCKED_GROUP_IDS` |
+| `core.process_every_message_mode` | `PROCESS_EVERY_MESSAGE_MODE` |
 | `core.superadmin_qq` | `SUPERADMIN_QQ` |
 
 #### `features`
@@ -1997,8 +2000,13 @@ See `src/Undefined/config/env_registry.py` for the full registry.
 
 | TOML Path | Environment Variable |
 |-----------|----------|
+| `message_polish.allowed_group_ids` | `MESSAGE_POLISH_ALLOWED_GROUP_IDS` |
+| `message_polish.allowed_private_ids` | `MESSAGE_POLISH_ALLOWED_PRIVATE_IDS` |
+| `message_polish.blocked_group_ids` | `MESSAGE_POLISH_BLOCKED_GROUP_IDS` |
+| `message_polish.blocked_private_ids` | `MESSAGE_POLISH_BLOCKED_PRIVATE_IDS` |
 | `message_polish.enabled` | `MESSAGE_POLISH_ENABLED` |
 | `message_polish.max_tool_iterations` | `MESSAGE_POLISH_MAX_TOOL_ITERATIONS` |
+| `message_polish.mode` | `MESSAGE_POLISH_MODE` |
 | `message_polish.queue_interval_seconds` | `MESSAGE_POLISH_QUEUE_INTERVAL` |
 | `message_polish.recent_messages_limit` | `MESSAGE_POLISH_RECENT_MESSAGES_LIMIT` |
 | `message_polish.timeout_seconds` | `MESSAGE_POLISH_TIMEOUT_SECONDS` |
@@ -2085,8 +2093,11 @@ See `src/Undefined/config/env_registry.py` for the full registry.
 
 | TOML Path | Environment Variable |
 |-----------|----------|
+| `reply_judge.allowed_group_ids` | `REPLY_JUDGE_ALLOWED_GROUP_IDS` |
+| `reply_judge.blocked_group_ids` | `REPLY_JUDGE_BLOCKED_GROUP_IDS` |
 | `reply_judge.enabled` | `REPLY_JUDGE_ENABLED` |
 | `reply_judge.max_tool_iterations` | `REPLY_JUDGE_MAX_TOOL_ITERATIONS` |
+| `reply_judge.mode` | `REPLY_JUDGE_MODE` |
 | `reply_judge.queue_interval_seconds` | `REPLY_JUDGE_QUEUE_INTERVAL` |
 | `reply_judge.recent_messages_limit` | `REPLY_JUDGE_RECENT_MESSAGES_LIMIT` |
 | `reply_judge.reviewer_count` | `REPLY_JUDGE_REVIEWER_COUNT` |

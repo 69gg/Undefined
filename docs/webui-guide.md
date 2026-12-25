@@ -68,7 +68,7 @@ When stopping the Bot, WebUI waits by default for running tasks to finish gracef
 
 Provides two editing modes:
 
-- **Form Mode**: Displays configuration groups in a fixed vertical order, with fields inside each group wrapping automatically based on available width; when scrolling through long groups, group headers and collapse toggles remain visible, and expanding or collapsing does not shift other groups' positions. Auto-save submits sequentially, coalescing consecutive edits during an in-flight save into the latest form snapshot; "Saved" is shown only after the latest edit succeeds.
+- **Form Mode**: Displays configuration groups in a fixed vertical order, with fields inside each group wrapping automatically based on available width; when scrolling through long groups, group headers and collapse toggles remain visible, and expanding or collapsing does not shift other groups' positions. Array-of-tables editors support adding, editing, and removing structured entries (including `[[models.<kind>.pool.models]]`, per-group overrides `[[models.<kind>.group_models]]` across all 11 LLM models, and `[[models.reply_judge.reviewers]]`) with full parameter templates, dropdown selectors, and pre-save strict validation. Auto-save submits sequentially, coalescing consecutive edits during an in-flight save into the latest form snapshot; "Saved" is shown only after the latest edit succeeds.
 - **TOML Raw Editor**: Directly edits the `config.toml` text with syntax highlighting, suitable for bulk changes.
 
 Additional capabilities:

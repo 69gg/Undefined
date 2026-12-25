@@ -89,6 +89,9 @@ Therefore, this configuration uniformly governs both receiving and sending messa
 
 WeChat iLink private chats participate in `allowed_private_ids` / `blocked_private_ids` evaluation using their bound logical QQ number. Binding does not bypass the lists; if the logical QQ is a superadmin, it continues to follow the two superadmin bypass toggles on this page. Unknown WeChat senders are quarantined before access control and message handling; see [WeChat iLink Integration](wechat-ilink.md).
 
-## Relationship to Naga Session Policy
+## Relationship to Naga Session Policy & Feature-Level Lists
 
-Global `[access]` controls whether the bot as a whole can receive and send messages. Naga has a separate session policy (`[naga].mode` + group/private lists) that, once the Naga master switch is enabled, decides per group/private chat whether to enable NagaAgent prompts/tools and external gateway features (`/naga`, bindings, callback delivery). The mode names are the same as in this section (`off` / `blacklist` / `allowlist`), except **an empty Naga allowlist is fail-closed (denies all)**, unlike "empty list means unrestricted" here; see [configuration.md §4.28](configuration.md).
+Global `[access]` controls whether the bot as a whole can receive and send messages.
+
+- **Feature-level allowlists/blacklists**: `[core].process_every_message_mode` (group ordinary message auto-reply), `[reply_judge].mode` (shared by reply judging and silent memory extraction), and `[message_polish].mode` (outbound persona polishing for groups and private chats) share the exact same `off` / `blacklist` / `allowlist` semantics as `[access]` (including "empty allowlist = unrestricted" per dimension); see [configuration.md](configuration.md).
+- **Naga session policy**: Naga has a separate session policy (`[naga].mode` + group/private lists) that, once the Naga master switch is enabled, decides per group/private chat whether to enable NagaAgent prompts/tools and external gateway features (`/naga`, bindings, callback delivery). The mode names are the same (`off` / `blacklist` / `allowlist`), except **an empty Naga allowlist is fail-closed (denies all)**, unlike "empty list means unrestricted" here; see [configuration.md §4.28](configuration.md).
