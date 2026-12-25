@@ -1,7 +1,5 @@
 <p align="center">
-  <a href="python-api.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_Switch_to_English-English-0969da?style=for-the-badge" alt="Switch to English" /></a>
-  <br/>
-  <sub><a href="python-api.md">English</a> · <b>简体中文</b></sub>
+  <a href="python-api.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_Switch_to_English-English-0969da?style=for-the-badge" alt="" /></a>
 </p>
 
 # Python 库 API 参考
