@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -244,3 +245,207 @@ async def test_config_patch_rejects_duplicate_group_id_without_overwriting(
         body = await resp.json()
         assert "1001" in body["error"]
         assert cfg_path.read_text(encoding="utf-8") == original
+
+
+@pytest.mark.asyncio
+async def test_save_config_handler_rejects_invalid_group_models_without_overwriting(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg_path = tmp_path / "config.toml"
+    original = '[models.chat]\nmodel_name = "chat-base"\n'
+    cfg_path.write_text(original, encoding="utf-8")
+
+    monkeypatch.setattr(webui_config_routes, "CONFIG_PATH", cfg_path)
+    monkeypatch.setattr(webui_config_routes, "_BACKUP_DIR", tmp_path / "backups")
+    monkeypatch.setattr(webui_config_routes, "check_auth", lambda _req: True)
+    monkeypatch.setattr(
+        webui_config_routes,
+        "get_config_manager",
+        lambda: type("M", (), {"reload": lambda self: None})(),
+    )
+
+    app = web.Application()
+    app.router.add_post("/api/config", webui_config_routes.save_config_handler)
+
+    bad_toml = """
+[models.chat]
+model_name = "chat-base"
+
+[[models.chat.group_models]]
+group_ids = [1001]
+model_name = "m1"
+
+[[models.chat.group_models]]
+group_ids = [1001]
+model_name = "m2"
+"""
+    async with TestClient(TestServer(app)) as client:
+        resp = await client.post("/api/config", json={"content": bad_toml})
+        assert resp.status == 400
+        body = await resp.json()
+        assert "1001" in body["error"]
+        assert cfg_path.read_text(encoding="utf-8") == original
+
+
+def test_webui_group_models_draft_and_parent_defaults_behavior() -> None:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    config_form_path = (
+        Path(__file__).resolve().parents[1]
+        / "src/Undefined/webui/static/js/config-form.js"
+    )
+    script = f"""
+const fs = require("fs");
+const vm = require("vm");
+const source = fs.readFileSync({json.dumps(str(config_form_path))}, "utf8");
+
+function makeEl(tag) {{
+  const el = {{
+    tagName: tag.toUpperCase(),
+    className: "",
+    dataset: {{}},
+    style: {{}},
+    children: [],
+    attributes: {{}},
+    value: "",
+    checked: false,
+    innerText: "",
+    textContent: "",
+    focused: false,
+    classList: {{ add() {{}}, remove() {{}}, toggle() {{}} }},
+    appendChild(c) {{ this.children.push(c); return c; }},
+    setAttribute(k, v) {{ this.attributes[k] = v; }},
+    focus() {{ this.focused = true; }},
+    remove() {{}},
+    querySelector(sel) {{
+      if (sel === '[data-field-key="group_ids"] .aot-field-input') {{
+        const fields = this.querySelectorAll('.aot-entry-field');
+        for (const f of fields) {{
+          if (f.dataset.fieldKey === 'group_ids') {{
+            return f.querySelector('.aot-field-input');
+          }}
+        }}
+        return null;
+      }}
+      if (sel === '.aot-field-input') {{
+        return this.querySelectorAll('.aot-field-input')[0] || null;
+      }}
+      return null;
+    }},
+    querySelectorAll(sel) {{
+      const out = [];
+      const walk = (n) => {{
+        for (const ch of n.children || []) {{
+          const cls = (ch.className || "").split(/\\s+/);
+          if (sel === '.aot-entry' && cls.includes('aot-entry')) out.push(ch);
+          else if (sel === '.aot-entry-field' && cls.includes('aot-entry-field')) out.push(ch);
+          else if (sel === '.aot-field-input' && cls.includes('aot-field-input')) out.push(ch);
+          walk(ch);
+        }}
+      }};
+      walk(this);
+      return out;
+    }},
+  }};
+  return el;
+}}
+
+let savedPatches = [];
+const widgets = [];
+const sandbox = {{
+  state: {{
+    saveTimer: null,
+    comments: {{}},
+    config: {{
+      models: {{
+        chat: {{
+          model_name: "gpt-parent",
+          max_tokens: 16384,
+          context_window_tokens: 128000,
+          queue_interval_seconds: 0.25,
+          request_params: {{ extra_body: {{ x: 1 }} }},
+        }},
+      }},
+    }},
+  }},
+  window: {{ addEventListener() {{}}, requestAnimationFrame() {{}} }},
+  document: {{
+    createElement: makeEl,
+    querySelector() {{ return null; }},
+    querySelectorAll(sel) {{
+      if (sel === '[data-aot-path]') return widgets;
+      return [];
+    }},
+  }},
+  t: (k) => k,
+  get: () => makeEl("div"),
+  setTimeout: () => 1,
+  clearTimeout() {{}},
+  showSaveStatus() {{}},
+  showToast() {{}},
+  scheduleAutoSave() {{}},
+  api: async (_url, opts) => {{
+    savedPatches.push(JSON.parse(opts.body).patch);
+    return {{ json: async () => ({{ success: true }}) }};
+  }},
+}};
+vm.runInNewContext(source, sandbox);
+
+// 1. getAotBaseDefaults inherits parent model fields
+const defaults = sandbox.getAotBaseDefaults("models.chat.group_models");
+if (defaults.max_tokens !== 16384 || defaults.context_window_tokens !== 128000 || defaults.model_name !== "gpt-parent") {{
+  throw new Error("parent defaults not inherited: " + JSON.stringify(defaults));
+}}
+
+// 2. isOptionalCount only applies to models.reply_judge.reviewers.count
+const otherCountInput = sandbox.createAotScalarInput("count", "abc", "models.chat.group_models.count");
+if (otherCountInput.type !== "text") {{
+  throw new Error("unexpected type for non-reviewer count: " + otherCountInput.type);
+}}
+const reviewerCountInput = sandbox.createAotScalarInput("count", "", "models.reply_judge.reviewers.count");
+if (reviewerCountInput.type !== "number" || reviewerCountInput.min !== "1") {{
+  throw new Error("reviewer count should be optional number >= 1");
+}}
+
+// 3. Clicking add on *.group_models marks draft, does NOT autoSave immediately, skips draft in autoSave until group_ids filled
+const widget = sandbox.createAotWidget("models.chat.group_models", []);
+const entriesDiv = widget.children.find((c) => c.dataset.aotPath === "models.chat.group_models");
+const addBtn = widget.children.find((c) => c.tagName === "BUTTON");
+widgets.push(entriesDiv);
+
+addBtn.onclick();
+if (savedPatches.length !== 0) {{
+  throw new Error("add on group_models should not immediately trigger autoSave");
+}}
+const entryEl = entriesDiv.children[0];
+if (entryEl.dataset.draft !== "true") {{
+  throw new Error("new group_models entry should be marked draft");
+}}
+
+(async () => {{
+  await sandbox.autoSave();
+  if (savedPatches[0]["models.chat.group_models"].length !== 0) {{
+    throw new Error("empty draft group_models entry must be skipped during autoSave");
+  }}
+  const gidInput = entryEl.querySelector('[data-field-key="group_ids"] .aot-field-input');
+  gidInput.value = "1001, 1002";
+  gidInput.oninput({{}});
+  if (entryEl.dataset.draft !== undefined) {{
+    throw new Error("draft flag should be cleared once group_ids is entered");
+  }}
+  await sandbox.autoSave();
+  const saved = savedPatches[savedPatches.length - 1]["models.chat.group_models"];
+  if (saved.length !== 1 || JSON.stringify(saved[0].group_ids) !== "[1001,1002]") {{
+    throw new Error("populated group_models entry was not saved: " + JSON.stringify(saved));
+  }}
+  console.log("OK");
+}})().catch((e) => {{
+  console.error(e);
+  process.exit(1);
+}});
+"""
+    proc = subprocess.run([node, "-e", script], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr + proc.stdout
+    assert "OK" in proc.stdout

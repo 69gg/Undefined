@@ -186,11 +186,7 @@ def _parse_naga_model_config(
             request_params=_get_model_request_params(data, "naga"),
         )
         parsed_group_models = _parse_group_models(data, "naga", return_config)
-        return_config.group_models = (
-            parsed_group_models
-            if parsed_group_models is not None
-            else _clone_group_models(security_model.group_models)
-        )
+        return_config.group_models = parsed_group_models or []
         return return_config
 
     logger.info(

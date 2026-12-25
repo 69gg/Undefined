@@ -10,6 +10,7 @@ import logging
 import re
 from typing import Any, Final
 
+from Undefined.context import RequestContext
 from Undefined.services.queue_manager import QUEUE_KEY_MESSAGE_POLISH
 from Undefined.services.standalone_agent_runtime import (
     READONLY_POLISH_TOOL_NAMES,
@@ -455,31 +456,59 @@ class MessagePolishService:
 
         ctx = dict(context) if isinstance(context, dict) else {}
         polish_cfg = getattr(cfg_root, "message_polish", None)
-        if polish_cfg is not None:
-            raw_req_type = str(ctx.get("request_type") or "").strip().lower()
-            is_private_ctx = bool(ctx.get("is_private_chat")) or (
-                raw_req_type == "private"
-            )
-            raw_gid = safe_int(ctx.get("group_id"))
-            raw_uid = safe_int(ctx.get("user_id"))
-            if not is_private_ctx and raw_gid is not None and raw_gid > 0:
-                is_group_allowed_fn = getattr(polish_cfg, "is_group_allowed", None)
-                if callable(is_group_allowed_fn) and not is_group_allowed_fn(raw_gid):
-                    return draft
-            elif (
-                (is_private_ctx or raw_gid is None or raw_gid <= 0)
-                and raw_uid is not None
-                and raw_uid > 0
-            ):
-                is_private_allowed_fn = getattr(polish_cfg, "is_private_allowed", None)
-                if callable(is_private_allowed_fn) and not is_private_allowed_fn(
-                    raw_uid
-                ):
-                    return draft
-
         resolved_channel = (channel or infer_polish_channel(ctx)).strip() or (
             "qq_group"
         )
+        explicit_channel = (channel or "").strip().lower()
+        raw_req_type = str(ctx.get("request_type") or "").strip().lower()
+        if explicit_channel == "qq_group":
+            is_private_target = False
+        elif explicit_channel in {"qq_private", "wechat", "webui"}:
+            is_private_target = True
+        else:
+            is_private_target = bool(ctx.get("is_private_chat")) or (
+                raw_req_type == "private"
+            )
+
+        current_ctx = RequestContext.current()
+        target_gid = safe_int(ctx.get("group_id"))
+        if (
+            not is_private_target
+            and (target_gid is None or target_gid <= 0)
+            and current_ctx is not None
+            and current_ctx.request_type == "group"
+            and current_ctx.group_id
+        ):
+            target_gid = safe_int(current_ctx.group_id)
+
+        target_uid = safe_int(ctx.get("user_id"))
+        if (
+            is_private_target
+            and (target_uid is None or target_uid <= 0)
+            and current_ctx is not None
+            and current_ctx.request_type == "private"
+            and current_ctx.user_id
+        ):
+            target_uid = safe_int(current_ctx.user_id)
+
+        if polish_cfg is not None:
+            if not is_private_target and target_gid is not None and target_gid > 0:
+                is_group_allowed_fn = getattr(polish_cfg, "is_group_allowed", None)
+                if callable(is_group_allowed_fn) and not is_group_allowed_fn(
+                    target_gid
+                ):
+                    return draft
+            elif (
+                (is_private_target or target_gid is None or target_gid <= 0)
+                and target_uid is not None
+                and target_uid > 0
+            ):
+                is_private_allowed_fn = getattr(polish_cfg, "is_private_allowed", None)
+                if callable(is_private_allowed_fn) and not is_private_allowed_fn(
+                    target_uid
+                ):
+                    return draft
+
         try:
             protected, tokens = protect_special_segments(draft)
             if not has_polishable_prose(protected, tokens):
@@ -506,17 +535,13 @@ class MessagePolishService:
             if model_config is None:
                 logger.warning("[消息润色] 未找到可用模型配置，回退原文")
                 return draft
-            raw_polish_req_type = str(ctx.get("request_type") or "").strip().lower()
-            is_private_polish = bool(ctx.get("is_private_chat")) or (
-                raw_polish_req_type == "private"
-            )
-            polish_gid = safe_int(ctx.get("group_id"), 0)
             if (
-                not is_private_polish
-                and polish_gid > 0
+                not is_private_target
+                and target_gid is not None
+                and target_gid > 0
                 and hasattr(model_config, "resolve_for_group")
             ):
-                model_config = model_config.resolve_for_group(polish_gid)
+                model_config = model_config.resolve_for_group(target_gid)
             model_config = resolve_standalone_model_config(
                 model_config,
                 global_pool_enabled=bool(

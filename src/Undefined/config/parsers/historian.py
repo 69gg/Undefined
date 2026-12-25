@@ -174,9 +174,5 @@ def _parse_historian_model_config(
     parsed_group_models = _parse_group_models(
         {"models": {"historian": h}}, "historian", config
     )
-    config.group_models = (
-        parsed_group_models
-        if parsed_group_models is not None
-        else _clone_group_models(fallback.group_models)
-    )
+    config.group_models = parsed_group_models or []
     return config

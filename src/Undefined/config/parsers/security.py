@@ -180,11 +180,7 @@ def _parse_security_model_config(
             request_params=_get_model_request_params(data, "security"),
         )
         parsed_group_models = _parse_group_models(data, "security", config)
-        config.group_models = (
-            parsed_group_models
-            if parsed_group_models is not None
-            else _clone_group_models(chat_model.group_models)
-        )
+        config.group_models = parsed_group_models or []
         return config
 
     logger.warning("未配置安全模型，将使用对话模型作为后备")

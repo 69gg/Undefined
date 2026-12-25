@@ -131,3 +131,57 @@ def test_reply_judge_secondary_warns_deprecated_and_still_works(
         ("primary", "judge-primary"),
         ("secondary", "legacy-secondary"),
     ]
+
+
+def test_reviewers_reject_invalid_group_ids_instead_of_promoting_to_generic() -> None:
+    for bad_ids in (["123abc"], [0], [-100], [True], [1001, "bad"], 123):
+        data = _base_mapping()
+        models = data["models"]
+        assert isinstance(models, dict)
+        models["reply_judge"]["reviewers"] = [
+            {"name": "bad", "model_name": "m-bad", "group_ids": bad_ids}
+        ]
+        with pytest.raises(ValueError, match="group_ids"):
+            Config.from_mapping(data, strict=False)
+
+
+def test_heterogeneous_reviewer_can_explicitly_disable_inherited_pool() -> None:
+    data = _base_mapping()
+    models = data["models"]
+    assert isinstance(models, dict)
+    models["reply_judge"]["pool"] = {
+        "enabled": True,
+        "strategy": "round_robin",
+        "models": [{"model_name": "pool-a"}],
+    }
+    models["reply_judge"]["reviewers"] = [
+        {
+            "name": "custom",
+            "model_name": "claude-judge",
+            "pool": {"enabled": False},
+        },
+        {"name": "inherit-primary"},
+    ]
+    cfg = Config.from_mapping(data, strict=False)
+    assert cfg.reply_judge_reviewers[0].config.model_name == "claude-judge"
+    assert cfg.reply_judge_reviewers[0].config.pool is not None
+    assert cfg.reply_judge_reviewers[0].config.pool.enabled is False
+    assert cfg.reply_judge_reviewers[1].config.pool is not None
+    assert cfg.reply_judge_reviewers[1].config.pool.enabled is True
+
+
+def test_reply_judge_primary_group_override_preserves_legacy_secondary() -> None:
+    data = _base_mapping()
+    models = data["models"]
+    assert isinstance(models, dict)
+    models["reply_judge"]["group_models"] = [
+        {"group_ids": [1001], "model_name": "judge-vip"}
+    ]
+    models["reply_judge_secondary"] = {"model_name": "legacy-secondary"}
+    cfg = Config.from_mapping(data, strict=False)
+
+    slots = resolve_reply_judge_reviewer_slots(cfg, group_id=1001)
+    assert [(name, m.model_name) for name, m in slots] == [
+        ("primary", "judge-vip"),
+        ("secondary", "legacy-secondary"),
+    ]

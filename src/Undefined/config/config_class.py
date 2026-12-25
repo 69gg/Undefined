@@ -37,8 +37,9 @@ from .models import (
     VisionModelConfig,
     WeixinConfig,
 )
+from .parsers.group_models import _clone_group_models
 from .parsers.message_polish import chat_to_agent_model_config
-from .parsers.reply_judge import validate_reply_judge_config
+from .parsers.reply_judge import _clone_model_pool, validate_reply_judge_config
 from .toml_io import _load_env, load_toml_data
 from .onebot import FileSendMode
 
@@ -402,6 +403,8 @@ class Config:
             self.reply_judge_model = replace(
                 self.agent_model,
                 request_params=merge_request_params(self.agent_model.request_params),
+                pool=_clone_model_pool(self.agent_model.pool),
+                group_models=_clone_group_models(self.agent_model.group_models),
             )
         if self.reply_judge_secondary_model is None:
             self.reply_judge_secondary_model = replace(
@@ -409,11 +412,15 @@ class Config:
                 request_params=merge_request_params(
                     self.reply_judge_model.request_params
                 ),
+                pool=_clone_model_pool(self.reply_judge_model.pool),
+                group_models=_clone_group_models(self.reply_judge_model.group_models),
             )
         if self.silent_memory_model is None:
             self.silent_memory_model = replace(
                 self.agent_model,
                 request_params=merge_request_params(self.agent_model.request_params),
+                pool=_clone_model_pool(self.agent_model.pool),
+                group_models=_clone_group_models(self.agent_model.group_models),
             )
         if self.message_polish_model is None:
             self.message_polish_model = chat_to_agent_model_config(self.chat_model)

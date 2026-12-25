@@ -85,6 +85,11 @@ async def save_config_handler(request: web.Request) -> Response:
     if not valid:
         return web.json_response({"success": False, "error": msg}, status=400)
     try:
+        parsed_content = tomllib.loads(content)
+        Config.from_mapping(parsed_content, strict=False)
+    except ValueError as exc:
+        return web.json_response({"success": False, "error": str(exc)}, status=400)
+    try:
 
         def write_config() -> None:
             with config_write_lock(CONFIG_PATH):

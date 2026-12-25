@@ -554,7 +554,8 @@ Prompt caching 补充：
 - **优先级与回退**：
   - 群号命中 `group_models` 时，优先使用群专属配置（跳过默认模型池）；
   - 未命中的群自动回退到主模型（模型池未开启时不产生任何额外影响）；
-  - 同一模型中若同一群号重复出现在多条 `group_models` 里，或某条缺少有效正整数 `group_ids`，配置加载、热更新与 WebUI 保存会直接报错拒绝。
+  - 同一模型中若同一群号重复出现在多条 `group_models` 里，或某条缺少有效正整数/包含非法 `group_ids`（含布尔值与非整数），配置加载、热更新与 WebUI 保存（`POST /api/patch` 与 `POST /api/config`）会直接报错拒绝；
+  - 已显式配置独立模型身份（`model_name`/`api_url`/`api_key`）的子模型不会继承父模型的 `group_models`；多模态视觉缓存按解析后的模型配置隔离。
 - **示例**：
 
 ```toml

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from ipaddress import ip_address
 from typing import Any, TypeVar
@@ -160,7 +161,7 @@ def _build_llm_config_from_group_entry(
         "reasoning_enabled": entry.reasoning_enabled,
         "reasoning_effort": entry.reasoning_effort,
         "stream_enabled": entry.stream_enabled,
-        "request_params": dict(entry.request_params),
+        "request_params": deepcopy(entry.request_params),
         "group_models": [],
     }
     if isinstance(primary, (ChatModelConfig, AgentModelConfig)):

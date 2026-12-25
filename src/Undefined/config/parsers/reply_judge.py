@@ -16,7 +16,6 @@ from ..coercers import (
     _coerce_bool,
     _coerce_float,
     _coerce_int,
-    _coerce_int_list,
     _coerce_str,
     _get_value,
     _normalize_queue_interval,
@@ -37,7 +36,11 @@ from ..resolvers import (
     _resolve_thinking_compat_flags,
     _resolve_thinking_param_enabled,
 )
-from .group_models import _clone_group_models, _parse_group_models
+from .group_models import (
+    _clone_group_models,
+    _parse_group_models,
+    parse_strict_group_ids,
+)
 from .pool import _parse_model_pool
 
 logger = logging.getLogger(__name__)
@@ -265,12 +268,17 @@ def _parse_agent_fallback_model_config(
     parsed.pool = (
         parsed_pool if parsed_pool is not None else _clone_model_pool(fallback.pool)
     )
-    parsed_group_models = _parse_group_models(scoped_data, model_key, parsed)
-    parsed.group_models = (
-        parsed_group_models
-        if parsed_group_models is not None
-        else _clone_group_models(fallback.group_models)
+    has_custom_model_override = any(
+        bool(_coerce_str(raw_val, "").strip())
+        for raw_val in (api_url_raw, api_key_raw, model_name_raw)
     )
+    parsed_group_models = _parse_group_models(scoped_data, model_key, parsed)
+    if parsed_group_models is not None:
+        parsed.group_models = parsed_group_models
+    elif has_custom_model_override:
+        parsed.group_models = []
+    else:
+        parsed.group_models = _clone_group_models(fallback.group_models)
     return parsed
 
 
@@ -372,13 +380,11 @@ def _parse_reply_judge_reviewers(
             else:
                 count = raw_count
 
-        deduped_group_ids: list[int] = []
-        seen_group_ids: set[int] = set()
-        for gid in _coerce_int_list(item.get("group_ids")):
-            if gid > 0 and gid not in seen_group_ids:
-                deduped_group_ids.append(gid)
-                seen_group_ids.add(gid)
-        group_ids = tuple(deduped_group_ids)
+        group_ids = parse_strict_group_ids(
+            item.get("group_ids"),
+            f"models.reply_judge.reviewers[{idx}].group_ids",
+            allow_empty=True,
+        )
 
         name = _coerce_str(item.get("name"), "").strip()
         queue_interval_seconds = _normalize_queue_interval(
@@ -659,29 +665,32 @@ def resolve_reply_judge_reviewer_slots(
     ) or getattr(config, "agent_model", None)
     if primary is None:
         return []
-    has_group_override = getattr(primary, "has_group_override", None)
-    if (
-        target_gid is not None
-        and callable(has_group_override)
-        and has_group_override(target_gid)
-    ):
-        resolved_primary = primary.resolve_for_group(target_gid)
-        if reviewer_count == 1:
-            return [("primary", resolved_primary)]
-        return [
-            (f"reviewer-{i}", resolved_primary) for i in range(1, reviewer_count + 1)
-        ]
     secondary: AgentModelConfig = (
         getattr(config, "reply_judge_secondary_model", None) or primary
     )
+    resolved_primary = (
+        primary.resolve_for_group(target_gid)
+        if target_gid is not None and hasattr(primary, "resolve_for_group")
+        else primary
+    )
+    resolved_secondary = (
+        secondary.resolve_for_group(target_gid)
+        if target_gid is not None and hasattr(secondary, "resolve_for_group")
+        else secondary
+    )
 
     if reviewer_count == 2:
-        return [("primary", primary), ("secondary", secondary)]
+        return [("primary", resolved_primary), ("secondary", resolved_secondary)]
     if reviewer_count == 1:
-        return [("primary", primary)]
-    if secondary == primary:
-        return [(f"reviewer-{i}", primary) for i in range(1, reviewer_count + 1)]
+        return [("primary", resolved_primary)]
+    if resolved_secondary == resolved_primary:
+        return [
+            (f"reviewer-{i}", resolved_primary) for i in range(1, reviewer_count + 1)
+        ]
     return [
-        (f"reviewer-{i}", primary if (i - 1) % 2 == 0 else secondary)
+        (
+            f"reviewer-{i}",
+            resolved_primary if (i - 1) % 2 == 0 else resolved_secondary,
+        )
         for i in range(1, reviewer_count + 1)
     ]

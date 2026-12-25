@@ -240,8 +240,8 @@ def test_reply_judge_slots_use_group_models_when_no_reviewers() -> None:
     )
     vip_slots = resolve_reply_judge_reviewer_slots(cfg, group_id=3001)
     assert [(name, m.model_name) for name, m in vip_slots] == [
-        ("reviewer-1", "rj-vip"),
-        ("reviewer-2", "rj-vip"),
+        ("primary", "rj-vip"),
+        ("secondary", "rj-vip"),
     ]
     assert vip_slots[0][1].pool is None
 
@@ -292,3 +292,84 @@ def test_queue_intervals_register_group_models_and_hot_reload() -> None:
     assert "chat_model.group_models" in changes
     assert cfg.chat_model.resolve_for_group(202).model_name == "chat-202"
     assert cfg.chat_model.resolve_for_group(101).model_name == "chat-base"
+
+
+def test_group_models_reject_bool_and_invalid_strings_in_group_ids() -> None:
+    for bad_ids in ([True], [1001, "abc"], ["  "], "1001,bad", 1001):
+        models = _make_base_models()
+        models["chat"]["group_models"] = [
+            {"group_ids": bad_ids, "model_name": "chat-bad"}
+        ]
+        with pytest.raises(ValueError, match="group_ids"):
+            Config.from_mapping({"models": models}, strict=False)
+
+
+def test_resolve_for_group_deep_copies_nested_request_params() -> None:
+    models = _make_base_models()
+    models["chat"]["group_models"] = [
+        {
+            "group_ids": [1001],
+            "model_name": "chat-vip",
+            "request_params": {"extra_body": {"metadata": {"tier": "vip"}}},
+        }
+    ]
+    cfg = Config.from_mapping({"models": models}, strict=False)
+    resolved1 = cfg.chat_model.resolve_for_group(1001)
+    resolved1.request_params["extra_body"]["metadata"]["tier"] = "mutated"
+    resolved2 = cfg.chat_model.resolve_for_group(1001)
+    assert resolved2.request_params["extra_body"]["metadata"]["tier"] == "vip"
+
+
+def test_config_post_init_clones_agent_pool_and_group_models() -> None:
+    models = _make_base_models()
+    models["agent"]["group_models"] = [{"group_ids": [1001], "model_name": "agent-vip"}]
+    models["agent"]["pool"] = {
+        "enabled": True,
+        "strategy": "round_robin",
+        "models": [{"model_name": "agent-pool-1"}],
+    }
+    base = Config.from_mapping({"models": models}, strict=False)
+    from dataclasses import replace
+
+    cloned = replace(
+        base,
+        reply_judge_model=None,
+        reply_judge_secondary_model=None,
+        silent_memory_model=None,
+    )
+    assert cloned.reply_judge_model is not None
+    assert cloned.silent_memory_model is not None
+    assert cloned.reply_judge_model.group_models is not base.agent_model.group_models
+    assert cloned.silent_memory_model.group_models is not base.agent_model.group_models
+    assert cloned.reply_judge_model.pool is not base.agent_model.pool
+    assert cloned.silent_memory_model.pool is not base.agent_model.pool
+
+
+def test_independent_child_model_does_not_inherit_parent_group_models() -> None:
+    models = _make_base_models()
+    models["chat"]["group_models"] = [
+        {"group_ids": [1001], "model_name": "chat-expensive-vip"}
+    ]
+    models["agent"]["group_models"] = [
+        {"group_ids": [1001], "model_name": "agent-expensive-vip"}
+    ]
+    cfg = Config.from_mapping({"models": models}, strict=False)
+    # security / historian / summary / reply_judge / silent_memory / message_polish 均配置了独立模型
+    assert cfg.security_model.resolve_for_group(1001).model_name == "security-base"
+    assert cfg.naga_model.resolve_for_group(1001).model_name == "naga-base"
+    assert cfg.historian_model.resolve_for_group(1001).model_name == "historian-base"
+    assert cfg.summary_model.resolve_for_group(1001).model_name == "summary-base"
+    assert cfg.reply_judge_model is not None
+    assert (
+        cfg.reply_judge_model.resolve_for_group(1001).model_name == "reply_judge-base"
+    )
+    assert cfg.silent_memory_model is not None
+    assert (
+        cfg.silent_memory_model.resolve_for_group(1001).model_name
+        == "silent_memory-base"
+    )
+    assert cfg.message_polish_model is not None
+    assert (
+        cfg.message_polish_model.resolve_for_group(1001).model_name
+        == "message_polish-base"
+    )

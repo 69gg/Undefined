@@ -1096,8 +1096,7 @@ function createAotScalarInput(key, value, fieldPath = "") {
     const isBoolean = typeof value === "boolean";
     const isArray = Array.isArray(value);
     const isSecret = isSensitiveKey(key);
-    const isOptionalCount =
-        fieldPath === "models.reply_judge.reviewers.count" || key === "count";
+    const isOptionalCount = fieldPath === "models.reply_judge.reviewers.count";
 
     if (isBoolean) {
         const wrapper = document.createElement("label");
@@ -1270,27 +1269,47 @@ const MODEL_POOL_ENTRY_DEFAULTS = {
     request_params: {},
 };
 
+function getParentModelDefaults(path) {
+    const match = path.match(
+        /^models\.([^.]+)\.(?:pool\.models|group_models|reviewers)$/,
+    );
+    const parent = match ? state?.config?.models?.[match[1]] : null;
+    const merged = {
+        ...MODEL_POOL_ENTRY_DEFAULTS,
+        request_params: {},
+    };
+    if (!isPlainObject(parent)) return merged;
+    for (const key of Object.keys(MODEL_POOL_ENTRY_DEFAULTS)) {
+        if (!Object.hasOwn(parent, key)) continue;
+        const val = parent[key];
+        if (key === "request_params") {
+            merged.request_params = isPlainObject(val)
+                ? JSON.parse(JSON.stringify(val))
+                : {};
+        } else if (val !== undefined && val !== null) {
+            merged[key] = val;
+        }
+    }
+    return merged;
+}
+
 function getAotBaseDefaults(path) {
+    const modelDefaults = getParentModelDefaults(path);
     if (path === "models.reply_judge.reviewers") {
         return {
             name: "",
             count: "",
             group_ids: [],
-            ...MODEL_POOL_ENTRY_DEFAULTS,
-            request_params: {},
+            ...modelDefaults,
         };
     }
     if (path.endsWith(".group_models")) {
         return {
             group_ids: [],
-            ...MODEL_POOL_ENTRY_DEFAULTS,
-            request_params: {},
+            ...modelDefaults,
         };
     }
-    return {
-        ...MODEL_POOL_ENTRY_DEFAULTS,
-        request_params: {},
-    };
+    return modelDefaults;
 }
 
 function buildAotTemplate(path, arr) {
@@ -1351,9 +1370,25 @@ function createAotWidget(path, arr) {
     addBtn.style.marginTop = "4px";
     addBtn.innerText = t("config.aot_add");
     addBtn.onclick = () => {
-        entriesDiv.appendChild(
-            createAotEntry(path, buildAotTemplate(path, arr)),
-        );
+        const entryEl = createAotEntry(path, buildAotTemplate(path, arr));
+        entriesDiv.appendChild(entryEl);
+        if (path.endsWith(".group_models")) {
+            entryEl.dataset.draft = "true";
+            const gidInput = entryEl.querySelector(
+                '[data-field-key="group_ids"] .aot-field-input',
+            );
+            if (gidInput) {
+                const origOnInput = gidInput.oninput;
+                gidInput.oninput = (ev) => {
+                    if (String(gidInput.value || "").trim()) {
+                        delete entryEl.dataset.draft;
+                    }
+                    if (origOnInput) origOnInput(ev);
+                };
+                if (typeof gidInput.focus === "function") gidInput.focus();
+            }
+            return;
+        }
         autoSave();
     };
     container.appendChild(addBtn);
@@ -1436,6 +1471,13 @@ async function autoSave() {
                 }
                 obj[key] = parsedValue;
             });
+            if (
+                aotPath.endsWith(".group_models") &&
+                entry.dataset.draft === "true" &&
+                (!Array.isArray(obj.group_ids) || obj.group_ids.length === 0)
+            ) {
+                return;
+            }
             entries.push(obj);
         });
         patch[aotPath] = entries;

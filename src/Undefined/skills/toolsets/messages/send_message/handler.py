@@ -171,8 +171,20 @@ async def execute(args: Dict[str, Any], context: Dict[str, Any]) -> str:
             and _is_current_private_target(context, target_id)
         ):
             polish_channel = "webui"
+        polish_context = dict(context)
+        if target_type == "group":
+            polish_context["request_type"] = "group"
+            polish_context["is_private_chat"] = False
+            polish_context["group_id"] = target_id
+        else:
+            polish_context["request_type"] = "private"
+            polish_context["is_private_chat"] = True
+            polish_context["user_id"] = target_id
+            polish_context.pop("group_id", None)
         try:
-            polished = await polish_cb(message, context=context, channel=polish_channel)
+            polished = await polish_cb(
+                message, context=polish_context, channel=polish_channel
+            )
             if isinstance(polished, str) and polished:
                 message = polished
         except asyncio.CancelledError:

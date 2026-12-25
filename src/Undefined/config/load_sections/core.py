@@ -102,7 +102,7 @@ def load_core(
             if gid not in seen_blocked:
                 process_every_message_blocked_group_ids.append(gid)
                 seen_blocked.add(gid)
-        if process_every_message_mode_raw is None:
+        if not str(process_every_message_mode_raw or "").strip():
             process_every_message_mode = "blacklist"
     # [easter_egg] 关键词回复与复读彩蛋
     keyword_reply_raw = _get_value(

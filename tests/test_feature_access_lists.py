@@ -246,3 +246,18 @@ def test_feature_access_lists_hot_reload_in_place() -> None:
     assert base.message_polish_enabled(group_id=778) is False
     assert base.message_polish_enabled(user_id=888, is_private=True) is True
     assert base.message_polish_enabled(user_id=889, is_private=True) is False
+
+
+def test_legacy_mention_only_group_ids_handles_blank_mode_string() -> None:
+    cfg = Config.from_mapping(
+        {
+            "core": {
+                "process_every_message_mode": "   ",
+                "mention_only_group_ids": [111],
+            }
+        },
+        strict=False,
+    )
+    assert cfg.process_every_message_mode == "blacklist"
+    assert cfg.is_group_every_message_allowed(111) is False
+    assert cfg.is_group_every_message_allowed(222) is True

@@ -13,7 +13,6 @@ from ..coercers import (
     _coerce_bool,
     _coerce_float,
     _coerce_int,
-    _coerce_int_list,
     _coerce_str,
     _normalize_queue_interval,
 )
@@ -46,6 +45,67 @@ def _clone_group_models(entries: Sequence[GroupModelEntry]) -> list[GroupModelEn
         )
         for entry in entries
     ]
+
+
+def parse_strict_group_ids(
+    raw: Any,
+    field_label: str,
+    *,
+    allow_empty: bool,
+) -> tuple[int, ...]:
+    """严格解析正整数群号列表，拒绝 bool、非整数及 <= 0 的非法值。"""
+    if raw is None:
+        if allow_empty:
+            return ()
+        raise ValueError(f"{field_label} 必须包含至少一个有效的正整数群号")
+
+    raw_items: list[Any]
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            if allow_empty:
+                return ()
+            raise ValueError(f"{field_label} 必须包含至少一个有效的正整数群号")
+        raw_items = [part.strip() for part in text.split(",")]
+    elif isinstance(raw, (list, tuple, set)):
+        raw_items = list(raw)
+    else:
+        raise ValueError(
+            f"{field_label} 必须是正整数群号列表或逗号分隔字符串，"
+            f"当前类型: {type(raw).__name__}"
+        )
+
+    parsed_group_ids: list[int] = []
+    seen_in_entry: set[int] = set()
+    for elem in raw_items:
+        if isinstance(elem, bool):
+            raise ValueError(
+                f"{field_label} 必须为正整数群号，发现非法布尔值: {elem!r}"
+            )
+        if isinstance(elem, int):
+            gid = elem
+        elif isinstance(elem, str):
+            part = elem.strip()
+            if not part:
+                raise ValueError(f"{field_label} 包含空白群号项: {raw!r}")
+            try:
+                gid = int(part)
+            except ValueError as exc:
+                raise ValueError(
+                    f"{field_label} 包含无法解析的非整数群号: {elem!r}"
+                ) from exc
+        else:
+            raise ValueError(f"{field_label} 包含非法群号值: {elem!r}")
+
+        if gid <= 0:
+            raise ValueError(f"{field_label} 必须为正整数群号，发现非法值: {elem!r}")
+        if gid not in seen_in_entry:
+            parsed_group_ids.append(gid)
+            seen_in_entry.add(gid)
+
+    if not parsed_group_ids and not allow_empty:
+        raise ValueError(f"{field_label} 必须包含至少一个有效的正整数群号")
+    return tuple(parsed_group_ids)
 
 
 def _parse_group_models(
@@ -86,22 +146,11 @@ def _parse_group_models(
                 f"models.{model_section}.group_models[{idx}] 必须是表（dict），"
                 f"当前类型: {type(item).__name__}"
             )
-        parsed_group_ids: list[int] = []
-        seen_in_entry: set[int] = set()
-        for gid in _coerce_int_list(item.get("group_ids")):
-            if gid <= 0:
-                raise ValueError(
-                    f"models.{model_section}.group_models[{idx}].group_ids "
-                    f"必须包含至少一个有效的正整数群号，发现非法值: {gid!r}"
-                )
-            if gid not in seen_in_entry:
-                parsed_group_ids.append(gid)
-                seen_in_entry.add(gid)
-        if not parsed_group_ids:
-            raise ValueError(
-                f"models.{model_section}.group_models[{idx}].group_ids "
-                "必须包含至少一个有效的正整数群号"
-            )
+        parsed_group_ids = parse_strict_group_ids(
+            item.get("group_ids"),
+            f"models.{model_section}.group_models[{idx}].group_ids",
+            allow_empty=False,
+        )
         for gid in parsed_group_ids:
             if gid in seen_groups:
                 raise ValueError(
@@ -118,7 +167,7 @@ def _parse_group_models(
         )
         entries.append(
             GroupModelEntry(
-                group_ids=tuple(parsed_group_ids),
+                group_ids=parsed_group_ids,
                 api_url=_coerce_str(item.get("api_url"), primary_config.api_url),
                 api_key=_coerce_str(item.get("api_key"), primary_config.api_key),
                 model_name=_coerce_str(

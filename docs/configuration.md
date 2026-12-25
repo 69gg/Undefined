@@ -554,7 +554,8 @@ Supported across all 11 chat/generation/judging models: `chat`, `vision`, `secur
 - **Priority and fallback**:
   - When a group matches `group_models`, the group override takes precedence over the default pool;
   - Non-matching groups fall back to the primary model (pool-off behavior is completely unaffected);
-  - Duplicate `group_id`s across entries of the same model, or missing/invalid `group_ids`, are rejected immediately on load, hot reload, and WebUI saves.
+  - Duplicate `group_id`s across entries of the same model, or missing/non-positive/invalid `group_ids` (including booleans and non-integers), are rejected immediately on load, hot reload, and WebUI saves (`POST /api/patch` & `POST /api/config`);
+  - Child models that explicitly configure their own model identity (`model_name`/`api_url`/`api_key`) do not inherit the parent model's `group_models`; vision media analysis caching is scoped to the resolved model configuration.
 - **Example**:
 
 ```toml

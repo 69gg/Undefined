@@ -382,3 +382,98 @@ async def test_reply_judge_silent_memory_polish_and_grok_route_per_group() -> No
         mock_ai.submit_queued_llm_call.await_args.kwargs["model_config"].model_name
         == "grok-vip"
     )
+
+
+@pytest.mark.asyncio
+async def test_vision_cache_scoped_by_resolved_model() -> None:
+    cfg = _cfg_with_group_override("vision")
+    seen: list[str] = []
+
+    async def fake_request(**kwargs: Any) -> dict[str, Any]:
+        model_name = kwargs["model_config"].model_name
+        seen.append(model_name)
+        return {
+            "choices": [{"message": {"content": f"【描述】from-{model_name}\n【OCR】"}}]
+        }
+
+    analyzer = MultimodalAnalyzer(
+        requester=SimpleNamespace(request=fake_request),  # type: ignore[arg-type]
+        vision_config=cfg.vision_model,
+    )
+    res_vip = await analyzer.analyze(
+        "data:image/png;base64,iVBORw0KGgo=", "image", group_id=1001
+    )
+    res_base = await analyzer.analyze(
+        "data:image/png;base64,iVBORw0KGgo=", "image", group_id=2002
+    )
+    res_vip_cached = await analyzer.analyze(
+        "data:image/png;base64,iVBORw0KGgo=", "image", group_id=1001
+    )
+    assert "from-vision-vip" in res_vip["description"]
+    assert "from-vision-base" in res_base["description"]
+    assert "from-vision-vip" in res_vip_cached["description"]
+    assert seen == ["vision-vip", "vision-base"]
+
+
+@pytest.mark.asyncio
+async def test_message_polish_respects_explicit_channel_and_request_context() -> None:
+    cfg = Config.from_mapping(
+        {
+            "models": {
+                "chat": {
+                    "api_url": "https://api.example.com/v1",
+                    "api_key": "sk-chat",
+                    "model_name": "chat-base",
+                },
+                "message_polish": {
+                    "api_url": "https://api.example.com/v1",
+                    "api_key": "sk-mp",
+                    "model_name": "mp-base",
+                    "group_models": [
+                        {"group_ids": [1001], "model_name": "mp-group-1001"}
+                    ],
+                },
+            },
+            "message_polish": {
+                "enabled": True,
+                "mode": "blacklist",
+                "blocked_group_ids": [2002],
+                "blocked_private_ids": [3003],
+            },
+        },
+        strict=False,
+    )
+    seen: list[str] = []
+
+    async def mp_req(**kwargs: Any) -> dict[str, Any]:
+        seen.append(kwargs["model_config"].model_name)
+        return {"choices": [{"message": {"content": "润色后内容"}}]}
+
+    svc = MessagePolishService(
+        requester=SimpleNamespace(request=mp_req),
+        config_getter=lambda: cfg,
+    )
+
+    # 群 1001 上下文下通过 channel="qq_private" 发给被拉黑私聊 3003 -> 应被私聊黑名单跳过
+    skipped = await svc.polish(
+        "原文",
+        channel="qq_private",
+        context={"request_type": "group", "group_id": 1001, "user_id": 3003},
+    )
+    assert skipped == "原文"
+    assert seen == []
+
+    # 群 1001 上下文下发给允许的私聊 4004 -> 应走私聊模型 mp-base，不走群 1001 的 group_models
+    polished_priv = await svc.polish(
+        "原文",
+        channel="qq_private",
+        context={"request_type": "group", "group_id": 1001, "user_id": 4004},
+    )
+    assert polished_priv == "润色后内容"
+    assert seen == ["mp-base"]
+
+    # 未在 context 显式传 group_id 时，群聊维度回退 RequestContext.current()
+    async with RequestContext(request_type="group", group_id=1001):
+        polished_ctx = await svc.polish("原文", channel="qq_group", context={})
+    assert polished_ctx == "润色后内容"
+    assert seen == ["mp-base", "mp-group-1001"]

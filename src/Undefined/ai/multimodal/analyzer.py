@@ -416,6 +416,24 @@ class MultimodalAnalyzer:
             return self._vision_config.resolve_for_group(effective_gid)
         return self._vision_config
 
+    @staticmethod
+    def _vision_cache_fingerprint(vision_config: VisionModelConfig) -> dict[str, Any]:
+        """提取影响视觉分析结果的模型配置指纹（不含密钥）。"""
+        return {
+            "api_mode": get_api_mode(vision_config),
+            "api_url": vision_config.api_url,
+            "model_name": vision_config.model_name,
+            "max_tokens": vision_config.max_tokens,
+            "thinking_param_enabled": vision_config.thinking_param_enabled,
+            "thinking_enabled": vision_config.thinking_enabled,
+            "thinking_budget_tokens": vision_config.thinking_budget_tokens,
+            "thinking_include_budget": vision_config.thinking_include_budget,
+            "reasoning_enabled": vision_config.reasoning_enabled,
+            "reasoning_effort": vision_config.reasoning_effort,
+            "system_prompt_as_user": vision_config.system_prompt_as_user,
+            "request_params": vision_config.request_params,
+        }
+
     async def analyze(
         self,
         media_url: str,
@@ -427,7 +445,7 @@ class MultimodalAnalyzer:
     ) -> dict[str, str]:
         """分析媒体文件。
 
-        相同媒体类型、完整来源与补充指令复用本次进程内的分析结果。
+        相同媒体类型、完整来源、补充指令及解析后模型配置复用本次进程内的分析结果。
 
         Args:
             media_url: 媒体文件 URL 或本地路径
@@ -438,19 +456,29 @@ class MultimodalAnalyzer:
             包含描述和类型特定信息的字典
         """
         detected_type = detect_media_type(media_url, media_type)
+        vision_config = self._resolve_vision_config(group_id)
         safe_url = redact_string(media_url)
         logger.info(f"[媒体分析] 开始分析 {detected_type}: {safe_url[:50]}...")
         logger.debug(
-            "[媒体分析] media_type=%s detected=%s url_len=%s prompt_extra_len=%s",
+            "[媒体分析] media_type=%s detected=%s url_len=%s prompt_extra_len=%s model=%s",
             media_type,
             detected_type,
             len(media_url),
             len(prompt_extra),
+            vision_config.model_name,
         )
 
         cache_key = hashlib.sha256(
             json.dumps(
-                [detected_type, media_url, prompt_extra], ensure_ascii=False
+                [
+                    detected_type,
+                    media_url,
+                    prompt_extra,
+                    self._vision_cache_fingerprint(vision_config),
+                ],
+                ensure_ascii=False,
+                sort_keys=True,
+                default=str,
             ).encode("utf-8")
         ).hexdigest()
         if not strict_image_limit and cache_key in self._cache:
@@ -496,7 +524,6 @@ class MultimodalAnalyzer:
             detected_type, media_content, prompt
         )
 
-        vision_config = self._resolve_vision_config(group_id)
         try:
             result = await self._requester.request(
                 model_config=vision_config,
