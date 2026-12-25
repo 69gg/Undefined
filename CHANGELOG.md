@@ -1,3 +1,15 @@
+## v3.27.0 功能级黑白名单、评审员整合与全量按群模型覆盖
+
+本版本为 `process_every_message`、回复评审与静默记忆（`[reply_judge]`）以及外发人格润色（`[message_polish]`）补齐与 `[access]` 同构的黑白名单开关，将回复评审员统一收拢至 `[[models.reply_judge.reviewers]]` 并支持按群专属评审团，为全部 11 种 LLM 模型新增全量参数无阉割的按群模型覆盖 `[[models.<kind>.group_models]]`，同时完成 WebUI 表单编辑、模板同步、保存前校验及全量双语文档的配套升级。
+
+- 功能级黑白名单（对齐 `[access]` 语义）：新增公共策略模块 `src/Undefined/config/access_policy.py`（`normalize_access_mode`、`is_id_allowed_by_mode`）。`[core]` 新增 `process_every_message_mode` 与群黑白名单（受限群普通消息仅跳过 AI 自动回复，历史、关键词、复读、自动提取管线、自动化及 `@`/私聊/拍一拍不受影响；旧 `core.mention_only_group_ids` 从模板与文档移除，解析层保留兼容并输出弃用告警自动映射至 `blacklist` 模式）；`[reply_judge]` 新增供回复评审与静默记忆共用的 `mode` 与群黑白名单；`[message_polish]` 新增覆盖群聊与私聊两个独立维度的 `mode` 与黑白名单。三者均沿用 `off` / `blacklist` / `allowlist`（`allowlist` 下维度留空表示不限制）语义，支持环境变量覆盖与热更新。
+- 回复评审员整合与按群专属评审团：将多评审员配置统一收拢到 `[models.reply_judge]` 下的 `[[models.reply_judge.reviewers]]`，从模板与文档移除 `[models.reply_judge_secondary]`（解析层保留向后兼容并输出弃用告警）。`ReplyJudgeReviewerEntry` 新增可选 `group_ids`，运行时按“群专属评审员 → 通用评审员 → 群专属主评审模型（`[[models.reply_judge.group_models]]`）→ 默认 `[models.reply_judge]`”逐级解析；通用评审员与各群专属评审员分别独立校验 `count` 加和严格等于 `[reply_judge].reviewer_count`，并兼容 WebUI 空白 `count` 省略。
+- 11 种 LLM 全量参数按群模型覆盖：为 `chat`、`vision`、`security`、`naga`、`agent`、`historian`、`summary`、`reply_judge`、`silent_memory`、`message_polish`、`grok` 全部 11 种对话/生成/判断类模型新增独立表数组 `[[models.<kind>.group_models]]`（`embedding`、`rerank`、`image_gen`、`image_edit` 保持全局）。每项支持 `group_ids` 与全部 22 项 LLM 全量参数（未填字段继承主模型），未命中群号自动回退主模型或默认模型池；生效优先级为群专属 `group_models` > 默认 `pool` > 主模型；同一模型内重复 `group_id` 或非法/缺失 `group_ids` 在加载、热更新与 WebUI 保存时 Fail-Fast 报错拒绝。同步贯通全部 11 类运行时调用点、队列发车间隔注册与配置热重载。
+- WebUI 表数组编辑、模板同步与保存前校验：`src/Undefined/webui/static/js/config-form.js` 将与 `models.pool` 一致的结构化编辑体验扩展到 5 个模型池、11 个 `group_models` 与 `models.reply_judge.reviewers`（支持 `group_ids` 逗号输入、下拉选项、字段注释提示及 `core.process_every_message_mode` 下拉选择）；`src/Undefined/webui/utils/config_sync.py` 泛化表数组模板与注释补全；`/api/patch` 在写盘前通过 `Config.from_mapping(..., strict=False)` 严格校验配置，拦截非法 `group_models` 与 `reviewers` 并返回 HTTP 400。
+- 全量双语文档同步与语言切换栏精简：同步更新 `config.toml.example`、`docs/configuration*.md`（含环境变量附录）、`ARCHITECTURE*.md`、`docs/development*.md`、`docs/multi-model*.md`、`docs/access-control*.md`、`docs/webui-guide*.md` 与 `CLAUDE.md`，并统一精简全仓库 94 份双语 Markdown 文档顶部的语言切换栏为单一居中图标。
+
+---
+
 ## v3.26.0 提示词规则补齐与安全检测解码工具循环
 
 本版本补齐主对话与独立智能体在超时回执、收件人闸门、静默记忆元否定与外发润色保真上的提示词规则缺口，同时移除安全检测与 Naga 外发审核中硬编码的 `max_tokens` 与手工 `thinking` 覆写，并为注入检测接入支持 5 个常用纯内存解码工具的多轮工具循环。
