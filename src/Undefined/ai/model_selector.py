@@ -16,6 +16,7 @@ from Undefined.config.models import (
     ModelPool,
     ModelPoolEntry,
 )
+from Undefined.context import RequestContext
 from Undefined.utils.io import read_json, write_json
 
 logger = logging.getLogger(__name__)
@@ -41,6 +42,15 @@ class ModelSelector:
         self._pending_compares: dict[tuple[int, int], tuple[list[str], float]] = {}
         self._loaded = asyncio.Event()
 
+    @staticmethod
+    def _effective_group_id(group_id: int) -> int:
+        if group_id and int(group_id) > 0:
+            return int(group_id)
+        ctx = RequestContext.current()
+        if ctx is not None and ctx.group_id is not None and int(ctx.group_id) > 0:
+            return int(ctx.group_id)
+        return 0
+
     def select_chat_config(
         self,
         primary: ChatModelConfig,
@@ -48,7 +58,11 @@ class ModelSelector:
         user_id: int = 0,
         global_enabled: bool = True,
     ) -> ChatModelConfig:
-        """选择 chat 模型配置"""
+        """选择 chat 模型配置（群专属覆写优先于默认模型池）。"""
+        effective_gid = self._effective_group_id(group_id)
+        if effective_gid > 0 and primary.has_group_override(effective_gid):
+            return primary.resolve_for_group(effective_gid)
+
         if (
             not global_enabled
             or primary.pool is None
@@ -80,7 +94,11 @@ class ModelSelector:
         user_id: int = 0,
         global_enabled: bool = True,
     ) -> AgentModelConfig:
-        """选择 agent 模型配置"""
+        """选择 agent 模型配置（群专属覆写优先于默认模型池）。"""
+        effective_gid = self._effective_group_id(group_id)
+        if effective_gid > 0 and primary.has_group_override(effective_gid):
+            return primary.resolve_for_group(effective_gid)
+
         if (
             not global_enabled
             or primary.pool is None

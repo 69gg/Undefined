@@ -1,7 +1,5 @@
 <p align="center">
-  <a href="development.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
-  <br/>
-  <sub><b>English</b> · <a href="development.zh-CN.md">简体中文</a></sub>
+  <a href="development.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="" /></a>
 </p>
 
 # Extensions and Development
@@ -28,7 +26,7 @@ src/Undefined/
 ├── cognitive/     # Cognitive memory system (service/ facade + historian/ background worker)
 │   ├── historian/ # worker.py stage execution; scheduling.py persistent progress and per-entity readiness selection
 │   └── job_queue.py # Ordered file queue, stage requeue, checkpoints, and legacy job recovery (shared with memes)
-├── config/        # Configuration system (parsers/ domain parsers + load_sections/ sectioned loading + loader shim)
+├── config/        # Configuration system (access_policy.py + parsers/ incl. group_models.py + load_sections/ + loader shim)
 ├── handlers/      # OneBot message routing (message_flow / poke / repeat / auto_extract)
 ├── jm/            # JM (18comic) ID parsing, keyword search, chapter PDF download/merge, and zip packaging
 ├── onebot/        # OneBot WebSocket client

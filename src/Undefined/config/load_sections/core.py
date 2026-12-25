@@ -8,6 +8,7 @@ import logging
 from pathlib import Path
 from typing import Any, Optional
 
+from ..access_policy import normalize_access_mode
 from ..coercers import (
     _coerce_bool,
     _coerce_int,
@@ -62,10 +63,47 @@ def load_core(
         ),
         True,
     )
-    # [core] 仅响应 @机器人 的群号名单（无环境变量回退）
+    # [core] process_every_message 群级黑白名单（对齐 [access] 语义）
+    process_every_message_mode_raw = _get_value(
+        data,
+        ("core", "process_every_message_mode"),
+        "PROCESS_EVERY_MESSAGE_MODE",
+    )
+    process_every_message_mode = normalize_access_mode(
+        process_every_message_mode_raw,
+        field_name="core.process_every_message_mode",
+    )
+    process_every_message_allowed_group_ids = _coerce_int_list(
+        _get_value(
+            data,
+            ("core", "process_every_message_allowed_group_ids"),
+            "PROCESS_EVERY_MESSAGE_ALLOWED_GROUP_IDS",
+        )
+    )
+    process_every_message_blocked_group_ids = _coerce_int_list(
+        _get_value(
+            data,
+            ("core", "process_every_message_blocked_group_ids"),
+            "PROCESS_EVERY_MESSAGE_BLOCKED_GROUP_IDS",
+        )
+    )
+    # 兼容旧字段：core.mention_only_group_ids（无环境变量回退）
     mention_only_group_ids = _coerce_int_list(
         _get_value(data, ("core", "mention_only_group_ids"), None)
     )
+    if mention_only_group_ids:
+        logger.warning(
+            "配置项 core.mention_only_group_ids 已弃用，请改用 "
+            "core.process_every_message_mode = 'blacklist' 与 "
+            "core.process_every_message_blocked_group_ids"
+        )
+        seen_blocked = set(process_every_message_blocked_group_ids)
+        for gid in mention_only_group_ids:
+            if gid not in seen_blocked:
+                process_every_message_blocked_group_ids.append(gid)
+                seen_blocked.add(gid)
+        if not str(process_every_message_mode_raw or "").strip():
+            process_every_message_mode = "blacklist"
     # [easter_egg] 关键词回复与复读彩蛋
     keyword_reply_raw = _get_value(
         data,
@@ -188,6 +226,9 @@ def load_core(
         "admin_qqs": admin_qqs,
         "forward_proxy_qq": forward_proxy_qq,
         "process_every_message": process_every_message,
+        "process_every_message_mode": process_every_message_mode,
+        "process_every_message_allowed_group_ids": process_every_message_allowed_group_ids,
+        "process_every_message_blocked_group_ids": process_every_message_blocked_group_ids,
         "process_private_message": process_private_message,
         "process_poke_message": process_poke_message,
         "mention_only_group_ids": mention_only_group_ids,

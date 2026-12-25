@@ -160,39 +160,75 @@ def _get_nested_value(data: TomlData, path: tuple[str, ...]) -> Any:
     return node
 
 
+_POOL_MODEL_KINDS: tuple[str, ...] = (
+    "chat",
+    "agent",
+    "reply_judge",
+    "silent_memory",
+    "message_polish",
+)
+_GROUP_MODEL_KINDS: tuple[str, ...] = (
+    "chat",
+    "vision",
+    "security",
+    "naga",
+    "agent",
+    "historian",
+    "summary",
+    "reply_judge",
+    "silent_memory",
+    "message_polish",
+    "grok",
+)
+_NON_MODEL_ENTRY_KEYS: frozenset[str] = frozenset(
+    {"pool", "group_models", "reviewers", "enabled"}
+)
+
+
+def _iter_aot_template_specs() -> list[tuple[tuple[str, ...], str, dict[str, Any]]]:
+    """返回 ``(target_path_tuple, source_model_kind, extra_leading_fields)`` 列表。"""
+    specs: list[tuple[tuple[str, ...], str, dict[str, Any]]] = []
+    for model_kind in _POOL_MODEL_KINDS:
+        specs.append((("models", model_kind, "pool", "models"), model_kind, {}))
+    for model_kind in _GROUP_MODEL_KINDS:
+        specs.append(
+            (("models", model_kind, "group_models"), model_kind, {"group_ids": []})
+        )
+    specs.append(
+        (
+            ("models", "reply_judge", "reviewers"),
+            "reply_judge",
+            {"name": "", "group_ids": []},
+        )
+    )
+    return specs
+
+
 def _prepare_pool_model_templates(
     example_data: TomlData,
     current_data: TomlData,
 ) -> TomlData:
     prepared = copy.deepcopy(example_data)
 
-    for model_kind in ("chat", "agent"):
-        current_models = _get_nested_value(
-            current_data,
-            ("models", model_kind, "pool", "models"),
-        )
-        example_models = _get_nested_value(
-            prepared,
-            ("models", model_kind, "pool", "models"),
-        )
+    for target_path, model_kind, extra_fields in _iter_aot_template_specs():
+        current_models = _get_nested_value(current_data, target_path)
+        example_models = _get_nested_value(prepared, target_path)
         model_table = _get_nested_value(prepared, ("models", model_kind))
+        parent_table = _get_nested_value(prepared, target_path[:-1])
 
         if not (_is_array_of_tables(current_models) and current_models):
             continue
         if example_models != []:
             continue
-        if not isinstance(model_table, dict):
+        if not isinstance(model_table, dict) or not isinstance(parent_table, dict):
             continue
 
-        template = {
-            key: copy.deepcopy(value)
-            for key, value in model_table.items()
-            if key != "pool"
-        }
-        pool_table = model_table.get("pool")
-        if not isinstance(pool_table, dict):
-            continue
-        pool_table["models"] = [template]
+        template: dict[str, Any] = copy.deepcopy(extra_fields)
+        for key, value in model_table.items():
+            if key in _NON_MODEL_ENTRY_KEYS:
+                continue
+            template[key] = copy.deepcopy(value)
+        parent_table[target_path[-1]] = [template]
 
     return prepared
 
@@ -203,22 +239,16 @@ def _augment_pool_model_comments(
     current_data: TomlData,
 ) -> CommentMap:
     merged: CommentMap = dict(example_comments)
-    for model_kind in ("chat", "agent"):
-        current_models = _get_nested_value(
-            current_data,
-            ("models", model_kind, "pool", "models"),
-        )
-        example_models = _get_nested_value(
-            example_data,
-            ("models", model_kind, "pool", "models"),
-        )
+    for target_path, model_kind, _ in _iter_aot_template_specs():
+        current_models = _get_nested_value(current_data, target_path)
+        example_models = _get_nested_value(example_data, target_path)
         if not (_is_array_of_tables(current_models) and current_models):
             continue
         if example_models != []:
             continue
 
         source_prefix = f"models.{model_kind}"
-        target_prefix = f"models.{model_kind}.pool.models"
+        target_prefix = ".".join(target_path)
         for path, value in example_comments.items():
             if path == source_prefix:
                 merged[target_prefix] = dict(value)
@@ -226,7 +256,8 @@ def _augment_pool_model_comments(
             if not path.startswith(f"{source_prefix}."):
                 continue
             suffix = path.removeprefix(source_prefix)
-            if suffix.startswith(".pool"):
+            first_key = suffix.lstrip(".").split(".", 1)[0]
+            if first_key in _NON_MODEL_ENTRY_KEYS:
                 continue
             merged[f"{target_prefix}{suffix}"] = dict(value)
 

@@ -41,6 +41,7 @@ from Undefined.attachments.remote import (
     stream_remote_url,
 )
 from Undefined.config import VisionModelConfig
+from Undefined.context import RequestContext
 from Undefined.utils.coerce import safe_float
 from Undefined.utils.logging import log_debug_json, redact_string
 from Undefined.utils.resources import read_text_resource
@@ -401,6 +402,38 @@ class MultimodalAnalyzer:
 
         return content_items
 
+    def _resolve_vision_config(self, group_id: int | None = None) -> VisionModelConfig:
+        effective_gid: int | None = None
+        if group_id is not None and int(group_id) > 0:
+            effective_gid = int(group_id)
+        else:
+            ctx = RequestContext.current()
+            if ctx is not None and ctx.group_id is not None and int(ctx.group_id) > 0:
+                effective_gid = int(ctx.group_id)
+        if effective_gid is not None and hasattr(
+            self._vision_config, "resolve_for_group"
+        ):
+            return self._vision_config.resolve_for_group(effective_gid)
+        return self._vision_config
+
+    @staticmethod
+    def _vision_cache_fingerprint(vision_config: VisionModelConfig) -> dict[str, Any]:
+        """提取影响视觉分析结果的模型配置指纹（不含密钥）。"""
+        return {
+            "api_mode": get_api_mode(vision_config),
+            "api_url": vision_config.api_url,
+            "model_name": vision_config.model_name,
+            "max_tokens": vision_config.max_tokens,
+            "thinking_param_enabled": vision_config.thinking_param_enabled,
+            "thinking_enabled": vision_config.thinking_enabled,
+            "thinking_budget_tokens": vision_config.thinking_budget_tokens,
+            "thinking_include_budget": vision_config.thinking_include_budget,
+            "reasoning_enabled": vision_config.reasoning_enabled,
+            "reasoning_effort": vision_config.reasoning_effort,
+            "system_prompt_as_user": vision_config.system_prompt_as_user,
+            "request_params": vision_config.request_params,
+        }
+
     async def analyze(
         self,
         media_url: str,
@@ -408,10 +441,11 @@ class MultimodalAnalyzer:
         prompt_extra: str = "",
         *,
         strict_image_limit: int = 0,
+        group_id: int | None = None,
     ) -> dict[str, str]:
         """分析媒体文件。
 
-        相同媒体类型、完整来源与补充指令复用本次进程内的分析结果。
+        相同媒体类型、完整来源、补充指令及解析后模型配置复用本次进程内的分析结果。
 
         Args:
             media_url: 媒体文件 URL 或本地路径
@@ -422,19 +456,29 @@ class MultimodalAnalyzer:
             包含描述和类型特定信息的字典
         """
         detected_type = detect_media_type(media_url, media_type)
+        vision_config = self._resolve_vision_config(group_id)
         safe_url = redact_string(media_url)
         logger.info(f"[媒体分析] 开始分析 {detected_type}: {safe_url[:50]}...")
         logger.debug(
-            "[媒体分析] media_type=%s detected=%s url_len=%s prompt_extra_len=%s",
+            "[媒体分析] media_type=%s detected=%s url_len=%s prompt_extra_len=%s model=%s",
             media_type,
             detected_type,
             len(media_url),
             len(prompt_extra),
+            vision_config.model_name,
         )
 
         cache_key = hashlib.sha256(
             json.dumps(
-                [detected_type, media_url, prompt_extra], ensure_ascii=False
+                [
+                    detected_type,
+                    media_url,
+                    prompt_extra,
+                    self._vision_cache_fingerprint(vision_config),
+                ],
+                ensure_ascii=False,
+                sort_keys=True,
+                default=str,
             ).encode("utf-8")
         ).hexdigest()
         if not strict_image_limit and cache_key in self._cache:
@@ -482,9 +526,9 @@ class MultimodalAnalyzer:
 
         try:
             result = await self._requester.request(
-                model_config=self._vision_config,
+                model_config=vision_config,
                 messages=[{"role": "user", "content": content_items}],
-                max_tokens=self._vision_config.max_tokens,
+                max_tokens=vision_config.max_tokens,
                 call_type=f"vision_{detected_type}",
             )
             content = extract_choices_content(result)
@@ -591,12 +635,15 @@ class MultimodalAnalyzer:
             async with aiofiles.open(prompt_path, "r", encoding="utf-8") as f:
                 return await f.read()
 
-    def _build_tool_request_kwargs(self) -> dict[str, Any]:
+    def _build_tool_request_kwargs(
+        self, vision_config: VisionModelConfig | None = None
+    ) -> dict[str, Any]:
+        active_config = vision_config or self._vision_config
         request_kwargs: dict[str, Any] = {}
         # 非 thinking 模型强制关闭 thinking，避免 tool_choice 被服务商拒绝
         if (
-            get_api_mode(self._vision_config) == API_MODE_CHAT_COMPLETIONS
-            and not self._vision_config.thinking_enabled
+            get_api_mode(active_config) == API_MODE_CHAT_COMPLETIONS
+            and not active_config.thinking_enabled
         ):
             request_kwargs["thinking"] = {"enabled": False, "budget_tokens": 0}
         return request_kwargs
@@ -610,7 +657,9 @@ class MultimodalAnalyzer:
         tool_name: str,
         call_type: str,
         max_tokens: int,
+        vision_config: VisionModelConfig | None = None,
     ) -> dict[str, Any]:
+        active_config = vision_config or self._vision_config
         if isinstance(image_url, list):
             media_contents: list[str] = []
             for url in image_url:
@@ -621,7 +670,7 @@ class MultimodalAnalyzer:
         prompt = await self._load_prompt_text(prompt_path)
         content_items = await self._build_content_items("image", media_content, prompt)
         response = await self._requester.request(
-            model_config=self._vision_config,
+            model_config=active_config,
             messages=[{"role": "user", "content": content_items}],
             max_tokens=max_tokens,
             call_type=call_type,
@@ -629,7 +678,7 @@ class MultimodalAnalyzer:
             tool_choice=cast(
                 Any, {"type": "function", "function": {"name": tool_name}}
             ),
-            **self._build_tool_request_kwargs(),
+            **self._build_tool_request_kwargs(active_config),
         )
         return extract_required_tool_call_arguments(
             response,
@@ -639,10 +688,13 @@ class MultimodalAnalyzer:
             error_context=f"image={redact_string(str(image_url) if isinstance(image_url, list) else image_url)[:120]}",
         )
 
-    async def judge_meme_image(self, image_url: str | list[str]) -> dict[str, Any]:
+    async def judge_meme_image(
+        self, image_url: str | list[str], *, group_id: int | None = None
+    ) -> dict[str, Any]:
         safe_url = redact_string(
             str(image_url) if isinstance(image_url, list) else image_url
         )
+        vision_config = self._resolve_vision_config(group_id)
         try:
             args = await self._request_required_tool_args(
                 prompt_path=MEME_JUDGE_PROMPT_PATH,
@@ -650,7 +702,8 @@ class MultimodalAnalyzer:
                 tool_schema=MEME_JUDGE_TOOL,
                 tool_name="submit_meme_judgement",
                 call_type="vision_meme_judge",
-                max_tokens=self._vision_config.max_tokens,
+                max_tokens=vision_config.max_tokens,
+                vision_config=vision_config,
             )
         except Exception as exc:
             logger.exception("[媒体分析] 表情包判定失败，按非表情包处理: %s", exc)
@@ -677,10 +730,13 @@ class MultimodalAnalyzer:
         )
         return parsed
 
-    async def describe_meme_image(self, image_url: str | list[str]) -> dict[str, Any]:
+    async def describe_meme_image(
+        self, image_url: str | list[str], *, group_id: int | None = None
+    ) -> dict[str, Any]:
         safe_url = redact_string(
             str(image_url) if isinstance(image_url, list) else image_url
         )
+        vision_config = self._resolve_vision_config(group_id)
         try:
             args = await self._request_required_tool_args(
                 prompt_path=MEME_DESCRIBE_PROMPT_PATH,
@@ -688,7 +744,8 @@ class MultimodalAnalyzer:
                 tool_schema=MEME_DESCRIBE_TOOL,
                 tool_name="submit_meme_description",
                 call_type="vision_meme_describe",
-                max_tokens=self._vision_config.max_tokens,
+                max_tokens=vision_config.max_tokens,
+                vision_config=vision_config,
             )
         except Exception as exc:
             logger.exception("[媒体分析] 表情包描述失败: %s", exc)

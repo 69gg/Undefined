@@ -466,6 +466,10 @@ const FIELD_SELECT_OPTION_RULES = [
         options: ["local", "url", "stream"],
     },
     {
+        match: (path) => path === "core.process_every_message_mode",
+        options: ["off", "blacklist", "allowlist"],
+    },
+    {
         match: (path) => path.endsWith(".pool.strategy"),
         options: ["default", "round_robin", "random"],
     },
@@ -676,7 +680,34 @@ function createField(path, val) {
 const AOT_PATHS = new Set([
     "models.chat.pool.models",
     "models.agent.pool.models",
+    "models.reply_judge.pool.models",
+    "models.silent_memory.pool.models",
+    "models.message_polish.pool.models",
+    "models.reply_judge.reviewers",
+    "models.chat.group_models",
+    "models.vision.group_models",
+    "models.security.group_models",
+    "models.naga.group_models",
+    "models.agent.group_models",
+    "models.historian.group_models",
+    "models.summary.group_models",
+    "models.reply_judge.group_models",
+    "models.silent_memory.group_models",
+    "models.message_polish.group_models",
+    "models.grok.group_models",
 ]);
+
+function getAotFieldComment(aotPath, key) {
+    const direct = getComment(`${aotPath}.${key}`);
+    if (direct) return direct;
+    const match = aotPath.match(
+        /^models\.([^.]+)\.(?:pool\.models|group_models|reviewers)$/,
+    );
+    if (match) {
+        return getComment(`models.${match[1]}.${key}`);
+    }
+    return "";
+}
 
 function createSubSubSection(path, obj) {
     const div = document.createElement("div");
@@ -1059,12 +1090,13 @@ function readStructuredValueEditor(node) {
     return raw;
 }
 
-function createAotScalarInput(key, value) {
+function createAotScalarInput(key, value, fieldPath = "") {
     const isLong = isLongText(value);
     const isNumber = typeof value === "number";
     const isBoolean = typeof value === "boolean";
     const isArray = Array.isArray(value);
     const isSecret = isSensitiveKey(key);
+    const isOptionalCount = fieldPath === "models.reply_judge.reviewers.count";
 
     if (isBoolean) {
         const wrapper = document.createElement("label");
@@ -1085,6 +1117,16 @@ function createAotScalarInput(key, value) {
         return wrapper;
     }
 
+    const selectOptions = fieldPath ? getFieldSelectOptions(fieldPath) : null;
+    if (selectOptions && !isArray) {
+        const select = document.createElement("select");
+        select.className = "form-control aot-field-input";
+        select.dataset.valueType = getSelectValueType(selectOptions);
+        populateSelectInput(select, selectOptions, value);
+        select.onchange = () => autoSave();
+        return select;
+    }
+
     let input;
     if (isLong) {
         input = document.createElement("textarea");
@@ -1092,22 +1134,28 @@ function createAotScalarInput(key, value) {
     } else {
         input = document.createElement("input");
         input.className = "form-control aot-field-input";
-        input.type = isNumber ? "number" : isSecret ? "password" : "text";
+        input.type =
+            isNumber || isOptionalCount
+                ? "number"
+                : isSecret
+                  ? "password"
+                  : "text";
         if (isNumber) input.step = "any";
+        if (isOptionalCount) {
+            input.step = "1";
+            input.min = "1";
+        }
         if (isSecret) input.setAttribute("autocomplete", "new-password");
     }
 
-    input.dataset.valueType = isNumber
-        ? "number"
-        : isArray
-          ? "array"
-          : "string";
+    input.dataset.valueType =
+        isNumber || isOptionalCount ? "number" : isArray ? "array" : "string";
     if (isArray) {
-        input.dataset.arrayType = value.every(
-            (item) => typeof item === "number",
-        )
-            ? "number"
-            : "string";
+        input.dataset.arrayType =
+            key === "group_ids" ||
+            value.every((item) => typeof item === "number")
+                ? "number"
+                : "string";
         input.value = value.join(", ");
     } else {
         input.value = value == null ? "" : String(value);
@@ -1124,7 +1172,22 @@ function createAotEntry(path, entry) {
     const fields = document.createElement("div");
     fields.className = "form-fields";
 
-    for (const [key, value] of Object.entries(entry)) {
+    const normalizedEntry = isPlainObject(entry) ? { ...entry } : {};
+    if (
+        path === "models.reply_judge.reviewers" &&
+        !Object.hasOwn(normalizedEntry, "count")
+    ) {
+        normalizedEntry.count = "";
+    }
+    if (
+        (path.endsWith(".group_models") ||
+            path === "models.reply_judge.reviewers") &&
+        !Object.hasOwn(normalizedEntry, "group_ids")
+    ) {
+        normalizedEntry.group_ids = [];
+    }
+
+    for (const [key, value] of Object.entries(normalizedEntry)) {
         const field = document.createElement("div");
         field.className = "form-group aot-entry-field";
         field.dataset.fieldKey = key;
@@ -1136,7 +1199,24 @@ function createAotEntry(path, entry) {
         field.appendChild(label);
 
         const fieldPath = `${path}.${key}`;
-        if (isPlainObject(value) || Array.isArray(value)) {
+        const fieldComment = getAotFieldComment(path, key);
+        if (fieldComment) {
+            const hint = document.createElement("div");
+            hint.className = "form-hint";
+            hint.innerText = fieldComment;
+            field.appendChild(hint);
+        }
+
+        if (key === "group_ids") {
+            field.dataset.fieldEditor = "scalar";
+            field.appendChild(
+                createAotScalarInput(
+                    key,
+                    Array.isArray(value) ? value : [],
+                    fieldPath,
+                ),
+            );
+        } else if (isPlainObject(value) || Array.isArray(value)) {
             field.dataset.fieldEditor = "structured";
             const editor = createStructuredValueEditor(value, {
                 rootType: isRequestParamsPath(fieldPath)
@@ -1146,7 +1226,7 @@ function createAotEntry(path, entry) {
             field.appendChild(editor);
         } else {
             field.dataset.fieldEditor = "scalar";
-            field.appendChild(createAotScalarInput(key, value));
+            field.appendChild(createAotScalarInput(key, value, fieldPath));
         }
         fields.appendChild(field);
     }
@@ -1189,24 +1269,76 @@ const MODEL_POOL_ENTRY_DEFAULTS = {
     request_params: {},
 };
 
+function getParentModelDefaults(path) {
+    const match = path.match(
+        /^models\.([^.]+)\.(?:pool\.models|group_models|reviewers)$/,
+    );
+    const parent = match ? state?.config?.models?.[match[1]] : null;
+    const merged = {
+        ...MODEL_POOL_ENTRY_DEFAULTS,
+        request_params: {},
+    };
+    if (!isPlainObject(parent)) return merged;
+    for (const key of Object.keys(MODEL_POOL_ENTRY_DEFAULTS)) {
+        if (!Object.hasOwn(parent, key)) continue;
+        const val = parent[key];
+        if (key === "request_params") {
+            merged.request_params = isPlainObject(val)
+                ? JSON.parse(JSON.stringify(val))
+                : {};
+        } else if (val !== undefined && val !== null) {
+            merged[key] = val;
+        }
+    }
+    return merged;
+}
+
+function getAotBaseDefaults(path) {
+    const modelDefaults = getParentModelDefaults(path);
+    if (path === "models.reply_judge.reviewers") {
+        return {
+            name: "",
+            count: "",
+            group_ids: [],
+            ...modelDefaults,
+        };
+    }
+    if (path.endsWith(".group_models")) {
+        return {
+            group_ids: [],
+            ...modelDefaults,
+        };
+    }
+    return modelDefaults;
+}
+
 function buildAotTemplate(path, arr) {
+    const baseDefaults = getAotBaseDefaults(path);
     if (arr && arr.length > 0) {
         const template = buildEmptyStructuredValue(arr[0]);
         if (AOT_PATHS.has(path)) {
-            for (const [key, value] of Object.entries(
-                MODEL_POOL_ENTRY_DEFAULTS,
-            )) {
+            for (const [key, value] of Object.entries(baseDefaults)) {
                 if (!Object.hasOwn(template, key)) {
-                    template[key] = isPlainObject(value) ? {} : value;
+                    template[key] = Array.isArray(value)
+                        ? []
+                        : isPlainObject(value)
+                          ? {}
+                          : value;
                 }
+            }
+            if (Object.hasOwn(template, "group_ids")) {
+                template.group_ids = [];
+            }
+            if (
+                path === "models.reply_judge.reviewers" &&
+                Object.hasOwn(template, "count")
+            ) {
+                template.count = "";
             }
         }
         return template;
     }
-    return {
-        ...MODEL_POOL_ENTRY_DEFAULTS,
-        request_params: {},
-    };
+    return baseDefaults;
 }
 
 function createAotWidget(path, arr) {
@@ -1238,9 +1370,25 @@ function createAotWidget(path, arr) {
     addBtn.style.marginTop = "4px";
     addBtn.innerText = t("config.aot_add");
     addBtn.onclick = () => {
-        entriesDiv.appendChild(
-            createAotEntry(path, buildAotTemplate(path, arr)),
-        );
+        const entryEl = createAotEntry(path, buildAotTemplate(path, arr));
+        entriesDiv.appendChild(entryEl);
+        if (path.endsWith(".group_models")) {
+            entryEl.dataset.draft = "true";
+            const gidInput = entryEl.querySelector(
+                '[data-field-key="group_ids"] .aot-field-input',
+            );
+            if (gidInput) {
+                const origOnInput = gidInput.oninput;
+                gidInput.oninput = (ev) => {
+                    if (String(gidInput.value || "").trim()) {
+                        delete entryEl.dataset.draft;
+                    }
+                    if (origOnInput) origOnInput(ev);
+                };
+                if (typeof gidInput.focus === "function") gidInput.focus();
+            }
+            return;
+        }
         autoSave();
     };
     container.appendChild(addBtn);
@@ -1313,8 +1461,23 @@ async function autoSave() {
                 }
                 const input = field.querySelector(".aot-field-input");
                 if (!input) return;
-                obj[key] = parseInputValue(input);
+                const parsedValue = parseInputValue(input);
+                if (
+                    aotPath === "models.reply_judge.reviewers" &&
+                    key === "count" &&
+                    parsedValue === ""
+                ) {
+                    return;
+                }
+                obj[key] = parsedValue;
             });
+            if (
+                aotPath.endsWith(".group_models") &&
+                entry.dataset.draft === "true" &&
+                (!Array.isArray(obj.group_ids) || obj.group_ids.length === 0)
+            ) {
+                return;
+            }
             entries.push(obj);
         });
         patch[aotPath] = entries;

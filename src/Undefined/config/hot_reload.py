@@ -376,7 +376,9 @@ def _log_restart_required(changed_keys: set[str]) -> None:
 
 
 def _needs_queue_interval_update(changed_keys: set[str]) -> bool:
-    return bool(changed_keys & (_QUEUE_INTERVAL_KEYS | _MODEL_NAME_KEYS))
+    return bool(changed_keys & (_QUEUE_INTERVAL_KEYS | _MODEL_NAME_KEYS)) or any(
+        key.endswith(".group_models") for key in changed_keys
+    )
 
 
 def _needs_intro_update(changed_keys: set[str]) -> bool:

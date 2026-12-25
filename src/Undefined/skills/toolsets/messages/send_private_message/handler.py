@@ -79,8 +79,15 @@ async def execute(args: Dict[str, Any], context: Dict[str, Any]) -> str:
             return f"发送失败：{exc}"
     if callable(polish_cb):
         polish_channel = "wechat" if target.channel == "wechat" else "qq_private"
+        polish_context = dict(context)
+        polish_context["request_type"] = "private"
+        polish_context["is_private_chat"] = True
+        polish_context["user_id"] = user_id
+        polish_context.pop("group_id", None)
         try:
-            polished = await polish_cb(message, context=context, channel=polish_channel)
+            polished = await polish_cb(
+                message, context=polish_context, channel=polish_channel
+            )
             if isinstance(polished, str) and polished:
                 message = polished
         except asyncio.CancelledError:

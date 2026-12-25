@@ -9,6 +9,7 @@ from .embedding import (
     _parse_rerank_model_config,
 )
 from .grok import _parse_grok_model_config
+from .group_models import _clone_group_models, _parse_group_models
 from .helpers import _log_debug_info, _merge_admins, _verify_required_fields
 from .historian import _parse_historian_model_config
 from .image import (
@@ -32,6 +33,7 @@ from .summary import _parse_summary_model_config
 from .vision import _parse_vision_model_config
 
 __all__ = [
+    "_clone_group_models",
     "_log_debug_info",
     "_merge_admins",
     "_parse_agent_model_config",
@@ -39,6 +41,7 @@ __all__ = [
     "_parse_embedding_feature_overrides",
     "_parse_embedding_model_config",
     "_parse_grok_model_config",
+    "_parse_group_models",
     "_parse_historian_model_config",
     "_parse_image_edit_model_config",
     "_parse_image_gen_config",

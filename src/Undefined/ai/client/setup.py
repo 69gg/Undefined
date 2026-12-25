@@ -120,18 +120,27 @@ def _attachment_cache_max_age_seconds(runtime_config: Config) -> int:
 def _resolve_summary_model_config(
     runtime_config: Config | None,
     fallback: AgentModelConfig,
+    *,
+    group_id: int | None = None,
 ) -> AgentModelConfig:
-    if runtime_config is None:
-        # 回退到默认/主配置
-        return fallback
-    if not getattr(runtime_config, "summary_model_configured", False):
-        # 回退到默认/主配置
-        return fallback
-    summary_model = getattr(runtime_config, "summary_model", None)
-    if isinstance(summary_model, AgentModelConfig):
-        return summary_model
-    # 回退到默认/主配置
-    return fallback
+    effective_gid: int | None = None
+    if group_id is not None and int(group_id) > 0:
+        effective_gid = int(group_id)
+    else:
+        ctx = RequestContext.current()
+        if ctx is not None and ctx.group_id is not None and int(ctx.group_id) > 0:
+            effective_gid = int(ctx.group_id)
+
+    chosen = fallback
+    if runtime_config is not None and getattr(
+        runtime_config, "summary_model_configured", False
+    ):
+        summary_model = getattr(runtime_config, "summary_model", None)
+        if isinstance(summary_model, AgentModelConfig):
+            chosen = summary_model
+    if effective_gid is not None and hasattr(chosen, "resolve_for_group"):
+        return chosen.resolve_for_group(effective_gid)
+    return chosen
 
 
 def _build_searx_wrapper(searxng_url: str) -> Any:
@@ -638,8 +647,12 @@ class ClientSetupMixin:
             self._token_counter,
         )
 
-    def _resolve_summary_model_for_requests(self) -> AgentModelConfig:
-        return _resolve_summary_model_config(self.runtime_config, self.agent_config)
+    def _resolve_summary_model_for_requests(
+        self, *, group_id: int | None = None
+    ) -> AgentModelConfig:
+        return _resolve_summary_model_config(
+            self.runtime_config, self.agent_config, group_id=group_id
+        )
 
     def apply_attachment_config(self, runtime_config: Config) -> None:
         self.attachment_registry.set_limits(
@@ -986,11 +999,15 @@ class ClientSetupMixin:
     ) -> dict[str, str]:
         return await self._multimodal.describe_image(image_url, prompt_extra)
 
-    async def judge_meme_image(self, image_url: str) -> dict[str, Any]:
-        return await self._multimodal.judge_meme_image(image_url)
+    async def judge_meme_image(
+        self, image_url: str | list[str], *, group_id: int | None = None
+    ) -> dict[str, Any]:
+        return await self._multimodal.judge_meme_image(image_url, group_id=group_id)
 
-    async def describe_meme_image(self, image_url: str) -> dict[str, Any]:
-        return await self._multimodal.describe_meme_image(image_url)
+    async def describe_meme_image(
+        self, image_url: str | list[str], *, group_id: int | None = None
+    ) -> dict[str, Any]:
+        return await self._multimodal.describe_meme_image(image_url, group_id=group_id)
 
     def get_media_history(self, media_key: str) -> list[dict[str, str]]:
         """获取指定媒体键的多模态分析历史 Q&A 记录。"""

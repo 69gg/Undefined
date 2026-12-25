@@ -10,6 +10,7 @@ from typing import Any, Optional
 
 from Undefined.utils.request_params import merge_request_params
 
+from .access_policy import is_id_allowed_by_mode, normalize_access_mode
 from .admin import load_local_admins, save_local_admins
 from .domain_parsers import _update_dataclass
 from .models import (
@@ -36,8 +37,9 @@ from .models import (
     VisionModelConfig,
     WeixinConfig,
 )
+from .parsers.group_models import _clone_group_models
 from .parsers.message_polish import chat_to_agent_model_config
-from .parsers.reply_judge import validate_reply_judge_config
+from .parsers.reply_judge import _clone_model_pool, validate_reply_judge_config
 from .toml_io import _load_env, load_toml_data
 from .onebot import FileSendMode
 
@@ -302,6 +304,14 @@ class Config:
     )
     silent_memory_model: AgentModelConfig | None = None
     message_polish_model: AgentModelConfig | None = None
+    # process_every_message 群级黑白名单（默认值保障手工构造 Config 的兼容性）
+    process_every_message_mode: str = "off"
+    process_every_message_allowed_group_ids: list[int] = dataclass_field(
+        default_factory=list
+    )
+    process_every_message_blocked_group_ids: list[int] = dataclass_field(
+        default_factory=list
+    )
     _allowed_group_ids_set: set[int] = dataclass_field(
         default_factory=set,
         init=False,
@@ -377,12 +387,24 @@ class Config:
         init=False,
         repr=False,
     )
+    _process_every_message_allowed_group_ids_set: set[int] = dataclass_field(
+        default_factory=set,
+        init=False,
+        repr=False,
+    )
+    _process_every_message_blocked_group_ids_set: set[int] = dataclass_field(
+        default_factory=set,
+        init=False,
+        repr=False,
+    )
 
     def __post_init__(self) -> None:
         if self.reply_judge_model is None:
             self.reply_judge_model = replace(
                 self.agent_model,
                 request_params=merge_request_params(self.agent_model.request_params),
+                pool=_clone_model_pool(self.agent_model.pool),
+                group_models=_clone_group_models(self.agent_model.group_models),
             )
         if self.reply_judge_secondary_model is None:
             self.reply_judge_secondary_model = replace(
@@ -390,11 +412,15 @@ class Config:
                 request_params=merge_request_params(
                     self.reply_judge_model.request_params
                 ),
+                pool=_clone_model_pool(self.reply_judge_model.pool),
+                group_models=_clone_group_models(self.reply_judge_model.group_models),
             )
         if self.silent_memory_model is None:
             self.silent_memory_model = replace(
                 self.agent_model,
                 request_params=merge_request_params(self.agent_model.request_params),
+                pool=_clone_model_pool(self.agent_model.pool),
+                group_models=_clone_group_models(self.agent_model.group_models),
             )
         if self.message_polish_model is None:
             self.message_polish_model = chat_to_agent_model_config(self.chat_model)
@@ -441,6 +467,16 @@ class Config:
         }
         self._mention_only_group_ids_set = {
             int(item) for item in self.mention_only_group_ids
+        }
+        self.process_every_message_mode = normalize_access_mode(
+            self.process_every_message_mode,
+            field_name="core.process_every_message_mode",
+        )
+        self._process_every_message_allowed_group_ids_set = {
+            int(item) for item in self.process_every_message_allowed_group_ids
+        }
+        self._process_every_message_blocked_group_ids_set = {
+            int(item) for item in self.process_every_message_blocked_group_ids
         }
 
     @classmethod
@@ -649,12 +685,30 @@ class Config:
             return int(user_id) in self._jm_private_ids_set
         return self.is_private_allowed(user_id)
 
-    def is_mention_only_group(self, group_id: int) -> bool:
-        """该群是否仅响应 @机器人 的消息（mention_only_group_ids 名单）。"""
+    def is_group_every_message_allowed(self, group_id: int) -> bool:
+        """该群是否允许处理每条普通群消息（对齐 [access] 黑白名单语义）。
 
-        if not self._mention_only_group_ids_set:
-            return False
-        return int(group_id) in self._mention_only_group_ids_set
+        兼容旧 ``mention_only_group_ids``：当测试或调用方手工构造 ``Config`` 且未显式设置
+        ``process_every_message_mode`` / ``process_every_message_blocked_group_ids`` 时，
+        仍将 ``mention_only_group_ids`` 视为受限（仅 @）群。
+        """
+        gid = int(group_id)
+        if (
+            self.process_every_message_mode == "off"
+            and not self._process_every_message_blocked_group_ids_set
+            and self._mention_only_group_ids_set
+        ):
+            return gid not in self._mention_only_group_ids_set
+        return is_id_allowed_by_mode(
+            gid,
+            mode=self.process_every_message_mode,
+            allowed_ids=self._process_every_message_allowed_group_ids_set,
+            blocked_ids=self._process_every_message_blocked_group_ids_set,
+        )
+
+    def is_mention_only_group(self, group_id: int) -> bool:
+        """该群是否仅响应 @机器人 的消息（受 process_every_message 黑白名单控制）。"""
+        return not self.is_group_every_message_allowed(group_id)
 
     def should_process_group_message(self, is_at_bot: bool) -> bool:
         """是否处理该条群消息。"""
@@ -687,15 +741,33 @@ class Config:
 
         return bool(self.security_model_enabled)
 
-    def reply_judge_enabled(self) -> bool:
-        """是否启用回复双评与静默记忆提取。"""
+    def reply_judge_enabled(self, group_id: int | None = None) -> bool:
+        """是否启用回复双评与静默记忆提取；传入群号时叠加群级黑白名单。"""
+        if not bool(self.reply_judge.enabled):
+            return False
+        if group_id is not None and int(group_id) > 0:
+            return self.reply_judge.is_group_allowed(int(group_id))
+        return True
 
-        return bool(self.reply_judge.enabled)
-
-    def message_polish_enabled(self) -> bool:
-        """是否启用外发消息人格润色。"""
-
-        return bool(self.message_polish.enabled)
+    def message_polish_enabled(
+        self,
+        *,
+        group_id: int | None = None,
+        user_id: int | None = None,
+        is_private: bool = False,
+    ) -> bool:
+        """是否启用外发消息人格润色；按群聊/私聊维度叠加黑白名单。"""
+        if not bool(self.message_polish.enabled):
+            return False
+        if not is_private and group_id is not None and int(group_id) > 0:
+            return self.message_polish.is_group_allowed(int(group_id))
+        if (
+            (is_private or group_id is None)
+            and user_id is not None
+            and int(user_id) > 0
+        ):
+            return self.message_polish.is_private_allowed(int(user_id))
+        return True
 
     def resolve_embedding_model(self, feature: str) -> EmbeddingModelConfig:
         """返回指定功能实际生效的 embedding 配置。

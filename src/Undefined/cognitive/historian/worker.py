@@ -343,6 +343,27 @@ class HistorianWorker:
             )
             raise
 
+    def _resolve_historian_model_config(
+        self,
+        job: dict[str, Any],
+        *,
+        entity_type: str = "",
+        entity_id: str = "",
+    ) -> Any:
+        base_model = self._model_config or self._ai_client.agent_config
+        if base_model is None or not hasattr(base_model, "resolve_for_group"):
+            return base_model
+        raw_gid = job.get("group_id")
+        if (raw_gid is None or str(raw_gid).strip() == "") and entity_type == "group":
+            raw_gid = entity_id
+        try:
+            gid = int(str(raw_gid).strip()) if raw_gid is not None else 0
+        except (TypeError, ValueError):
+            gid = 0
+        if gid > 0:
+            return base_model.resolve_for_group(gid)
+        return base_model
+
     async def _rewrite(
         self,
         job: dict[str, Any],
@@ -421,7 +442,7 @@ class HistorianWorker:
             recent_messages=recent_messages_text or "（无）",
         )
         response = await self._ai_client.submit_background_llm_call(
-            model_config=self._model_config or self._ai_client.agent_config,
+            model_config=self._resolve_historian_model_config(job),
             messages=[{"role": "user", "content": prompt}],
             tools=[_REWRITE_TOOL],
             tool_choice={"type": "function", "function": {"name": "submit_rewrite"}},
@@ -803,9 +824,12 @@ class HistorianWorker:
         max_turns = 100
         transport_state: dict[str, Any] | None = None
 
+        profile_model_config = self._resolve_historian_model_config(
+            job, entity_type=entity_type, entity_id=entity_id
+        )
         for turn in range(max_turns):
             response = await self._ai_client.submit_background_llm_call(
-                model_config=self._model_config or self._ai_client.agent_config,
+                model_config=profile_model_config,
                 messages=messages,
                 tools=tools,
                 tool_choice="auto",

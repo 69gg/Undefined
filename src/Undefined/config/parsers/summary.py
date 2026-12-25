@@ -32,6 +32,8 @@ from ..resolvers import (
     _resolve_thinking_param_enabled,
 )
 
+from .group_models import _clone_group_models, _parse_group_models
+
 logger = logging.getLogger(__name__)
 
 
@@ -47,8 +49,21 @@ def _parse_summary_model_config(
     )
     if not isinstance(s, dict) or not s:
         if thinking_param_enabled == fallback.thinking_param_enabled:
-            return fallback, False
-        return replace(fallback, thinking_param_enabled=thinking_param_enabled), False
+            return (
+                replace(
+                    fallback,
+                    group_models=_clone_group_models(fallback.group_models),
+                ),
+                False,
+            )
+        return (
+            replace(
+                fallback,
+                thinking_param_enabled=thinking_param_enabled,
+                group_models=_clone_group_models(fallback.group_models),
+            ),
+            False,
+        )
     queue_interval_seconds = _coerce_float(
         s.get("queue_interval_seconds"), fallback.queue_interval_seconds
     )
@@ -103,65 +118,67 @@ def _parse_summary_model_config(
     context_window_tokens = _coerce_int(
         s.get("context_window_tokens"), fallback.context_window_tokens
     )
-    return (
-        AgentModelConfig(
-            api_url=_coerce_str(s.get("api_url"), fallback.api_url),
-            api_key=_coerce_str(s.get("api_key"), fallback.api_key),
-            model_name=_coerce_str(s.get("model_name"), fallback.model_name),
-            max_tokens=_coerce_int(s.get("max_tokens"), fallback.max_tokens),
-            context_window_tokens=context_window_tokens,
-            queue_interval_seconds=queue_interval_seconds,
-            api_mode=api_mode,
-            thinking_param_enabled=thinking_param_enabled,
-            thinking_enabled=_coerce_bool(
-                s.get("thinking_enabled"), fallback.thinking_enabled
-            ),
-            thinking_budget_tokens=_coerce_int(
-                s.get("thinking_budget_tokens"), fallback.thinking_budget_tokens
-            ),
-            thinking_include_budget=thinking_include_budget,
-            thinking_tool_call_compat=thinking_tool_call_compat,
-            reasoning_content_replay=reasoning_content_replay,
-            system_prompt_as_user=system_prompt_as_user,
-            responses_tool_choice_compat=responses_tool_choice_compat,
-            responses_force_stateless_replay=responses_force_stateless_replay,
-            prompt_cache_enabled=prompt_cache_enabled,
-            reasoning_enabled=_coerce_bool(
-                _get_value(
-                    {"models": {"summary": s}},
-                    ("models", "summary", "reasoning_enabled"),
-                    "SUMMARY_MODEL_REASONING_ENABLED",
-                ),
-                fallback.reasoning_enabled,
-            ),
-            reasoning_effort=_resolve_reasoning_effort(
-                _get_value(
-                    {"models": {"summary": s}},
-                    ("models", "summary", "reasoning_effort"),
-                    "SUMMARY_MODEL_REASONING_EFFORT",
-                ),
-                fallback.reasoning_effort,
-            ),
-            stream_enabled=_coerce_bool(
-                _get_value(
-                    {"models": {"summary": s}},
-                    ("models", "summary", "stream_enabled"),
-                    "SUMMARY_MODEL_STREAM_ENABLED",
-                ),
-                fallback.stream_enabled,
-            ),
-            use_proxy=_coerce_bool(
-                _get_value(
-                    {"models": {"summary": s}},
-                    ("models", "summary", "use_proxy"),
-                    "SUMMARY_MODEL_USE_PROXY",
-                ),
-                False,
-            ),
-            request_params=merge_request_params(
-                fallback.request_params,
-                s.get("request_params"),
-            ),
+    config = AgentModelConfig(
+        api_url=_coerce_str(s.get("api_url"), fallback.api_url),
+        api_key=_coerce_str(s.get("api_key"), fallback.api_key),
+        model_name=_coerce_str(s.get("model_name"), fallback.model_name),
+        max_tokens=_coerce_int(s.get("max_tokens"), fallback.max_tokens),
+        context_window_tokens=context_window_tokens,
+        queue_interval_seconds=queue_interval_seconds,
+        api_mode=api_mode,
+        thinking_param_enabled=thinking_param_enabled,
+        thinking_enabled=_coerce_bool(
+            s.get("thinking_enabled"), fallback.thinking_enabled
         ),
-        True,
+        thinking_budget_tokens=_coerce_int(
+            s.get("thinking_budget_tokens"), fallback.thinking_budget_tokens
+        ),
+        thinking_include_budget=thinking_include_budget,
+        thinking_tool_call_compat=thinking_tool_call_compat,
+        reasoning_content_replay=reasoning_content_replay,
+        system_prompt_as_user=system_prompt_as_user,
+        responses_tool_choice_compat=responses_tool_choice_compat,
+        responses_force_stateless_replay=responses_force_stateless_replay,
+        prompt_cache_enabled=prompt_cache_enabled,
+        reasoning_enabled=_coerce_bool(
+            _get_value(
+                {"models": {"summary": s}},
+                ("models", "summary", "reasoning_enabled"),
+                "SUMMARY_MODEL_REASONING_ENABLED",
+            ),
+            fallback.reasoning_enabled,
+        ),
+        reasoning_effort=_resolve_reasoning_effort(
+            _get_value(
+                {"models": {"summary": s}},
+                ("models", "summary", "reasoning_effort"),
+                "SUMMARY_MODEL_REASONING_EFFORT",
+            ),
+            fallback.reasoning_effort,
+        ),
+        stream_enabled=_coerce_bool(
+            _get_value(
+                {"models": {"summary": s}},
+                ("models", "summary", "stream_enabled"),
+                "SUMMARY_MODEL_STREAM_ENABLED",
+            ),
+            fallback.stream_enabled,
+        ),
+        use_proxy=_coerce_bool(
+            _get_value(
+                {"models": {"summary": s}},
+                ("models", "summary", "use_proxy"),
+                "SUMMARY_MODEL_USE_PROXY",
+            ),
+            False,
+        ),
+        request_params=merge_request_params(
+            fallback.request_params,
+            s.get("request_params"),
+        ),
     )
+    parsed_group_models = _parse_group_models(
+        {"models": {"summary": s}}, "summary", config
+    )
+    config.group_models = parsed_group_models or []
+    return config, True

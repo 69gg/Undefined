@@ -357,7 +357,9 @@ class ReplyJudgeService:
             silence_pass_percent = _resolve_silence_pass_percent(
                 getattr(cfg, "silence_pass_percent", _DEFAULT_SILENCE_PASS_PERCENT)
             )
-            reviewer_slots = resolve_reply_judge_reviewer_slots(config)
+            reviewer_slots = resolve_reply_judge_reviewer_slots(
+                config, group_id=group_id
+            )
             if not reviewer_slots:
                 raise ValueError("未配置可用的回复评审模型槽位")
             global_pool_enabled = bool(getattr(config, "model_pool_enabled", False))

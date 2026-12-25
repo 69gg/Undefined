@@ -426,7 +426,9 @@ class GroupReplyMixin:
 
         if sender_id != self.config.superadmin_qq:
             logger.debug(f"[Security] 注入检测: group={group_id}, user={sender_id}")
-            if await self.security.detect_injection(text, message_content):
+            if await self.security.detect_injection(
+                text, message_content, group_id=group_id
+            ):
                 logger.warning(
                     f"[Security] 检测到注入攻击: group={group_id}, user={sender_id}"
                 )
@@ -614,6 +616,19 @@ class GroupReplyMixin:
                         if callable(judge_enabled_fn)
                         else False
                     )
+                    if reply_judge_enabled and group_id > 0:
+                        reply_judge_cfg = getattr(self.config, "reply_judge", None)
+                        is_group_allowed_fn = getattr(
+                            reply_judge_cfg, "is_group_allowed", None
+                        )
+                        if callable(is_group_allowed_fn) and not is_group_allowed_fn(
+                            group_id
+                        ):
+                            logger.debug(
+                                "[回复双评] 群 %s 未命中 reply_judge 黑白名单，跳过评审与静默记忆",
+                                group_id,
+                            )
+                            reply_judge_enabled = False
                     reply_judge_service = getattr(self, "reply_judge_service", None)
                     if (
                         reply_judge_enabled
@@ -860,7 +875,9 @@ class GroupReplyMixin:
         address: DeliveryAddress | None = None,
     ) -> None:
         """当检测到注入攻击时，生成并发送特定的防御性回复"""
-        reply = await self.security.generate_injection_response(text)
+        reply = await self.security.generate_injection_response(
+            text, group_id=(None if is_private else tid)
+        )
         if not reply.strip():
             return
         if is_private:

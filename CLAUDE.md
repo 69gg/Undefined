@@ -104,7 +104,7 @@ Management / Runtime 请求 → webui/app.py 或 api/app.py → routes/*
 - `services/coordinator/` — 持有 `ModelPoolService`（`self.model_pool`），私聊队列投递时通过它选模型
 - `handlers/` — 私聊消息只调 `await self.ai_coordinator.model_pool.handle_private_message(user_id, text)`，不直接感知选择细节
 - `skills/agents/runner/` — Agent 直接调用 `ai_client.model_selector.select_agent_config(...)`，无 `hasattr`
-- 默认关闭：`models.pool_enabled = false`；群聊不参与多模型，始终走主模型
+- 默认关闭：`models.pool_enabled = false`；群聊不参与私聊模型池轮换与「选X」，如需按群指定全量模型配置请使用 `[[models.<kind>.group_models]]`
 
 ### Skills 系统
 

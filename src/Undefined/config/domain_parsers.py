@@ -7,6 +7,7 @@ import math
 from dataclasses import fields
 from typing import Any
 
+from .access_policy import normalize_access_mode
 from .coercers import (
     _coerce_bool,
     _coerce_float,
@@ -334,6 +335,24 @@ def _parse_reply_judge_config(data: dict[str, Any]) -> ReplyJudgeConfig:
     enabled = _coerce_bool(
         _get_value(data, ("reply_judge", "enabled"), "REPLY_JUDGE_ENABLED"), False
     )
+    mode = normalize_access_mode(
+        _get_value(data, ("reply_judge", "mode"), "REPLY_JUDGE_MODE"),
+        field_name="reply_judge.mode",
+    )
+    allowed_group_ids = _coerce_int_list(
+        _get_value(
+            data,
+            ("reply_judge", "allowed_group_ids"),
+            "REPLY_JUDGE_ALLOWED_GROUP_IDS",
+        )
+    )
+    blocked_group_ids = _coerce_int_list(
+        _get_value(
+            data,
+            ("reply_judge", "blocked_group_ids"),
+            "REPLY_JUDGE_BLOCKED_GROUP_IDS",
+        )
+    )
     reviewer_count = _parse_strict_positive_int(
         _get_value(
             data,
@@ -426,6 +445,9 @@ def _parse_reply_judge_config(data: dict[str, Any]) -> ReplyJudgeConfig:
     )
     return ReplyJudgeConfig(
         enabled=enabled,
+        mode=mode,
+        allowed_group_ids=allowed_group_ids,
+        blocked_group_ids=blocked_group_ids,
         reviewer_count=reviewer_count,
         silence_pass_percent=silence_pass_percent,
         queue_interval_seconds=queue_interval_seconds,
@@ -442,6 +464,38 @@ def _parse_message_polish_config(data: dict[str, Any]) -> MessagePolishConfig:
     enabled = _coerce_bool(
         _get_value(data, ("message_polish", "enabled"), "MESSAGE_POLISH_ENABLED"),
         False,
+    )
+    mode = normalize_access_mode(
+        _get_value(data, ("message_polish", "mode"), "MESSAGE_POLISH_MODE"),
+        field_name="message_polish.mode",
+    )
+    allowed_group_ids = _coerce_int_list(
+        _get_value(
+            data,
+            ("message_polish", "allowed_group_ids"),
+            "MESSAGE_POLISH_ALLOWED_GROUP_IDS",
+        )
+    )
+    blocked_group_ids = _coerce_int_list(
+        _get_value(
+            data,
+            ("message_polish", "blocked_group_ids"),
+            "MESSAGE_POLISH_BLOCKED_GROUP_IDS",
+        )
+    )
+    allowed_private_ids = _coerce_int_list(
+        _get_value(
+            data,
+            ("message_polish", "allowed_private_ids"),
+            "MESSAGE_POLISH_ALLOWED_PRIVATE_IDS",
+        )
+    )
+    blocked_private_ids = _coerce_int_list(
+        _get_value(
+            data,
+            ("message_polish", "blocked_private_ids"),
+            "MESSAGE_POLISH_BLOCKED_PRIVATE_IDS",
+        )
     )
     queue_interval_seconds = _parse_optional_queue_interval(
         _get_value(
@@ -485,6 +539,11 @@ def _parse_message_polish_config(data: dict[str, Any]) -> MessagePolishConfig:
     )
     return MessagePolishConfig(
         enabled=enabled,
+        mode=mode,
+        allowed_group_ids=allowed_group_ids,
+        blocked_group_ids=blocked_group_ids,
+        allowed_private_ids=allowed_private_ids,
+        blocked_private_ids=blocked_private_ids,
         queue_interval_seconds=queue_interval_seconds,
         timeout_seconds=timeout_seconds,
         max_tool_iterations=max_tool_iterations,

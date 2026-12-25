@@ -1,7 +1,5 @@
 <p align="center">
-  <a href="development.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_Switch_to_English-English-0969da?style=for-the-badge" alt="Switch to English" /></a>
-  <br/>
-  <sub><a href="development.md">English</a> · <b>简体中文</b></sub>
+  <a href="development.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_Switch_to_English-English-0969da?style=for-the-badge" alt="" /></a>
 </p>
 
 # 扩展与开发
@@ -28,7 +26,7 @@ src/Undefined/
 ├── cognitive/     # 认知记忆系统（service/ 门面 + historian/ 史官后台）
 │   ├── historian/ # worker.py 阶段执行；scheduling.py 持久化进度与逐实体就绪选择
 │   └── job_queue.py # 有序文件队列、阶段回队、检查点与遗留任务恢复（梗库共用）
-├── config/        # 配置系统（parsers/ 域解析 + load_sections/ 分段加载 + loader shim）
+├── config/        # 配置系统（access_policy.py + parsers/ 含 group_models.py 域解析 + load_sections/ 分段加载 + loader shim）
 ├── handlers/      # OneBot 消息分流（message_flow / poke / repeat / auto_extract）
 ├── jm/            # 禁漫（JM / 18comic）车号解析、关键词搜索、逐章 PDF 下载合成与 zip 打包
 ├── onebot/        # OneBot WebSocket 客户端

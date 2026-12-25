@@ -1,7 +1,5 @@
 <p align="center">
-  <a href="access-control.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_Switch_to_English-English-0969da?style=for-the-badge" alt="Switch to English" /></a>
-  <br/>
-  <sub><a href="access-control.md">English</a> · <b>简体中文</b></sub>
+  <a href="access-control.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_Switch_to_English-English-0969da?style=for-the-badge" alt="" /></a>
 </p>
 
 # 访问控制配置说明
@@ -89,6 +87,9 @@ superadmin_bypass_allowlist = true
 
 微信 iLink 私聊按其绑定的逻辑 QQ 号参与 `allowed_private_ids` / `blocked_private_ids` 判定。绑定不会绕过名单；若逻辑 QQ 是 superadmin，则继续遵循本页两个 superadmin 绕过开关。未知微信来源会在访问控制和消息处理之前隔离，详见 [微信 iLink 接入](wechat-ilink.zh-CN.md)。
 
-## 与 Naga 会话策略的关系
+## 与 Naga 会话策略及功能级黑白名单的关系
 
-全局 `[access]` 控制机器人整体能否收发消息。Naga 另有独立的会话策略（`[naga].mode` + 群/私聊名单），用于在 Naga 总闸打开后，按群/私聊决定是否启用 NagaAgent 提示词/工具与外部网关（`/naga`、绑定、回调投递）。模式名与本节相同（`off` / `blacklist` / `allowlist`），但 **Naga 的 allowlist 空名单为 fail closed（拒绝全部）**，与本节「空名单不限制」不同；详见 [configuration.md §4.28](configuration.zh-CN.md)。
+全局 `[access]` 控制机器人整体能否收发消息。
+
+- **功能级黑白名单**：`[core].process_every_message_mode`（群聊普通消息自动回复）、`[reply_judge].mode`（回复评审与静默记忆共用）以及 `[message_polish].mode`（群/私聊外发消息人格润色）复用与 `[access]` 完全一致的 `off` / `blacklist` / `allowlist` 语义（包含 `allowlist` 模式下某维度留空即不限制）；详见 [configuration.zh-CN.md](configuration.zh-CN.md)。
+- **Naga 会话策略**：Naga 另有独立的会话策略（`[naga].mode` + 群/私聊名单），用于在 Naga 总闸打开后，按群/私聊决定是否启用 NagaAgent 提示词/工具与外部网关（`/naga`、绑定、回调投递）。模式名与本节相同（`off` / `blacklist` / `allowlist`），但 **Naga 的 allowlist 空名单为 fail closed（拒绝全部）**，与本节「空名单不限制」不同；详见 [configuration.zh-CN.md §4.28](configuration.zh-CN.md)。

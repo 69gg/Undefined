@@ -1,7 +1,5 @@
 <p align="center">
-  <a href="webui-guide.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="切换为简体中文" /></a>
-  <br/>
-  <sub><b>English</b> · <a href="webui-guide.zh-CN.md">简体中文</a></sub>
+  <a href="webui-guide.zh-CN.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_%E5%88%87%E6%8D%A2%E4%B8%BA%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-Simplified_Chinese-0969da?style=for-the-badge" alt="" /></a>
 </p>
 
 # WebUI Guide
@@ -68,7 +66,7 @@ When stopping the Bot, WebUI waits by default for running tasks to finish gracef
 
 Provides two editing modes:
 
-- **Form Mode**: Displays configuration groups in a fixed vertical order, with fields inside each group wrapping automatically based on available width; when scrolling through long groups, group headers and collapse toggles remain visible, and expanding or collapsing does not shift other groups' positions. Auto-save submits sequentially, coalescing consecutive edits during an in-flight save into the latest form snapshot; "Saved" is shown only after the latest edit succeeds.
+- **Form Mode**: Displays configuration groups in a fixed vertical order, with fields inside each group wrapping automatically based on available width; when scrolling through long groups, group headers and collapse toggles remain visible, and expanding or collapsing does not shift other groups' positions. Array-of-tables editors support adding, editing, and removing structured entries (including `[[models.<kind>.pool.models]]`, per-group overrides `[[models.<kind>.group_models]]` across all 11 LLM models, and `[[models.reply_judge.reviewers]]`) with full parameter templates, dropdown selectors, and pre-save strict validation. Auto-save submits sequentially, coalescing consecutive edits during an in-flight save into the latest form snapshot; "Saved" is shown only after the latest edit succeeds.
 - **TOML Raw Editor**: Directly edits the `config.toml` text with syntax highlighting, suitable for bulk changes.
 
 Additional capabilities:

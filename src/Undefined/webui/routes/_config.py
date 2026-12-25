@@ -85,6 +85,11 @@ async def save_config_handler(request: web.Request) -> Response:
     if not valid:
         return web.json_response({"success": False, "error": msg}, status=400)
     try:
+        parsed_content = tomllib.loads(content)
+        Config.from_mapping(parsed_content, strict=False)
+    except ValueError as exc:
+        return web.json_response({"success": False, "error": str(exc)}, status=400)
+    try:
 
         def write_config() -> None:
             with config_write_lock(CONFIG_PATH):
@@ -178,6 +183,8 @@ async def config_patch_handler(request: web.Request) -> Response:
             source = read_config_source()
             data = tomllib.loads(source["content"]) if source["content"].strip() else {}
             patched = apply_patch(data, patch)
+            # 写盘前先做结构与冲突校验（如重复 group_id、reviewers.count 不匹配）
+            Config.from_mapping(patched, strict=False)
             _backup_config()
             async_io.write_text_sync(
                 CONFIG_PATH,
@@ -196,6 +203,8 @@ async def config_patch_handler(request: web.Request) -> Response:
         )
     except tomllib.TOMLDecodeError as exc:
         return web.json_response({"error": f"TOML parse error: {exc}"}, status=400)
+    except ValueError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
     return web.json_response(
         {
             "success": True,

@@ -31,6 +31,8 @@ from ..resolvers import (
     _resolve_thinking_param_enabled,
 )
 
+from .group_models import _parse_group_models
+
 logger = logging.getLogger(__name__)
 
 
@@ -48,7 +50,7 @@ def _parse_grok_model_config(data: dict[str, Any]) -> GrokModelConfig:
     context_window_tokens = _resolve_context_window_tokens(
         data, "grok", "GROK_MODEL_CONTEXT_WINDOW_TOKENS"
     )
-    return GrokModelConfig(
+    config = GrokModelConfig(
         api_url=_coerce_str(
             _get_value(data, ("models", "grok", "api_url"), "GROK_MODEL_API_URL"),
             "",
@@ -163,3 +165,6 @@ def _parse_grok_model_config(data: dict[str, Any]) -> GrokModelConfig:
         ),
         request_params=_get_model_request_params(data, "grok"),
     )
+    parsed_group_models = _parse_group_models(data, "grok", config)
+    config.group_models = parsed_group_models if parsed_group_models is not None else []
+    return config

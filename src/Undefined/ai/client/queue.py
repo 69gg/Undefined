@@ -238,8 +238,10 @@ class ClientQueueMixin(ClientSetupMixin):
         self,
         messages_text: str,
         instruction: str = "",
+        *,
+        group_id: int | None = None,
     ) -> str:
-        model_config = self._resolve_summary_model_for_requests()
+        model_config = self._resolve_summary_model_for_requests(group_id=group_id)
         built_messages = await self._summary_service.build_message_summary_messages(
             # messages_text, instruction
             messages_text,
@@ -254,11 +256,16 @@ class ClientQueueMixin(ClientSetupMixin):
         )
         return extract_choices_content(result).strip()
 
-    async def _merge_summaries_queued(self, summaries: list[str]) -> str:
+    async def _merge_summaries_queued(
+        self,
+        summaries: list[str],
+        *,
+        group_id: int | None = None,
+    ) -> str:
         if len(summaries) == 1:
             return summaries[0]
 
-        model_config = self._resolve_summary_model_for_requests()
+        model_config = self._resolve_summary_model_for_requests(group_id=group_id)
         messages = await self._summary_service.build_message_merge_messages(summaries)
         result = await self.submit_queued_llm_call(
             model_config=model_config,
@@ -294,8 +301,10 @@ class ClientQueueMixin(ClientSetupMixin):
         if messages_text.startswith("无法解析时间范围"):
             return messages_text
 
+        summary_model = self._resolve_summary_model_for_requests(group_id=group_id)
         input_budget = await self._summary_service.resolve_message_input_budget(
-            instruction
+            instruction,
+            model_config=summary_model,
         )
         total_tokens = self.count_tokens(messages_text)
         if total_tokens <= input_budget:
@@ -303,12 +312,15 @@ class ClientQueueMixin(ClientSetupMixin):
                 # messages_text, instruction
                 messages_text,
                 instruction,
+                group_id=group_id,
             )
 
         # 超长会话：分块摘要后再合并，避免超出上下文窗口
         chunks = self.split_messages_by_tokens(messages_text, input_budget)
         summaries = [
-            await self._summarize_message_history_queued(chunk, instruction)
+            await self._summarize_message_history_queued(
+                chunk, instruction, group_id=group_id
+            )
             for chunk in chunks
         ]
-        return await self._merge_summaries_queued(summaries)
+        return await self._merge_summaries_queued(summaries, group_id=group_id)

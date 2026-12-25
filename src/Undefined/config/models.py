@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from ipaddress import ip_address
-from typing import Any
+from typing import Any, TypeVar
 
+from .access_policy import is_id_allowed_by_mode
 from .api_modes import API_MODE_OPENAI_CHAT_COMPLETIONS, normalize_api_mode
 
 HISTORIAN_MIN_POLL_INTERVAL_SECONDS: float = 0.1
@@ -75,6 +78,98 @@ class ModelPool:
 
 
 @dataclass
+class GroupModelEntry:
+    """按群覆写的全量 LLM 模型条目（已合并缺省值后的完整配置）。"""
+
+    group_ids: tuple[int, ...]
+    api_url: str
+    api_key: str
+    model_name: str
+    max_tokens: int  # OpenAI 模式非正数时省略；Anthropic Messages 要求正整数
+    use_proxy: bool = False
+    context_window_tokens: int = 8192
+    queue_interval_seconds: float = 1.0
+    api_mode: str = API_MODE_OPENAI_CHAT_COMPLETIONS
+    thinking_param_enabled: bool = True
+    thinking_enabled: bool = False
+    thinking_budget_tokens: int = 0
+    thinking_include_budget: bool = True
+    thinking_tool_call_compat: bool = True
+    reasoning_content_replay: bool = True
+    system_prompt_as_user: bool = False
+    responses_tool_choice_compat: bool = False
+    responses_force_stateless_replay: bool = False
+    prompt_cache_enabled: bool = True
+    reasoning_enabled: bool = False
+    reasoning_effort: str = "medium"  # 自定义 effort；adaptive 原样透传
+    stream_enabled: bool = False
+    request_params: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.api_mode = normalize_api_mode(self.api_mode)
+        self.group_ids = tuple(int(gid) for gid in self.group_ids)
+
+
+_LLMModelT = TypeVar(
+    "_LLMModelT",
+    "ChatModelConfig",
+    "VisionModelConfig",
+    "SecurityModelConfig",
+    "AgentModelConfig",
+    "GrokModelConfig",
+)
+
+
+def _find_group_model_entry(
+    entries: Sequence[GroupModelEntry], group_id: int | None
+) -> GroupModelEntry | None:
+    if group_id is None:
+        return None
+    target_gid = int(group_id)
+    if target_gid <= 0:
+        return None
+    for entry in entries:
+        if target_gid in entry.group_ids:
+            return entry
+    return None
+
+
+def _build_llm_config_from_group_entry(
+    primary: _LLMModelT,
+    entry: GroupModelEntry,
+) -> _LLMModelT:
+    """用全量 ``GroupModelEntry`` 构造同类型模型配置（跳过默认 pool）。"""
+    kwargs: dict[str, Any] = {
+        "api_url": entry.api_url,
+        "api_key": entry.api_key,
+        "model_name": entry.model_name,
+        "max_tokens": entry.max_tokens,
+        "use_proxy": entry.use_proxy,
+        "context_window_tokens": entry.context_window_tokens,
+        "queue_interval_seconds": entry.queue_interval_seconds,
+        "api_mode": entry.api_mode,
+        "thinking_param_enabled": entry.thinking_param_enabled,
+        "thinking_enabled": entry.thinking_enabled,
+        "thinking_budget_tokens": entry.thinking_budget_tokens,
+        "thinking_include_budget": entry.thinking_include_budget,
+        "thinking_tool_call_compat": entry.thinking_tool_call_compat,
+        "reasoning_content_replay": entry.reasoning_content_replay,
+        "system_prompt_as_user": entry.system_prompt_as_user,
+        "responses_tool_choice_compat": entry.responses_tool_choice_compat,
+        "responses_force_stateless_replay": entry.responses_force_stateless_replay,
+        "prompt_cache_enabled": entry.prompt_cache_enabled,
+        "reasoning_enabled": entry.reasoning_enabled,
+        "reasoning_effort": entry.reasoning_effort,
+        "stream_enabled": entry.stream_enabled,
+        "request_params": deepcopy(entry.request_params),
+        "group_models": [],
+    }
+    if isinstance(primary, (ChatModelConfig, AgentModelConfig)):
+        kwargs["pool"] = None
+    return type(primary)(**kwargs)
+
+
+@dataclass
 class ChatModelConfig:
     """对话模型配置"""
 
@@ -109,9 +204,19 @@ class ChatModelConfig:
     stream_enabled: bool = False  # 是否对上游启用流式请求
     request_params: dict[str, Any] = field(default_factory=dict)
     pool: ModelPool | None = None  # 模型池配置
+    group_models: list[GroupModelEntry] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.api_mode = normalize_api_mode(self.api_mode)
+
+    def has_group_override(self, group_id: int | None) -> bool:
+        return _find_group_model_entry(self.group_models, group_id) is not None
+
+    def resolve_for_group(self, group_id: int | None) -> "ChatModelConfig":
+        entry = _find_group_model_entry(self.group_models, group_id)
+        if entry is None:
+            return self
+        return _build_llm_config_from_group_entry(self, entry)
 
 
 @dataclass
@@ -146,9 +251,19 @@ class VisionModelConfig:
     reasoning_effort: str = "medium"  # 自定义 effort；adaptive 原样透传
     stream_enabled: bool = False  # 是否对上游启用流式请求
     request_params: dict[str, Any] = field(default_factory=dict)
+    group_models: list[GroupModelEntry] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.api_mode = normalize_api_mode(self.api_mode)
+
+    def has_group_override(self, group_id: int | None) -> bool:
+        return _find_group_model_entry(self.group_models, group_id) is not None
+
+    def resolve_for_group(self, group_id: int | None) -> "VisionModelConfig":
+        entry = _find_group_model_entry(self.group_models, group_id)
+        if entry is None:
+            return self
+        return _build_llm_config_from_group_entry(self, entry)
 
 
 @dataclass
@@ -183,9 +298,19 @@ class SecurityModelConfig:
     reasoning_effort: str = "medium"  # 自定义 effort；adaptive 原样透传
     stream_enabled: bool = False  # 是否对上游启用流式请求
     request_params: dict[str, Any] = field(default_factory=dict)
+    group_models: list[GroupModelEntry] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.api_mode = normalize_api_mode(self.api_mode)
+
+    def has_group_override(self, group_id: int | None) -> bool:
+        return _find_group_model_entry(self.group_models, group_id) is not None
+
+    def resolve_for_group(self, group_id: int | None) -> "SecurityModelConfig":
+        entry = _find_group_model_entry(self.group_models, group_id)
+        if entry is None:
+            return self
+        return _build_llm_config_from_group_entry(self, entry)
 
 
 @dataclass
@@ -313,9 +438,19 @@ class AgentModelConfig:
     stream_enabled: bool = False  # 是否对上游启用流式请求
     request_params: dict[str, Any] = field(default_factory=dict)
     pool: ModelPool | None = None  # 模型池配置
+    group_models: list[GroupModelEntry] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.api_mode = normalize_api_mode(self.api_mode)
+
+    def has_group_override(self, group_id: int | None) -> bool:
+        return _find_group_model_entry(self.group_models, group_id) is not None
+
+    def resolve_for_group(self, group_id: int | None) -> "AgentModelConfig":
+        entry = _find_group_model_entry(self.group_models, group_id)
+        if entry is None:
+            return self
+        return _build_llm_config_from_group_entry(self, entry)
 
 
 @dataclass
@@ -346,9 +481,19 @@ class GrokModelConfig:
     reasoning_effort: str = "medium"  # 自定义 effort；adaptive 原样透传
     stream_enabled: bool = False  # 是否对上游启用流式请求
     request_params: dict[str, Any] = field(default_factory=dict)
+    group_models: list[GroupModelEntry] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.api_mode = normalize_api_mode(self.api_mode)
+
+    def has_group_override(self, group_id: int | None) -> bool:
+        return _find_group_model_entry(self.group_models, group_id) is not None
+
+    def resolve_for_group(self, group_id: int | None) -> "GrokModelConfig":
+        entry = _find_group_model_entry(self.group_models, group_id)
+        if entry is None:
+            return self
+        return _build_llm_config_from_group_entry(self, entry)
 
 
 @dataclass
@@ -630,6 +775,7 @@ class ReplyJudgeReviewerEntry:
     config: AgentModelConfig
     name: str = ""
     count: int | None = None
+    group_ids: tuple[int, ...] = ()
 
 
 @dataclass
@@ -637,6 +783,9 @@ class ReplyJudgeConfig:
     """回复评审团与静默记忆提取配置。"""
 
     enabled: bool = False
+    mode: str = "off"
+    allowed_group_ids: list[int] = field(default_factory=list)
+    blocked_group_ids: list[int] = field(default_factory=list)
     reviewer_count: int = 2
     silence_pass_percent: float = 100.0
     queue_interval_seconds: float = 1.0
@@ -647,16 +796,48 @@ class ReplyJudgeConfig:
     silent_memory_timeout_seconds: float = 45.0
     silent_memory_max_tool_iterations: int = 3
 
+    def is_group_allowed(self, group_id: int) -> bool:
+        """群聊是否允许启用回复评审与静默记忆提取（对齐 [access] 语义）。"""
+        return is_id_allowed_by_mode(
+            group_id,
+            mode=self.mode,
+            allowed_ids=self.allowed_group_ids,
+            blocked_ids=self.blocked_group_ids,
+        )
+
 
 @dataclass
 class MessagePolishConfig:
     """外发消息人格润色配置。"""
 
     enabled: bool = False
+    mode: str = "off"
+    allowed_group_ids: list[int] = field(default_factory=list)
+    blocked_group_ids: list[int] = field(default_factory=list)
+    allowed_private_ids: list[int] = field(default_factory=list)
+    blocked_private_ids: list[int] = field(default_factory=list)
     queue_interval_seconds: float | None = None
     timeout_seconds: float = 30.0
     max_tool_iterations: int = 2
     recent_messages_limit: int = 8
+
+    def is_group_allowed(self, group_id: int) -> bool:
+        """群聊是否允许启用外发消息人格润色（对齐 [access] 语义）。"""
+        return is_id_allowed_by_mode(
+            group_id,
+            mode=self.mode,
+            allowed_ids=self.allowed_group_ids,
+            blocked_ids=self.blocked_group_ids,
+        )
+
+    def is_private_allowed(self, user_id: int) -> bool:
+        """私聊是否允许启用外发消息人格润色（对齐 [access] 语义）。"""
+        return is_id_allowed_by_mode(
+            user_id,
+            mode=self.mode,
+            allowed_ids=self.allowed_private_ids,
+            blocked_ids=self.blocked_private_ids,
+        )
 
 
 @dataclass

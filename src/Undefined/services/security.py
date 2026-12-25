@@ -9,6 +9,7 @@ import httpx
 import markdown
 
 from Undefined.config import Config
+from Undefined.context import RequestContext
 from Undefined.rate_limit import RateLimiter
 from Undefined.injection_response_agent import InjectionResponseAgent
 from Undefined.token_usage_storage import TokenUsageStorage
@@ -202,8 +203,27 @@ class SecurityService:
     def _ai_request_max_retries(self) -> int:
         return max(0, int(getattr(self.config, "ai_request_max_retries", 0) or 0))
 
+    @staticmethod
+    def _resolve_effective_group_id(group_id: int | None) -> int | None:
+        if group_id is not None and int(group_id) > 0:
+            return int(group_id)
+        ctx = RequestContext.current()
+        if ctx is not None and ctx.group_id is not None and int(ctx.group_id) > 0:
+            return int(ctx.group_id)
+        return None
+
+    def _resolve_model_for_group(self, model_config: Any, group_id: int | None) -> Any:
+        effective_gid = self._resolve_effective_group_id(group_id)
+        if effective_gid is not None and hasattr(model_config, "resolve_for_group"):
+            return model_config.resolve_for_group(effective_gid)
+        return model_config
+
     async def detect_injection(
-        self, text: str, message_content: Optional[list[dict[str, Any]]] = None
+        self,
+        text: str,
+        message_content: Optional[list[dict[str, Any]]] = None,
+        *,
+        group_id: int | None = None,
     ) -> bool:
         """检测消息是否包含提示词注入攻击"""
         if not self.config.security_check_enabled():
@@ -257,7 +277,9 @@ class SecurityService:
             )
 
             # 使用安全模型配置进行注入检测（接入解码工具循环，严格透传全量配置）
-            security_config = self.config.security_model
+            security_config = self._resolve_model_for_group(
+                self.config.security_model, group_id
+            )
             decode_tool_manager = getattr(self, "_decode_tool_manager", None)
             if decode_tool_manager is None:
                 decode_tool_manager = SecurityDecodeToolManager()
@@ -302,17 +324,29 @@ class SecurityService:
             logger.exception("[安全] 注入检测失败: %s 耗时=%.2fs", exc, duration)
             return True  # 安全起见默认检测到
 
-    async def generate_injection_response(self, original_message: str) -> str:
+    async def generate_injection_response(
+        self, original_message: str, *, group_id: int | None = None
+    ) -> str:
         """生成注入攻击响应"""
-        return await self.injection_response_agent.generate_response(original_message)
+        security_config = self._resolve_model_for_group(
+            self.config.security_model, group_id
+        )
+        return await self.injection_response_agent.generate_response(
+            original_message, model_config=security_config
+        )
 
     async def moderate_naga_message(
-        self, *, message_format: str, content: str
+        self,
+        *,
+        message_format: str,
+        content: str,
+        group_id: int | None = None,
     ) -> NagaModerationResult:
         """审核 Naga 外发消息。"""
-        source_model_config = getattr(
+        base_model_config = getattr(
             self.config, "naga_model", self.config.security_model
         )
+        source_model_config = self._resolve_model_for_group(base_model_config, group_id)
         model_config = source_model_config
         if get_api_mode(source_model_config) == API_MODE_RESPONSES:
             # Naga 审核必须稳定拿到 tool call。对部分 Responses 兼容层，

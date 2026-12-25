@@ -1,7 +1,5 @@
 <p align="center">
-  <a href="multi-model.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_Switch_to_English-English-0969da?style=for-the-badge" alt="Switch to English" /></a>
-  <br/>
-  <sub><a href="multi-model.md">English</a> · <b>简体中文</b></sub>
+  <a href="multi-model.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90_Switch_to_English-English-0969da?style=for-the-badge" alt="" /></a>
 </p>
 
 # 多模型池功能
@@ -11,7 +9,7 @@
 - **Chat 模型池（私聊）**：轮询/随机自动切换，或在私聊中通过「选X」指定模型
 - **Agent 模型池**：按策略（轮询/随机）自动分配，无需用户干预
 
-> 仅私聊支持用户手动切换 Chat 模型；群聊始终使用主模型。
+> 仅私聊支持用户手动切换 Chat 模型与私聊模型池轮换。如需为指定群单独指定全量参数模型（覆盖全部 11 种 LLM 角色），请使用 `[[models.<kind>.group_models]]`（优先级：群专属 `group_models` > 默认模型池 `pool` > 主模型），详见 [configuration.zh-CN.md §4.4.10](configuration.zh-CN.md#4410-按群指定全量模型配置modelskindgroup_models)。
 
 ## 配置方式
 
@@ -138,7 +136,7 @@ features.pool_enabled        ← 全局总开关（false 时完全不生效）
 - 不同模型使用独立队列，互不影响
 - 所有模型的 Token 使用均会被统计
 - 「选X」状态 5 分钟后过期
-- 群聊不受多模型池影响，始终使用主模型
+- 群聊不参与私聊模型池轮换与「选X」；如需为特定群启用独立模型，请配置 `[[models.<kind>.group_models]]`（未配置群号自动回退主模型/默认模型池）
 - 主模型和池内模型共用主 Chat 响应解析链；SDK、CoT 和服务商把工具调用写入普通 `content` 时的容错规则见 [模型 API 与兼容层](model-compatibility.zh-CN.md)。
 
 ## 代码结构
