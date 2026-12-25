@@ -33,6 +33,8 @@ from ..resolvers import (
     _resolve_thinking_param_enabled,
 )
 
+from .group_models import _clone_group_models, _parse_group_models
+
 logger = logging.getLogger(__name__)
 
 
@@ -138,7 +140,7 @@ def _parse_naga_model_config(
             "NAGA_MODEL_CONTEXT_WINDOW_TOKENS",
             default=security_model.context_window_tokens,
         )
-        return SecurityModelConfig(
+        return_config = SecurityModelConfig(
             api_url=api_url,
             api_key=api_key,
             model_name=model_name,
@@ -183,11 +185,18 @@ def _parse_naga_model_config(
             stream_enabled=stream_enabled,
             request_params=_get_model_request_params(data, "naga"),
         )
+        parsed_group_models = _parse_group_models(data, "naga", return_config)
+        return_config.group_models = (
+            parsed_group_models
+            if parsed_group_models is not None
+            else _clone_group_models(security_model.group_models)
+        )
+        return return_config
 
     logger.info(
         "未配置 Naga 审核模型，将使用已解析的安全模型配置作为后备（安全模型本身可能已回退）"
     )
-    return SecurityModelConfig(
+    return_config = SecurityModelConfig(
         api_url=security_model.api_url,
         api_key=security_model.api_key,
         model_name=security_model.model_name,
@@ -211,3 +220,10 @@ def _parse_naga_model_config(
         stream_enabled=security_model.stream_enabled,
         request_params=merge_request_params(security_model.request_params),
     )
+    parsed_group_models = _parse_group_models(data, "naga", return_config)
+    return_config.group_models = (
+        parsed_group_models
+        if parsed_group_models is not None
+        else _clone_group_models(security_model.group_models)
+    )
+    return return_config

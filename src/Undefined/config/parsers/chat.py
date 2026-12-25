@@ -31,6 +31,7 @@ from ..resolvers import (
     _resolve_thinking_compat_flags,
     _resolve_thinking_param_enabled,
 )
+from .group_models import _parse_group_models
 from .pool import _parse_model_pool
 
 logger = logging.getLogger(__name__)
@@ -164,4 +165,6 @@ def _parse_chat_model_config(data: dict[str, Any]) -> ChatModelConfig:
         request_params=_get_model_request_params(data, "chat"),
     )
     config.pool = _parse_model_pool(data, "chat", config)
+    parsed_group_models = _parse_group_models(data, "chat", config)
+    config.group_models = parsed_group_models if parsed_group_models is not None else []
     return config

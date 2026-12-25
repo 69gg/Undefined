@@ -37,6 +37,7 @@ from ..resolvers import (
     _resolve_thinking_compat_flags,
     _resolve_thinking_param_enabled,
 )
+from .group_models import _clone_group_models, _parse_group_models
 from .pool import _parse_model_pool
 
 logger = logging.getLogger(__name__)
@@ -217,6 +218,7 @@ def _parse_agent_fallback_model_config(
             fallback,
             request_params=merge_request_params(fallback.request_params),
             pool=_clone_model_pool(fallback.pool),
+            group_models=_clone_group_models(fallback.group_models),
         )
 
     queue_interval_seconds = _normalize_queue_interval(
@@ -262,6 +264,12 @@ def _parse_agent_fallback_model_config(
     parsed_pool = _parse_model_pool(scoped_data, model_key, parsed)
     parsed.pool = (
         parsed_pool if parsed_pool is not None else _clone_model_pool(fallback.pool)
+    )
+    parsed_group_models = _parse_group_models(scoped_data, model_key, parsed)
+    parsed.group_models = (
+        parsed_group_models
+        if parsed_group_models is not None
+        else _clone_group_models(fallback.group_models)
     )
     return parsed
 
@@ -651,6 +659,18 @@ def resolve_reply_judge_reviewer_slots(
     ) or getattr(config, "agent_model", None)
     if primary is None:
         return []
+    has_group_override = getattr(primary, "has_group_override", None)
+    if (
+        target_gid is not None
+        and callable(has_group_override)
+        and has_group_override(target_gid)
+    ):
+        resolved_primary = primary.resolve_for_group(target_gid)
+        if reviewer_count == 1:
+            return [("primary", resolved_primary)]
+        return [
+            (f"reviewer-{i}", resolved_primary) for i in range(1, reviewer_count + 1)
+        ]
     secondary: AgentModelConfig = (
         getattr(config, "reply_judge_secondary_model", None) or primary
     )

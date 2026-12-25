@@ -32,6 +32,8 @@ from ..resolvers import (
     _resolve_thinking_param_enabled,
 )
 
+from .group_models import _clone_group_models, _parse_group_models
+
 logger = logging.getLogger(__name__)
 
 
@@ -47,8 +49,15 @@ def _parse_historian_model_config(
     )
     if not isinstance(h, dict) or not h:
         if thinking_param_enabled == fallback.thinking_param_enabled:
-            return fallback
-        return replace(fallback, thinking_param_enabled=thinking_param_enabled)
+            return replace(
+                fallback,
+                group_models=_clone_group_models(fallback.group_models),
+            )
+        return replace(
+            fallback,
+            thinking_param_enabled=thinking_param_enabled,
+            group_models=_clone_group_models(fallback.group_models),
+        )
     queue_interval_seconds = _coerce_float(
         h.get("queue_interval_seconds"), fallback.queue_interval_seconds
     )
@@ -103,7 +112,7 @@ def _parse_historian_model_config(
     context_window_tokens = _coerce_int(
         h.get("context_window_tokens"), fallback.context_window_tokens
     )
-    return AgentModelConfig(
+    config = AgentModelConfig(
         api_url=_coerce_str(h.get("api_url"), fallback.api_url),
         api_key=_coerce_str(h.get("api_key"), fallback.api_key),
         model_name=_coerce_str(h.get("model_name"), fallback.model_name),
@@ -162,3 +171,12 @@ def _parse_historian_model_config(
             h.get("request_params"),
         ),
     )
+    parsed_group_models = _parse_group_models(
+        {"models": {"historian": h}}, "historian", config
+    )
+    config.group_models = (
+        parsed_group_models
+        if parsed_group_models is not None
+        else _clone_group_models(fallback.group_models)
+    )
+    return config

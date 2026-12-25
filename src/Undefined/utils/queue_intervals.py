@@ -28,6 +28,20 @@ def _register_interval_if_absent(
         intervals[name] = float(interval)
 
 
+def _register_group_models_if_absent(
+    intervals: dict[str, float],
+    model_config: Any,
+) -> None:
+    if model_config is None:
+        return
+    for entry in getattr(model_config, "group_models", None) or ():
+        _register_interval_if_absent(
+            intervals,
+            getattr(entry, "model_name", ""),
+            float(getattr(entry, "queue_interval_seconds", 0.0)),
+        )
+
+
 def _register_model_and_pool_if_absent(
     intervals: dict[str, float],
     model_config: Any,
@@ -47,6 +61,7 @@ def _register_model_and_pool_if_absent(
                 getattr(entry, "model_name", ""),
                 float(getattr(entry, "queue_interval_seconds", 0.0)),
             )
+    _register_group_models_if_absent(intervals, model_config)
 
 
 def build_model_queue_intervals(config: Config) -> dict[str, float]:
@@ -80,13 +95,24 @@ def build_model_queue_intervals(config: Config) -> dict[str, float]:
             continue
         intervals[name] = float(interval)
 
-    # 注册主模型 pool 中模型的队列间隔
+    # 注册主模型 pool 与全部 8 个基础 LLM 模型的 group_models 队列间隔
     for pool_source in (config.chat_model, config.agent_model):
         if pool_source.pool and pool_source.pool.enabled:
             for entry in pool_source.pool.models:
                 _register_interval_if_absent(
                     intervals, entry.model_name, entry.queue_interval_seconds
                 )
+    for model_source in (
+        config.chat_model,
+        config.agent_model,
+        config.vision_model,
+        config.security_model,
+        config.naga_model,
+        summary_model,
+        config.grok_model,
+        config.historian_model,
+    ):
+        _register_group_models_if_absent(intervals, model_source)
 
     if _is_feature_enabled(config, "reply_judge_enabled", "reply_judge"):
         reply_judge_cfg = getattr(config, "reply_judge", None)

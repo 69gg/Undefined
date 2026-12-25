@@ -7,6 +7,7 @@ from typing import Any
 from Undefined.utils.request_params import merge_request_params
 
 from ..models import AgentModelConfig, ChatModelConfig
+from .group_models import _clone_group_models
 from .reply_judge import _clone_model_pool, _parse_agent_fallback_model_config
 
 
@@ -36,6 +37,7 @@ def chat_to_agent_model_config(chat_model: ChatModelConfig) -> AgentModelConfig:
         stream_enabled=chat_model.stream_enabled,
         request_params=merge_request_params(chat_model.request_params),
         pool=_clone_model_pool(chat_model.pool),
+        group_models=_clone_group_models(chat_model.group_models),
     )
 
 
