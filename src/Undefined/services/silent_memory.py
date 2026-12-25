@@ -548,6 +548,9 @@ class SilentMemoryService:
             await self._dispatch_sinks(result, context)
             return result
 
+        silent_gid = safe_int(context.get("group_id"), 0)
+        if silent_gid > 0 and hasattr(model_config, "resolve_for_group"):
+            model_config = model_config.resolve_for_group(silent_gid)
         model_config = resolve_standalone_model_config(
             model_config,
             global_pool_enabled=bool(getattr(config, "model_pool_enabled", False)),

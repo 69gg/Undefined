@@ -506,6 +506,17 @@ class MessagePolishService:
             if model_config is None:
                 logger.warning("[消息润色] 未找到可用模型配置，回退原文")
                 return draft
+            raw_polish_req_type = str(ctx.get("request_type") or "").strip().lower()
+            is_private_polish = bool(ctx.get("is_private_chat")) or (
+                raw_polish_req_type == "private"
+            )
+            polish_gid = safe_int(ctx.get("group_id"), 0)
+            if (
+                not is_private_polish
+                and polish_gid > 0
+                and hasattr(model_config, "resolve_for_group")
+            ):
+                model_config = model_config.resolve_for_group(polish_gid)
             model_config = resolve_standalone_model_config(
                 model_config,
                 global_pool_enabled=bool(

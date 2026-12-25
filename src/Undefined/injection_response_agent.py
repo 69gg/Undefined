@@ -55,27 +55,34 @@ class InjectionResponseAgent:
         self._max_retries = max(0, int(max_retries or 0))
         self._system_prompt = _get_injection_response_prompt()
 
-    async def generate_response(self, user_message: str) -> str:
+    async def generate_response(
+        self,
+        user_message: str,
+        *,
+        model_config: SecurityModelConfig | None = None,
+    ) -> str:
         """生成针对注入尝试的自然接话。
 
         参数:
             user_message: 用户的原始消息
+            model_config: 可选当次覆盖的安全模型配置（如按群覆写），避免修改共享实例状态
 
         返回:
             生成的回复；空字符串表示生成失败或无有效内容
         """
+        active_config = model_config or self.security_config
         start_time = time.perf_counter()
         try:
             request_kwargs: dict[str, Any] = {}
             if (
-                get_api_mode(self.security_config) == API_MODE_CHAT_COMPLETIONS
-                and not self.security_config.thinking_enabled
+                get_api_mode(active_config) == API_MODE_CHAT_COMPLETIONS
+                and not active_config.thinking_enabled
             ):
                 request_kwargs["thinking"] = {"enabled": False, "budget_tokens": 0}
 
             result = await request_with_http_retries(
                 self._requester.request,
-                model_config=self.security_config,
+                model_config=active_config,
                 messages=[
                     {"role": "system", "content": self._system_prompt},
                     {
@@ -83,7 +90,7 @@ class InjectionResponseAgent:
                         "content": f"<user_message>{user_message}</user_message>",
                     },
                 ],
-                max_tokens=self.security_config.max_tokens,
+                max_tokens=active_config.max_tokens,
                 call_type="injection_response",
                 max_retries=self._max_retries,
                 log_prefix="[注入回复]",
@@ -95,7 +102,7 @@ class InjectionResponseAgent:
             logger.info(
                 "[注入回复] 生成完成: elapsed=%.2fs model=%s",
                 duration,
-                self.security_config.model_name,
+                active_config.model_name,
             )
 
             content = extract_choices_content(result).strip()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from string import Formatter
+from typing import Any
 
 import aiofiles
 
@@ -104,21 +105,27 @@ class SummaryService:
             {"role": "user", "content": user_content},
         ]
 
-    def _resolve_context_window_tokens(self) -> int:
-        configured = int(getattr(self._chat_config, "context_window_tokens", 8192))
+    def _resolve_context_window_tokens(self, model_config: Any = None) -> int:
+        active_cfg = model_config or self._chat_config
+        configured = int(getattr(active_cfg, "context_window_tokens", 8192))
         return max(1, configured)
 
-    async def resolve_message_input_budget(self, instruction: str = "") -> int:
+    async def resolve_message_input_budget(
+        self, instruction: str = "", *, model_config: Any = None
+    ) -> int:
         """Estimate how many input tokens are available for raw chat history text."""
+        active_cfg = model_config or self._chat_config
         system_prompt = await self._load_message_summary_prompt()
-        output_reserve = max(512, int(getattr(self._chat_config, "max_tokens", 4096)))
+        output_reserve = max(512, int(getattr(active_cfg, "max_tokens", 4096)))
         prompt_overhead = (
             self._token_counter.count(system_prompt)
             + self._token_counter.count(instruction)
             + _SUMMARY_FIXED_OVERHEAD_TOKENS
         )
         budget = (
-            self._resolve_context_window_tokens() - output_reserve - prompt_overhead
+            self._resolve_context_window_tokens(active_cfg)
+            - output_reserve
+            - prompt_overhead
         )
         return max(1024, budget)
 

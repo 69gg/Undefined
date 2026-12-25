@@ -71,6 +71,15 @@ async def execute(args: dict[str, Any], context: dict[str, Any]) -> str:
     if grok_model is None:
         return "Grok 搜索功能不可用（models.grok 未加载）"
 
+    raw_gid = context.get("group_id")
+    if raw_gid is not None and hasattr(grok_model, "resolve_for_group"):
+        try:
+            gid = int(str(raw_gid).strip())
+        except (TypeError, ValueError):
+            gid = 0
+        if gid > 0:
+            grok_model = grok_model.resolve_for_group(gid)
+
     missing = [
         key
         for key in ("api_url", "api_key", "model_name")

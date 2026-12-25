@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack
 import logging
 import os
 import uuid as _uuid
@@ -28,6 +29,7 @@ from Undefined.config.naga_policy import (
     is_nagaagent_active_for_group,
     is_nagaagent_active_for_private,
 )
+from Undefined.context import RequestContext
 from Undefined.utils.io import run_cancellation_safe
 
 logger = logging.getLogger(__name__)
@@ -412,10 +414,18 @@ async def naga_messages_send_impl(
                 message_format,
                 len(content),
             )
-            result = await security.moderate_naga_message(
-                message_format=message_format,
-                content=content,
-            )
+            async with AsyncExitStack() as naga_ctx_stack:
+                if mode in {"group", "both"} and binding.group_id > 0:
+                    await naga_ctx_stack.enter_async_context(
+                        RequestContext(
+                            request_type="group",
+                            group_id=binding.group_id,
+                        )
+                    )
+                result = await security.moderate_naga_message(
+                    message_format=message_format,
+                    content=content,
+                )
             moderation = {
                 "status": result.status,
                 "blocked": result.blocked,

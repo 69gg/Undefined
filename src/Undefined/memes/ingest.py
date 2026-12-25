@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+from contextlib import AsyncExitStack
 from dataclasses import replace
 import hashlib
 import logging
@@ -15,6 +16,7 @@ from uuid import uuid4
 
 from PIL import Image
 
+from Undefined.context import RequestContext
 from Undefined.memes._image_utils import (
     _compose_grid,
     _extract_gif_frames,
@@ -411,41 +413,60 @@ class MemeIngestMixin:
                     analyze_path = await self._prepare_gif_multi_frames(
                         source_path, uid
                     )
-                try:
-                    judgement = await self._ai_client.judge_meme_image(analyze_path)
-                except Exception as exc:
-                    if _is_retryable_llm_error(exc):
+                meme_group_id = 0
+                if str(job.get("chat_type") or "") == "group":
+                    try:
+                        meme_group_id = max(0, int(str(job.get("chat_id") or 0)))
+                    except (TypeError, ValueError):
+                        meme_group_id = 0
+                async with AsyncExitStack() as vision_ctx_stack:
+                    if meme_group_id > 0:
+                        await vision_ctx_stack.enter_async_context(
+                            RequestContext(request_type="group", group_id=meme_group_id)
+                        )
+                    try:
+                        judgement = await self._ai_client.judge_meme_image(analyze_path)
+                    except Exception as exc:
+                        if _is_retryable_llm_error(exc):
+                            if isinstance(analyze_path, list):
+                                await asyncio.to_thread(
+                                    self._cleanup_gif_frame_files, uid
+                                )
+                            raise
+                        logger.exception(
+                            "[memes] judge stage failed, treat as non-meme: uid=%s err=%s",
+                            uid,
+                            exc,
+                        )
+                        judgement = {"is_meme": False}
+                    if not bool(judgement.get("is_meme", False)):
                         if isinstance(analyze_path, list):
                             await asyncio.to_thread(self._cleanup_gif_frame_files, uid)
-                        raise
-                    logger.exception(
-                        "[memes] judge stage failed, treat as non-meme: uid=%s err=%s",
-                        uid,
-                        exc,
-                    )
-                    judgement = {"is_meme": False}
-                if not bool(judgement.get("is_meme", False)):
-                    if isinstance(analyze_path, list):
-                        await asyncio.to_thread(self._cleanup_gif_frame_files, uid)
-                    # 非表情包：清理已落盘文件，不入库
-                    await self._cleanup_meme_artifacts(
-                        uid=None,
-                        blob_path=blob_path,
-                        preview_path=cleanup_preview_path,
-                    )
-                    return
+                        # 非表情包：清理已落盘文件，不入库
+                        await self._cleanup_meme_artifacts(
+                            uid=None,
+                            blob_path=blob_path,
+                            preview_path=cleanup_preview_path,
+                        )
+                        return
 
-                try:
-                    described = await self._ai_client.describe_meme_image(analyze_path)
-                except Exception as exc:
-                    if _is_retryable_llm_error(exc):
-                        if isinstance(analyze_path, list):
-                            await asyncio.to_thread(self._cleanup_gif_frame_files, uid)
-                        raise
-                    logger.exception(
-                        "[memes] describe stage failed, drop uid=%s err=%s", uid, exc
-                    )
-                    described = {"description": "", "tags": []}
+                    try:
+                        described = await self._ai_client.describe_meme_image(
+                            analyze_path
+                        )
+                    except Exception as exc:
+                        if _is_retryable_llm_error(exc):
+                            if isinstance(analyze_path, list):
+                                await asyncio.to_thread(
+                                    self._cleanup_gif_frame_files, uid
+                                )
+                            raise
+                        logger.exception(
+                            "[memes] describe stage failed, drop uid=%s err=%s",
+                            uid,
+                            exc,
+                        )
+                        described = {"description": "", "tags": []}
                 # GIF 多帧文件用完即清理
                 if isinstance(analyze_path, list):
                     await asyncio.to_thread(self._cleanup_gif_frame_files, uid)

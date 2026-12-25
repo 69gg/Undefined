@@ -426,7 +426,9 @@ class GroupReplyMixin:
 
         if sender_id != self.config.superadmin_qq:
             logger.debug(f"[Security] 注入检测: group={group_id}, user={sender_id}")
-            if await self.security.detect_injection(text, message_content):
+            if await self.security.detect_injection(
+                text, message_content, group_id=group_id
+            ):
                 logger.warning(
                     f"[Security] 检测到注入攻击: group={group_id}, user={sender_id}"
                 )
@@ -873,7 +875,9 @@ class GroupReplyMixin:
         address: DeliveryAddress | None = None,
     ) -> None:
         """当检测到注入攻击时，生成并发送特定的防御性回复"""
-        reply = await self.security.generate_injection_response(text)
+        reply = await self.security.generate_injection_response(
+            text, group_id=(None if is_private else tid)
+        )
         if not reply.strip():
             return
         if is_private:
