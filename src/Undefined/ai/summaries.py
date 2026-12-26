@@ -11,6 +11,7 @@ import aiofiles
 from Undefined.ai.llm import ModelRequester
 from Undefined.ai.parsing import extract_choices_content
 from Undefined.ai.tokens import TokenCounter
+from Undefined.ai.transports import API_MODE_ANTHROPIC_MESSAGES, get_api_mode
 from Undefined.config import AgentModelConfig, ChatModelConfig
 from Undefined.utils.logging import log_debug_json
 from Undefined.utils.resources import read_text_resource
@@ -18,6 +19,17 @@ from Undefined.utils.resources import read_text_resource
 logger = logging.getLogger(__name__)
 
 _SUMMARY_FIXED_OVERHEAD_TOKENS = 512
+
+
+def _resolve_summary_max_tokens(model_config: Any, default: int = 8192) -> int:
+    raw = getattr(model_config, "max_tokens", default)
+    if raw is None or isinstance(raw, bool):
+        resolved = default
+    else:
+        resolved = int(raw)
+    if get_api_mode(model_config) == API_MODE_ANTHROPIC_MESSAGES and resolved <= 0:
+        return default
+    return resolved
 
 
 def _template_fields(template: str) -> list[str]:
@@ -170,7 +182,7 @@ class SummaryService:
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_message},
                 ],
-                max_tokens=getattr(active_cfg, "max_tokens", 8192),
+                max_tokens=_resolve_summary_max_tokens(active_cfg),
                 call_type="summarize",
             )
             content = extract_choices_content(result)
@@ -228,7 +240,7 @@ class SummaryService:
             result = await self._requester.request(
                 model_config=active_cfg,
                 messages=messages,
-                max_tokens=getattr(active_cfg, "max_tokens", 8192),
+                max_tokens=_resolve_summary_max_tokens(active_cfg),
                 call_type="merge_summaries",
             )
             content = extract_choices_content(result)

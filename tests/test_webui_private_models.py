@@ -80,18 +80,107 @@ def test_config_sync_expands_private_models_template_and_comments() -> None:
 api_url = "https://chat.example.com/v1"
 api_key = "sk-chat"
 model_name = "chat-base"
+max_tokens = 16384
+thinking_enabled = true
 
 [[models.chat.private_models]]
 private_ids = [10001]
 model_name = "chat-priv"
+
+[models.naga]
+api_url = "https://naga.example.com/v1"
+api_key = "sk-naga"
+model_name = "naga-base"
+
+[[models.naga.private_models]]
+private_ids = [10002]
+model_name = "naga-priv"
 """
     synced = sync_config_text(current_text, example_text)
     assert "[[models.chat.private_models]]" in synced.content
     assert "private_ids = [10001]" in synced.content
     assert 'model_name = "chat-priv"' in synced.content
+    assert "models.chat.private_models.private_ids" in synced.comments
+    assert "models.naga.private_models.prompt_cache_enabled" in synced.comments
+    # 同步后不得用 example 默认值篡改继承自用户主模型的参数
+    import tomllib
+    from Undefined.config import Config
+
+    reloaded = Config.from_mapping(tomllib.loads(synced.content), strict=False)
+    priv_chat = reloaded.chat_model.resolve_for_private(10001)
+    assert priv_chat.max_tokens == 16384
+    assert priv_chat.thinking_enabled is True
     # 不应把 private_models 错同步进 reply_judge / silent_memory
     assert "[[models.reply_judge.private_models]]" not in synced.content
     assert "[[models.silent_memory.private_models]]" not in synced.content
+
+
+def test_build_aot_template_preserves_parent_types_even_when_entries_exist() -> None:
+    if shutil.which("node") is None:
+        pytest.skip("node is required")
+    source = CONFIG_FORM_JS.read_text(encoding="utf-8")
+    script = r"""
+const fs = require("node:fs");
+const vm = require("node:vm");
+const assert = require("node:assert/strict");
+const src = fs.readFileSync(0, "utf8");
+
+function sliceBlock(startMarker, endMarker) {
+  const start = src.indexOf(startMarker);
+  assert.notEqual(start, -1, `missing ${startMarker}`);
+  const end = src.indexOf(endMarker, start);
+  assert.notEqual(end, -1, `missing ${endMarker}`);
+  return src.slice(start, end + endMarker.length);
+}
+
+const snippet = [
+  sliceBlock("const AOT_PATHS = new Set(", "]);"),
+  sliceBlock("const MODEL_POOL_ENTRY_DEFAULTS = {", "};"),
+  sliceBlock("function getParentModelDefaults(", "\n}\n"),
+  sliceBlock("function getAotBaseDefaults(", "\n}\n"),
+  sliceBlock("function buildAotTemplate(", "\n}\n"),
+].join("\n");
+
+const ctx = {
+  Set,
+  state: {
+    config: {
+      models: {
+        chat: {
+          max_tokens: 16384,
+          thinking_enabled: true,
+          prompt_cache_enabled: true,
+          api_mode: "anthropic.messages",
+          request_params: { top_p: 0.9 },
+        },
+      },
+    },
+  },
+  isPlainObject: (v) => v !== null && typeof v === "object" && !Array.isArray(v),
+  buildEmptyStructuredValue: (v) => (Array.isArray(v) ? [] : typeof v === "boolean" ? false : ""),
+};
+vm.createContext(ctx);
+vm.runInContext(snippet, ctx);
+
+const tpl = ctx.buildAotTemplate("models.chat.private_models", [
+  { private_ids: [10001], max_tokens: 4096, thinking_enabled: false, request_params: { temperature: 0.2 } },
+]);
+assert.equal(JSON.stringify(tpl.private_ids), "[]");
+assert.equal(typeof tpl.max_tokens, "number");
+assert.equal(tpl.max_tokens, 16384);
+assert.equal(tpl.thinking_enabled, true);
+assert.equal(tpl.prompt_cache_enabled, true);
+assert.equal(tpl.api_mode, "anthropic.messages");
+assert.equal(JSON.stringify(tpl.request_params), JSON.stringify({ top_p: 0.9 }));
+"""
+    result = subprocess.run(
+        ["node", "-e", script],
+        input=source,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.asyncio

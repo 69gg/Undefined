@@ -87,7 +87,10 @@ class BugfixCommandMixin:
             # 4. 生成标题并入库
             title = extract_faq_title(summary)
             if not title or title == "未命名问题":
-                title = await self.ai.generate_title(summary)
+                try:
+                    title = await self.ai.generate_title(summary, group_id=group_id)
+                except TypeError:
+                    title = await self.ai.generate_title(summary)
 
             faq = await self.faq_storage.create(
                 group_id=group_id,
@@ -147,17 +150,44 @@ class BugfixCommandMixin:
     async def _obtain_bugfix_summary(self, group_id: int, processed_text: str) -> str:
         """利用 AI 生成聊天记录的 Bug 分析摘要"""
         total_tokens = self.ai.count_tokens(processed_text)
-        max_tokens = self.config.chat_model.max_tokens
+        summary_cfg = (
+            (
+                getattr(self.config, "summary_model", None)
+                if getattr(self.config, "summary_model_configured", False)
+                else None
+            )
+            or getattr(self.config, "agent_model", None)
+            or self.config.chat_model
+        )
+        if hasattr(summary_cfg, "resolve_for_group"):
+            summary_cfg = summary_cfg.resolve_for_group(group_id)
+        raw_max_tokens = getattr(summary_cfg, "max_tokens", 0)
+        max_tokens = (
+            int(raw_max_tokens)
+            if isinstance(raw_max_tokens, int)
+            and not isinstance(raw_max_tokens, bool)
+            and raw_max_tokens > 0
+            else int(getattr(self.config.chat_model, "max_tokens", 8192) or 8192)
+        )
+
+        async def _summarize_chunk(text_chunk: str) -> str:
+            try:
+                return str(await self.ai.summarize_chat(text_chunk, group_id=group_id))
+            except TypeError:
+                return str(await self.ai.summarize_chat(text_chunk))
 
         if total_tokens <= max_tokens:
-            return str(await self.ai.summarize_chat(processed_text))
+            return await _summarize_chunk(processed_text)
 
         await self.sender.send_group_message(
             group_id, f"📊 消息较长（{total_tokens} tokens），正在分段处理..."
         )
         chunks = self.ai.split_messages_by_tokens(processed_text, max_tokens)
-        summaries = [await self.ai.summarize_chat(chunk) for chunk in chunks]
-        return str(await self.ai.merge_summaries(summaries))
+        summaries = [await _summarize_chunk(chunk) for chunk in chunks]
+        try:
+            return str(await self.ai.merge_summaries(summaries, group_id=group_id))
+        except TypeError:
+            return str(await self.ai.merge_summaries(summaries))
 
     async def _fetch_messages(
         self,
@@ -258,7 +288,13 @@ class BugfixCommandMixin:
             f"未完整覆盖请求时段：{reason}。已查询：{coverage}。未生成 FAQ。"
         )
 
-    async def _bugfix_image(self, data: dict[str, Any], origin: Any) -> str:
+    async def _bugfix_image(
+        self,
+        data: dict[str, Any],
+        origin: Any,
+        *,
+        group_id: int | None = None,
+    ) -> str:
         limit = 20 * 1024 * 1024
         cap = getattr(
             getattr(self, "config", None),
@@ -311,9 +347,14 @@ class BugfixCommandMixin:
             )
 
         async def analyze(value: str) -> str:
-            result = await self.ai.analyze_multimodal(
-                value, "image", strict_image_limit=limit
-            )
+            try:
+                result = await self.ai.analyze_multimodal(
+                    value, "image", strict_image_limit=limit, group_id=group_id
+                )
+            except TypeError:
+                result = await self.ai.analyze_multimodal(
+                    value, "image", strict_image_limit=limit
+                )
             return f"[pic]<desc>{result.get('description', '')}</desc><text>{result.get('ocr_text', '')}</text>[/pic]"
 
         try:
@@ -363,7 +404,13 @@ class BugfixCommandMixin:
                         if capture
                         else None
                     )
-                    text_parts.append(await self._bugfix_image(seg_data, origin))
+                    text_parts.append(
+                        await self._bugfix_image(
+                            seg_data,
+                            origin,
+                            group_id=group_id or msg.get("group_id"),
+                        )
+                    )
                 elif seg_type == "at":
                     text_parts.append(f"@{seg_data.get('qq', '')}")
             if text_parts:

@@ -151,6 +151,7 @@ def test_group_ids_and_private_ids_are_independent_for_same_numeric_id() -> None
         {"private_ids": [-1], "model_name": "negative-id"},
         {"private_ids": [True], "model_name": "bool-id"},
         {"private_ids": ["abc"], "model_name": "str-id"},
+        {"private_ids": ["10_001"], "model_name": "underscore-id"},
         {"private_ids": "10001, ,10002", "model_name": "blank-item"},
     ],
 )
@@ -319,3 +320,58 @@ def test_private_models_ignored_on_group_only_sections_even_if_present() -> None
     assert cfg.silent_memory_model is not None
     assert cfg.silent_memory_model.private_models == []
     _ = SimpleNamespace()
+
+
+def test_historian_and_summary_non_identity_section_keeps_inherited_overrides() -> None:
+    data: dict[str, Any] = {
+        "models": {
+            "agent": {
+                "api_url": "https://agent.example.com/v1",
+                "api_key": "sk-agent",
+                "model_name": "agent-base",
+                "group_models": [{"group_ids": [1001], "model_name": "agent-g"}],
+                "private_models": [{"private_ids": [20001], "model_name": "agent-p"}],
+            },
+            "historian": {"max_tokens": 2048},
+            "summary": {"queue_interval_seconds": 0.5},
+        }
+    }
+    cfg = Config.from_mapping(data, strict=False)
+    assert cfg.historian_model.resolve_for_group(1001).model_name == "agent-g"
+    assert cfg.historian_model.resolve_for_private(20001).model_name == "agent-p"
+    assert cfg.summary_model.resolve_for_group(1001).model_name == "agent-g"
+    assert cfg.summary_model.resolve_for_private(20001).model_name == "agent-p"
+
+
+def test_update_from_deepcopies_nested_private_models_and_detects_second_diff() -> None:
+    cfg_a = Config.from_mapping(_make_base_models_payload(), strict=False)
+    payload_b = _make_base_models_payload()
+    payload_b["models"]["chat"]["private_models"] = [
+        {"private_ids": [10001], "model_name": "priv-v1"}
+    ]
+    cfg_b = Config.from_mapping(payload_b, strict=False)
+
+    changes1 = cfg_a.update_from(cfg_b)
+    assert "chat_model.private_models" in changes1
+    assert cfg_a.chat_model.private_models is not cfg_b.chat_model.private_models
+
+    # 修改 cfg_b 后再次 update_from 仍必须检测到变更
+    cfg_b.chat_model.private_models[0].model_name = "priv-v2"
+    changes2 = cfg_a.update_from(cfg_b)
+    assert "chat_model.private_models" in changes2
+    assert cfg_a.chat_model.resolve_for_private(10001).model_name == "priv-v2"
+
+
+def test_anthropic_override_from_openai_zero_max_tokens_gets_positive_default() -> None:
+    models = _make_base_models()
+    models["chat"]["max_tokens"] = 0
+    models["chat"]["private_models"] = [
+        {
+            "private_ids": [10001],
+            "model_name": "claude-sonnet-4",
+            "api_mode": "anthropic.messages",
+        }
+    ]
+    cfg = Config.from_mapping({"models": models}, strict=False)
+    priv = cfg.chat_model.resolve_for_private(10001)
+    assert priv.max_tokens == 8192

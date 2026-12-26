@@ -9,7 +9,7 @@
 - **Chat 模型池（私聊）**：轮询/随机自动切换，或在私聊中通过「选X」指定模型
 - **Agent 模型池**：按策略（轮询/随机）自动分配，无需用户干预
 
-> 仅私聊支持用户手动切换 Chat 模型与私聊模型池轮换。如需为指定群单独指定全量参数模型（覆盖全部 11 种 LLM 角色），请使用 `[[models.<kind>.group_models]]`；如需为特定私聊用户单独指定全量参数模型（覆盖 9 种支持私聊的 LLM 角色），请使用 `[[models.<kind>.private_models]]`（优先级：专属 `group_models`/`private_models` > `/compare` 个人偏好 & 默认模型池 `pool` > 主模型），详见 [configuration.zh-CN.md §4.4.10–4.4.11](configuration.zh-CN.md#4410-按群指定全量模型配置modelskindgroup_models)。
+> 仅私聊支持用户手动切换 Chat 模型与私聊模型池轮换。如需为指定群单独指定全量参数模型（覆盖全部 11 种 LLM 角色），请使用 `[[models.<kind>.group_models]]`；如需为特定私聊用户单独指定全量参数模型（覆盖 9 种支持私聊的 LLM 角色），请使用 `[[models.<kind>.private_models]]`（优先级：专属 `group_models`/`private_models` > `/compare` 个人偏好 & 默认模型池 `pool` > 主模型），详见 [configuration.zh-CN.md §4.4.9.1](configuration.zh-CN.md#4410-按群指定全量模型配置modelskindgroup_models) 与 [§4.4.9.2](configuration.zh-CN.md#4492-按私聊指定全量模型配置modelskindprivate_models)。
 
 ## 配置方式
 

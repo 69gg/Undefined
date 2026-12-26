@@ -107,7 +107,12 @@ class GroupModelEntry:
 
     def __post_init__(self) -> None:
         self.api_mode = normalize_api_mode(self.api_mode)
-        self.group_ids = tuple(int(gid) for gid in self.group_ids)
+        normalized: list[int] = []
+        for gid in self.group_ids:
+            if isinstance(gid, bool) or int(gid) <= 0:
+                raise ValueError(f"group_ids 必须为正整数群号，发现非法值: {gid!r}")
+            normalized.append(int(gid))
+        self.group_ids = tuple(normalized)
 
 
 @dataclass
@@ -140,7 +145,12 @@ class PrivateModelEntry:
 
     def __post_init__(self) -> None:
         self.api_mode = normalize_api_mode(self.api_mode)
-        self.private_ids = tuple(int(uid) for uid in self.private_ids)
+        normalized: list[int] = []
+        for uid in self.private_ids:
+            if isinstance(uid, bool) or int(uid) <= 0:
+                raise ValueError(f"private_ids 必须为正整数私聊ID，发现非法值: {uid!r}")
+            normalized.append(int(uid))
+        self.private_ids = tuple(normalized)
 
 
 _LLMModelT = TypeVar(

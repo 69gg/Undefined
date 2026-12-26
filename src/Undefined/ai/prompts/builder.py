@@ -174,7 +174,7 @@ class PromptBuilder:
             elif (
                 user_id is None
                 and extra_context.get("sender_id") is not None
-                and group_id is None
+                and not (group_id is not None and group_id > 0)
             ):
                 try:
                     user_id = int(extra_context["sender_id"])

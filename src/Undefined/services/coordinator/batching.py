@@ -210,7 +210,11 @@ class BatchingMixin:
             effective_config = self.model_pool.select_chat_config(
                 self.config.chat_model, user_id=user_id
             )
-            request_data["selected_model_name"] = effective_config.model_name
+            has_private_override = getattr(
+                self.config.chat_model, "has_private_override", None
+            )
+            if not (callable(has_private_override) and has_private_override(user_id)):
+                request_data["selected_model_name"] = effective_config.model_name
             logger.debug(
                 "[私聊回复] full_question_len=%s user=%s batched=%s",
                 len(full_question),

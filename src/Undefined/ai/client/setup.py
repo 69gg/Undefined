@@ -737,8 +737,10 @@ class ClientSetupMixin:
         primary = self.chat_config
         norm_req_type = str(request_type or "").strip().lower()
         is_private_session = (
-            norm_req_type == "private" or bool(pre_context.get("is_private_chat"))
-        ) and not (group_id is not None and group_id > 0)
+            norm_req_type != "group"
+            and (norm_req_type == "private" or bool(pre_context.get("is_private_chat")))
+            and not (group_id is not None and group_id > 0)
+        )
 
         if group_id is not None and group_id > 0 and norm_req_type != "private":
             if hasattr(primary, "has_group_override") and primary.has_group_override(
@@ -1043,30 +1045,65 @@ class ClientSetupMixin:
         prompt_extra: str = "",
         *,
         strict_image_limit: int = 0,
+        group_id: int | None = None,
+        user_id: int | None = None,
     ) -> dict[str, str]:
+        kwargs: dict[str, Any] = {}
         if strict_image_limit:
-            return await self._multimodal.analyze(
-                media_url,
-                media_type,
-                prompt_extra,
-                strict_image_limit=strict_image_limit,
-            )
-        return await self._multimodal.analyze(media_url, media_type, prompt_extra)
+            kwargs["strict_image_limit"] = strict_image_limit
+        if group_id is not None:
+            kwargs["group_id"] = group_id
+        if user_id is not None:
+            kwargs["user_id"] = user_id
+        return await self._multimodal.analyze(
+            media_url,
+            media_type,
+            prompt_extra,
+            **kwargs,
+        )
 
     async def describe_image(
-        self, image_url: str, prompt_extra: str = ""
+        self,
+        image_url: str,
+        prompt_extra: str = "",
+        *,
+        group_id: int | None = None,
+        user_id: int | None = None,
     ) -> dict[str, str]:
-        return await self._multimodal.describe_image(image_url, prompt_extra)
+        kwargs: dict[str, Any] = {}
+        if group_id is not None:
+            kwargs["group_id"] = group_id
+        if user_id is not None:
+            kwargs["user_id"] = user_id
+        return await self._multimodal.describe_image(image_url, prompt_extra, **kwargs)
 
     async def judge_meme_image(
-        self, image_url: str | list[str], *, group_id: int | None = None
+        self,
+        image_url: str | list[str],
+        *,
+        group_id: int | None = None,
+        user_id: int | None = None,
     ) -> dict[str, Any]:
-        return await self._multimodal.judge_meme_image(image_url, group_id=group_id)
+        kwargs: dict[str, Any] = {}
+        if group_id is not None:
+            kwargs["group_id"] = group_id
+        if user_id is not None:
+            kwargs["user_id"] = user_id
+        return await self._multimodal.judge_meme_image(image_url, **kwargs)
 
     async def describe_meme_image(
-        self, image_url: str | list[str], *, group_id: int | None = None
+        self,
+        image_url: str | list[str],
+        *,
+        group_id: int | None = None,
+        user_id: int | None = None,
     ) -> dict[str, Any]:
-        return await self._multimodal.describe_meme_image(image_url, group_id=group_id)
+        kwargs: dict[str, Any] = {}
+        if group_id is not None:
+            kwargs["group_id"] = group_id
+        if user_id is not None:
+            kwargs["user_id"] = user_id
+        return await self._multimodal.describe_meme_image(image_url, **kwargs)
 
     def get_media_history(self, media_key: str) -> list[dict[str, str]]:
         """获取指定媒体键的多模态分析历史 Q&A 记录。"""

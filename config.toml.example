@@ -424,6 +424,9 @@ responses_tool_choice_compat = false
 # zh: Responses API 续轮强制降级。
 # en: Responses API force stateless replay.
 responses_force_stateless_replay = false
+# zh: 是否自动附带稳定的 prompt_cache_key 以提升前缀缓存命中率。
+# en: Automatically attach a stable prompt_cache_key to improve prefix cache hit rate.
+prompt_cache_enabled = true
 # zh: 是否对上游模型 API 启用流式请求。
 # en: Enable streaming requests to the upstream model API.
 stream_enabled = false

@@ -8,7 +8,7 @@ from typing import Any
 
 from Undefined.utils.request_params import merge_request_params
 
-from ..api_modes import normalize_api_mode
+from ..api_modes import API_MODE_ANTHROPIC_MESSAGES, normalize_api_mode
 from ..coercers import (
     _coerce_bool,
     _coerce_float,
@@ -104,12 +104,11 @@ def _parse_strict_positive_ids(
             part = elem.strip()
             if not part:
                 raise ValueError(f"{field_label} 包含空白{id_noun}项: {raw!r}")
-            try:
-                item_id = int(part)
-            except ValueError as exc:
+            if not (part.isascii() and part.isdigit()):
                 raise ValueError(
                     f"{field_label} 包含无法解析的非整数{id_noun}: {elem!r}"
-                ) from exc
+                )
+            item_id = int(part)
         else:
             raise ValueError(f"{field_label} 包含非法{id_noun}值: {elem!r}")
 
@@ -166,21 +165,29 @@ def _extract_override_model_kwargs(
             primary_config.queue_interval_seconds,
         )
     )
+    resolved_api_mode = normalize_api_mode(
+        item.get("api_mode"),
+        primary_config.api_mode,
+    )
+    resolved_max_tokens = _coerce_int(item.get("max_tokens"), primary_config.max_tokens)
+    if (
+        resolved_api_mode == API_MODE_ANTHROPIC_MESSAGES
+        and item.get("max_tokens") is None
+        and resolved_max_tokens <= 0
+    ):
+        resolved_max_tokens = 8192
     return {
         "api_url": _coerce_str(item.get("api_url"), primary_config.api_url),
         "api_key": _coerce_str(item.get("api_key"), primary_config.api_key),
         "model_name": _coerce_str(item.get("model_name"), primary_config.model_name),
-        "max_tokens": _coerce_int(item.get("max_tokens"), primary_config.max_tokens),
+        "max_tokens": resolved_max_tokens,
         "use_proxy": _coerce_bool(item.get("use_proxy"), primary_config.use_proxy),
         "context_window_tokens": _coerce_int(
             item.get("context_window_tokens"),
             primary_config.context_window_tokens,
         ),
         "queue_interval_seconds": queue_interval_seconds,
-        "api_mode": normalize_api_mode(
-            item.get("api_mode"),
-            primary_config.api_mode,
-        ),
+        "api_mode": resolved_api_mode,
         "thinking_param_enabled": _coerce_bool(
             item.get("thinking_param_enabled"),
             primary_config.thinking_param_enabled,

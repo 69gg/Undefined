@@ -238,11 +238,15 @@ def _prepare_pool_model_templates(
         if not isinstance(model_table, dict) or not isinstance(parent_table, dict):
             continue
 
+        current_model_table = _get_nested_value(current_data, ("models", model_kind))
         template: dict[str, Any] = copy.deepcopy(extra_fields)
         for key, value in model_table.items():
             if key in _NON_MODEL_ENTRY_KEYS:
                 continue
-            template[key] = copy.deepcopy(value)
+            if isinstance(current_model_table, dict) and key in current_model_table:
+                template[key] = copy.deepcopy(current_model_table[key])
+            else:
+                template[key] = copy.deepcopy(value)
         parent_table[target_path[-1]] = [template]
 
     return prepared
@@ -254,7 +258,7 @@ def _augment_pool_model_comments(
     current_data: TomlData,
 ) -> CommentMap:
     merged: CommentMap = dict(example_comments)
-    for target_path, model_kind, _ in _iter_aot_template_specs():
+    for target_path, model_kind, extra_fields in _iter_aot_template_specs():
         current_models = _get_nested_value(current_data, target_path)
         example_models = _get_nested_value(example_data, target_path)
         if not (_is_array_of_tables(current_models) and current_models):
@@ -264,6 +268,22 @@ def _augment_pool_model_comments(
 
         source_prefix = f"models.{model_kind}"
         target_prefix = ".".join(target_path)
+        if "group_ids" in extra_fields:
+            merged.setdefault(
+                f"{target_prefix}.group_ids",
+                {
+                    "zh": "生效的目标群号列表（正整数，逗号分隔）。",
+                    "en": "Target group IDs (positive integers, comma-separated).",
+                },
+            )
+        if "private_ids" in extra_fields:
+            merged.setdefault(
+                f"{target_prefix}.private_ids",
+                {
+                    "zh": "生效的目标私聊 QQ 号列表（正整数，逗号分隔；WebChat 为 42）。",
+                    "en": "Target private chat user IDs (positive integers, comma-separated; 42 for WebChat).",
+                },
+            )
         for path, value in example_comments.items():
             if path == source_prefix:
                 merged[target_prefix] = dict(value)

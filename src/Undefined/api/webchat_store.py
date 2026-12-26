@@ -878,7 +878,13 @@ async def generate_webchat_title(ai: Any, question: str, answer: str) -> str:
     generate_title = getattr(ai, "generate_title", None)
     if callable(generate_title):
         logger.info("[WebChat] 会话标题生成回退到 generate_title")
-        maybe = generate_title(f"用户首问：{question}\nAI首答：{answer}")
+        try:
+            maybe = generate_title(
+                f"用户首问：{question}\nAI首答：{answer}",
+                user_id=WEBCHAT_VIRTUAL_USER_ID,
+            )
+        except TypeError:
+            maybe = generate_title(f"用户首问：{question}\nAI首答：{answer}")
         result_text = await maybe if inspect.isawaitable(maybe) else maybe
         return _sanitize_title(result_text)
     return ""

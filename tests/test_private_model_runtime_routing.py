@@ -298,6 +298,19 @@ async def test_security_private_override_and_naga_both_priority() -> None:
             message_format="text", content="hi", group_id=9999, user_id=88888
         )
 
+        # 普通群聊上下文（非 both）即使带 user_id=20001 也绝不回退私聊覆写
+        async with RequestContext(request_type="group", group_id=9999, user_id=20001):
+            await svc.moderate_naga_message(message_format="text", content="hi")
+
+        # Naga mode=both 上下文（naga_both_mode=True）：群未命中、私聊命中 -> 回退私聊
+        async with RequestContext(
+            request_type="group",
+            group_id=9999,
+            user_id=20001,
+            naga_both_mode=True,
+        ):
+            await svc.moderate_naga_message(message_format="text", content="hi")
+
         svc.apply_config(cfg)
         assert fake_req.cleared == 1
     finally:
@@ -311,6 +324,8 @@ async def test_security_private_override_and_naga_both_priority() -> None:
         ("naga_message_moderation", "naga-group-1001"),
         ("naga_message_moderation", "naga-priv-20001"),
         ("naga_message_moderation", "naga-base"),
+        ("naga_message_moderation", "naga-base"),
+        ("naga_message_moderation", "naga-priv-20001"),
     ]
 
 
@@ -422,6 +437,20 @@ def test_historian_private_override_and_group_isolation() -> None:
             {"group_id": "9999", "user_id": "20001", "sender_id": "20001"}
         ).model_name
         == "historian-base"
+    )
+    # 群聊任务即使缺少 group_id 但 request_type="group" 也绝不误命中私聊覆写
+    assert (
+        worker._resolve_historian_model_config(
+            {"request_type": "group", "group_id": "", "user_id": "20001"}
+        ).model_name
+        == "historian-base"
+    )
+    # 纯私聊任务 user_id="0" 时继续回退 sender_id
+    assert (
+        worker._resolve_historian_model_config(
+            {"group_id": "0", "user_id": "0", "sender_id": "20001"}
+        ).model_name
+        == "historian-private"
     )
     # 群聊任务命中 group_models
     assert (
@@ -803,3 +832,23 @@ async def test_ask_loop_resolves_group_and_private_overrides_before_prompt_and_p
     )
     assert "- 我使用的模型: chat-priv-vip" in p_sys
     assert "- 思维链: 已启用" in p_sys
+
+
+@pytest.mark.asyncio
+async def test_model_pool_service_notifies_when_private_override_active() -> None:
+    from Undefined.services.model_pool import ModelPoolService
+
+    cfg = _cfg_with_group_and_private("chat", with_pool=True, private_id=20001)
+    sent: list[tuple[int, str]] = []
+
+    class _Sender:
+        async def send_private_message(self, user_id: int, message: str) -> None:
+            sent.append((user_id, message))
+
+    ai_stub = SimpleNamespace(model_selector=ModelSelector())
+    svc = ModelPoolService(ai_stub, cfg, _Sender())
+    handled = await svc.handle_private_message(20001, "/compare hello")
+    assert handled is True
+    assert len(sent) == 1
+    assert "专属模型覆写" in sent[0][1]
+    assert "chat-private" in sent[0][1]

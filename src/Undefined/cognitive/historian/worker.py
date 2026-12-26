@@ -367,28 +367,44 @@ class HistorianWorker:
         if base_model is None:
             return None
 
-        raw_gid = job.get("group_id")
-        if (raw_gid is None or str(raw_gid).strip() == "") and entity_type == "group":
-            raw_gid = entity_id
-        try:
-            gid = int(str(raw_gid).strip()) if raw_gid is not None else 0
-        except (TypeError, ValueError):
-            gid = 0
+        gid = 0
+        for candidate in (
+            job.get("group_id"),
+            entity_id if entity_type == "group" else None,
+        ):
+            if candidate is None:
+                continue
+            try:
+                parsed = int(str(candidate).strip())
+            except (TypeError, ValueError):
+                continue
+            if parsed > 0:
+                gid = parsed
+                break
         if gid > 0:
             if hasattr(base_model, "resolve_for_group"):
                 return base_model.resolve_for_group(gid)
             return base_model
 
+        if str(job.get("request_type") or "").strip().lower() == "group":
+            return base_model
+
         # 仅在无有效 group_id（纯私聊任务）时匹配 private_models，避免群成员误命中私聊覆写
-        raw_uid = job.get("user_id")
-        if raw_uid is None or str(raw_uid).strip() == "":
-            raw_uid = job.get("sender_id")
-        if (raw_uid is None or str(raw_uid).strip() == "") and entity_type == "user":
-            raw_uid = entity_id
-        try:
-            uid = int(str(raw_uid).strip()) if raw_uid is not None else 0
-        except (TypeError, ValueError):
-            uid = 0
+        uid = 0
+        for candidate in (
+            job.get("user_id"),
+            job.get("sender_id"),
+            entity_id if entity_type == "user" else None,
+        ):
+            if candidate is None:
+                continue
+            try:
+                parsed = int(str(candidate).strip())
+            except (TypeError, ValueError):
+                continue
+            if parsed > 0:
+                uid = parsed
+                break
         if uid > 0 and hasattr(base_model, "resolve_for_private"):
             return base_model.resolve_for_private(uid)
         return base_model

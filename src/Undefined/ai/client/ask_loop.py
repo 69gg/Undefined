@@ -13,7 +13,11 @@ from Undefined.ai.client.setup import (
     _build_invalid_tool_call_response,
 )
 from Undefined.ai.tool_search import TOOL_SEARCH_NAME, ToolSearchSession
-from Undefined.ai.transports import copy_transport_message_metadata
+from Undefined.ai.transports import (
+    API_MODE_ANTHROPIC_MESSAGES,
+    copy_transport_message_metadata,
+    get_api_mode,
+)
 from Undefined.ai.tooling import END_CO_CALL_REJECT_CONTENT
 from Undefined.automations.extract import merge_extract_tools
 from Undefined.context import RequestContext
@@ -522,6 +526,11 @@ class ClientAskLoopMixin(ClientQueueMixin):
                     or isinstance(raw_chat_max_tokens, bool)
                     else int(raw_chat_max_tokens)
                 )
+                if (
+                    get_api_mode(effective_chat_config) == API_MODE_ANTHROPIC_MESSAGES
+                    and effective_chat_max_tokens <= 0
+                ):
+                    effective_chat_max_tokens = 8192
                 result = await self.submit_queued_llm_call(
                     model_config=effective_chat_config,
                     messages=messages,

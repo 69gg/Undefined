@@ -546,7 +546,18 @@ Prompt caching 补充：
 - `use_proxy` 是每个池条目独立开关，默认 `false`，不继承主模型，也没有池级总开关
 - `queue_interval_seconds<=0` 表示事件驱动立即发车；`>0` 时按间隔扫描。
 
-### 4.4.10 按群指定全量模型配置（`[[models.<kind>.group_models]]`）
+`request_params` 继承规则：
+- `[[models.<key>.pool.models]]`、`[[models.<kind>.group_models]]` 与 `[[models.<kind>.private_models]]` 的 `request_params` 均与主模型按顶层键浅合并。
+- 同名键由覆写/池条目覆盖；嵌套对象按整键替换，不做深合并。
+
+生效条件（全部满足才启用池）：
+1. `features.pool_enabled=true`
+2. 对应池 `enabled=true`
+3. 池列表非空
+
+<a id="4410-按群指定全量模型配置modelskindgroup_models"></a>
+
+#### 4.4.9.1 按群指定全量模型配置（`[[models.<kind>.group_models]]`）
 
 支持全部 11 种对话/生成/判断类模型：`chat`、`vision`、`security`、`naga`、`agent`、`historian`、`summary`、`reply_judge`、`silent_memory`、`message_polish`、`grok`（`embedding` / `rerank` / `image_gen` / `image_edit` 保持全局配置）。
 
@@ -567,7 +578,7 @@ api_key = "sk-vip"
 max_tokens = 8192
 ```
 
-### 4.4.11 按私聊指定全量模型配置（`[[models.<kind>.private_models]]`）
+#### 4.4.9.2 按私聊指定全量模型配置（`[[models.<kind>.private_models]]`）
 
 与 `group_models` 完全分开配置，支持具备私聊运行路径的 **9 种 LLM 模型**：`chat`、`vision`、`security`、`naga`、`agent`、`historian`、`summary`、`message_polish`、`grok`（仅群聊触发的 `reply_judge`、`silent_memory` 以及全局模型 `embedding` / `rerank` / `image_gen` / `image_edit` 不提供 `private_models`）。
 
@@ -590,15 +601,6 @@ api_key = "sk-private"
 max_tokens = 16384
 thinking_enabled = true
 ```
-
-`request_params` 继承规则：
-- `[[models.<key>.pool.models]]` 的 `request_params` 会与主模型按顶层键浅合并。
-- 同名键由池条目覆盖；嵌套对象按整键替换，不做深合并。
-
-生效条件（全部满足才启用池）：
-1. `features.pool_enabled=true`
-2. 对应池 `enabled=true`
-3. 池列表非空
 
 ### 4.4.10 `[models.embedding]` 嵌入模型
 

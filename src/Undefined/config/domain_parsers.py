@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+from copy import deepcopy
 from dataclasses import fields
 from typing import Any
 
@@ -834,6 +835,7 @@ def _update_dataclass(
         old_attr = getattr(old_value, name)
         new_attr = getattr(new_value, name)
         if old_attr != new_attr:
-            setattr(old_value, name, new_attr)
-            changes[f"{prefix}.{name}"] = (old_attr, new_attr)
+            copied_new = deepcopy(new_attr)
+            setattr(old_value, name, copied_new)
+            changes[f"{prefix}.{name}"] = (old_attr, copied_new)
     return changes

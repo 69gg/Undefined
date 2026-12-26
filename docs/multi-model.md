@@ -9,7 +9,7 @@
 - **Chat Model Pool (Private Chat)**: Automatically switches via round-robin/random, or lets users pick a specific model in private chat using `选X`
 - **Agent Model Pool**: Automatically assigns models by strategy (round-robin/random) without user intervention
 
-> Manual Chat model switching and private-chat pool rotation are supported only in private chat. To assign a dedicated full-parameter model to specific groups (all 11 LLM roles), use `[[models.<kind>.group_models]]`; to assign one to specific private chats (the 9 private-chat-capable LLM roles), use `[[models.<kind>.private_models]]` (precedence: dedicated `group_models`/`private_models` > `/compare` preference & default `pool` > primary model); see [configuration.md §4.4.10–4.4.11](configuration.md#4410-per-group-full-parameter-model-overrides-modelskindgroup_models).
+> Manual Chat model switching and private-chat pool rotation are supported only in private chat. To assign a dedicated full-parameter model to specific groups (all 11 LLM roles), use `[[models.<kind>.group_models]]`; to assign one to specific private chats (the 9 private-chat-capable LLM roles), use `[[models.<kind>.private_models]]` (precedence: dedicated `group_models`/`private_models` > `/compare` preference & default `pool` > primary model); see [configuration.md §4.4.9.1](configuration.md#4410-per-group-full-parameter-model-overrides-modelskindgroup_models) and [§4.4.9.2](configuration.md#4492-per-private-chat-full-parameter-model-overrides-modelskindprivate_models).
 
 ## Configuration Methods
 

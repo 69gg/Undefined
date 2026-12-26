@@ -639,7 +639,12 @@ class MultimodalAnalyzer:
         await self._save_history()
 
     async def describe_image(
-        self, image_url: str, prompt_extra: str = ""
+        self,
+        image_url: str,
+        prompt_extra: str = "",
+        *,
+        group_id: int | None = None,
+        user_id: int | None = None,
     ) -> dict[str, str]:
         """描述图片内容。
 
@@ -650,7 +655,13 @@ class MultimodalAnalyzer:
         Returns:
             包含描述和 OCR 文字的字典
         """
-        result = await self.analyze(image_url, "image", prompt_extra)
+        result = await self.analyze(
+            image_url,
+            "image",
+            prompt_extra,
+            group_id=group_id,
+            user_id=user_id,
+        )
         if "ocr_text" not in result:
             result["ocr_text"] = ""
         return result

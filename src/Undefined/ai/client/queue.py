@@ -9,6 +9,7 @@ from typing import Any
 from uuid import uuid4
 
 from Undefined.ai.parsing import extract_choices_content
+from Undefined.ai.transports import API_MODE_ANTHROPIC_MESSAGES, get_api_mode
 from Undefined.ai.queue_budget import (
     compute_queued_llm_timeout_seconds,
     resolve_effective_retry_count,
@@ -273,12 +274,23 @@ class ClientQueueMixin(ClientSetupMixin):
             group_id=group_id, user_id=user_id
         )
         messages = await self._summary_service.build_message_merge_messages(summaries)
+        raw_max_tokens = getattr(model_config, "max_tokens", 8192)
+        resolved_max_tokens = (
+            8192
+            if raw_max_tokens is None or isinstance(raw_max_tokens, bool)
+            else int(raw_max_tokens)
+        )
+        if (
+            get_api_mode(model_config) == API_MODE_ANTHROPIC_MESSAGES
+            and resolved_max_tokens <= 0
+        ):
+            resolved_max_tokens = 8192
         result = await self.submit_queued_llm_call(
             model_config=model_config,
             messages=messages,
             tools=None,
             call_type="merge_message_summaries",
-            max_tokens=getattr(model_config, "max_tokens", 8192),
+            max_tokens=resolved_max_tokens,
         )
         return extract_choices_content(result).strip()
 

@@ -64,6 +64,16 @@ class ModelPoolService:
         stripped = text.strip()
         compare_match = _COMPARE_COMMAND_RE.fullmatch(stripped)
         if compare_match:
+            has_private_override = getattr(
+                self._config.chat_model, "has_private_override", None
+            )
+            if callable(has_private_override) and has_private_override(user_id) is True:
+                override_cfg = self._config.chat_model.resolve_for_private(user_id)
+                await resolved_sender.send_private_message(
+                    user_id,
+                    f"当前私聊已绑定专属模型覆写（{override_cfg.model_name}），暂不支持通过 /compare 切换模型池模型",
+                )
+                return True
             await self._run_compare(
                 user_id,
                 (compare_match.group("prompt") or "").strip(),
@@ -75,6 +85,19 @@ class ModelPoolService:
             selector = self._ai.model_selector
             selected = selector.try_resolve_compare(0, user_id, stripped)
             if selected:
+                has_private_override = getattr(
+                    self._config.chat_model, "has_private_override", None
+                )
+                if (
+                    callable(has_private_override)
+                    and has_private_override(user_id) is True
+                ):
+                    override_cfg = self._config.chat_model.resolve_for_private(user_id)
+                    await resolved_sender.send_private_message(
+                        user_id,
+                        f"当前私聊已绑定专属模型覆写（{override_cfg.model_name}），无法通过「选X」切换模型池模型",
+                    )
+                    return True
                 selector.set_preference(0, user_id, "chat", selected)
                 await selector.save_preferences()
                 await resolved_sender.send_private_message(

@@ -546,7 +546,18 @@ Supported fields per `models` entry:
 - `use_proxy` is an independent per-entry switch defaulting to `false`; it does not inherit from the primary model and has no pool-level master switch
 - `queue_interval_seconds<=0` enables event-driven immediate dispatch; `>0` scans at intervals.
 
-### 4.4.10 Per-Group Full-Parameter Model Overrides (`[[models.<kind>.group_models]]`)
+`request_params` inheritance rules:
+- `request_params` in `[[models.<key>.pool.models]]`, `[[models.<kind>.group_models]]`, and `[[models.<kind>.private_models]]` are shallow-merged by top-level keys with the primary model.
+- Same-named keys are overridden by the override/pool entry; nested objects are replaced whole without deep merging.
+
+Activation conditions (all must be satisfied to enable a pool):
+1. `features.pool_enabled=true`
+2. The corresponding pool has `enabled=true`
+3. The pool list is non-empty
+
+<a id="4410-per-group-full-parameter-model-overrides-modelskindgroup_models"></a>
+
+#### 4.4.9.1 Per-Group Full-Parameter Model Overrides (`[[models.<kind>.group_models]]`)
 
 Supported across all 11 chat/generation/judging models: `chat`, `vision`, `security`, `naga`, `agent`, `historian`, `summary`, `reply_judge`, `silent_memory`, `message_polish`, and `grok` (`embedding`, `rerank`, `image_gen`, and `image_edit` remain global).
 
@@ -567,7 +578,7 @@ api_key = "sk-vip"
 max_tokens = 8192
 ```
 
-### 4.4.11 Per-Private-Chat Full-Parameter Model Overrides (`[[models.<kind>.private_models]]`)
+#### 4.4.9.2 Per-Private-Chat Full-Parameter Model Overrides (`[[models.<kind>.private_models]]`)
 
 Configured separately from `group_models` and supported across the **9 LLM models** that have private-chat runtime paths: `chat`, `vision`, `security`, `naga`, `agent`, `historian`, `summary`, `message_polish`, and `grok` (group-only `reply_judge` and `silent_memory`, as well as global `embedding`, `rerank`, `image_gen`, and `image_edit`, do not expose `private_models`).
 
@@ -590,15 +601,6 @@ api_key = "sk-private"
 max_tokens = 16384
 thinking_enabled = true
 ```
-
-`request_params` inheritance rules:
-- `request_params` in `[[models.<key>.pool.models]]` are shallow-merged by top-level keys with the primary model.
-- Same-named keys are overridden by the pool entry; nested objects are replaced whole without deep merging.
-
-Activation conditions (all must be satisfied to enable a pool):
-1. `features.pool_enabled=true`
-2. The corresponding pool has `enabled=true`
-3. The pool list is non-empty
 
 ### 4.4.10 `[models.embedding]` Embedding Model
 

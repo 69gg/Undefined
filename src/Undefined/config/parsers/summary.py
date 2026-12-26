@@ -184,12 +184,27 @@ def _parse_summary_model_config(
             s.get("request_params"),
         ),
     )
+    has_custom_model_override = any(
+        bool(_coerce_str(s.get(key), "").strip())
+        for key in ("api_url", "api_key", "model_name")
+    )
     parsed_group_models = _parse_group_models(
         {"models": {"summary": s}}, "summary", config
     )
-    config.group_models = parsed_group_models or []
+    if parsed_group_models is not None:
+        config.group_models = parsed_group_models
+    elif has_custom_model_override:
+        config.group_models = []
+    else:
+        config.group_models = _clone_group_models(fallback.group_models)
+
     parsed_private_models = _parse_private_models(
         {"models": {"summary": s}}, "summary", config
     )
-    config.private_models = parsed_private_models or []
+    if parsed_private_models is not None:
+        config.private_models = parsed_private_models
+    elif has_custom_model_override:
+        config.private_models = []
+    else:
+        config.private_models = _clone_private_models(fallback.private_models)
     return config, True

@@ -436,6 +436,7 @@ async def naga_messages_send_impl(
                             request_type="group" if binding.group_id > 0 else "private",
                             group_id=binding.group_id if binding.group_id > 0 else None,
                             user_id=binding.qq_id if binding.qq_id > 0 else None,
+                            naga_both_mode=True,
                         )
                     )
                 result = await security.moderate_naga_message(

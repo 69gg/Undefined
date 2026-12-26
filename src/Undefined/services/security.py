@@ -260,8 +260,10 @@ class SecurityService:
         effective_gid = self._resolve_effective_group_id(group_id)
         if effective_gid is not None and hasattr(model_config, "resolve_for_group"):
             has_group_override = getattr(model_config, "has_group_override", None)
-            if not allow_private_fallback_when_group_present or (
-                callable(has_group_override) and has_group_override(effective_gid)
+            if (
+                not allow_private_fallback_when_group_present
+                or not callable(has_group_override)
+                or has_group_override(effective_gid)
             ):
                 return model_config.resolve_for_group(effective_gid)
         effective_uid = self._resolve_effective_private_user_id(
@@ -409,16 +411,29 @@ class SecurityService:
         content: str,
         group_id: int | None = None,
         user_id: int | None = None,
+        allow_private_fallback: bool | None = None,
     ) -> NagaModerationResult:
         """审核 Naga 外发消息。"""
         base_model_config = getattr(
             self.config, "naga_model", self.config.security_model
         )
+        ctx = RequestContext.current()
+        if allow_private_fallback is None:
+            explicit_both = (
+                group_id is not None
+                and int(group_id) > 0
+                and user_id is not None
+                and int(user_id) > 0
+            )
+            ctx_both = bool(ctx is not None and ctx.metadata.get("naga_both_mode"))
+            resolved_allow_fallback = explicit_both or ctx_both
+        else:
+            resolved_allow_fallback = bool(allow_private_fallback)
         source_model_config = self._resolve_model_for_session(
             base_model_config,
             group_id=group_id,
             user_id=user_id,
-            allow_private_fallback_when_group_present=True,
+            allow_private_fallback_when_group_present=resolved_allow_fallback,
         )
         model_config = source_model_config
         if get_api_mode(source_model_config) == API_MODE_RESPONSES:

@@ -1203,7 +1203,17 @@ function createAotEntry(path, entry) {
         normalizedEntry.private_ids = [];
     }
 
-    for (const [key, value] of Object.entries(normalizedEntry)) {
+    const leadingKeys = ["name", "count", "group_ids", "private_ids"];
+    const orderedEntries = [
+        ...leadingKeys
+            .filter((k) => Object.hasOwn(normalizedEntry, k))
+            .map((k) => [k, normalizedEntry[k]]),
+        ...Object.entries(normalizedEntry).filter(
+            ([k]) => !leadingKeys.includes(k),
+        ),
+    ];
+
+    for (const [key, value] of orderedEntries) {
         const field = document.createElement("div");
         field.className = "form-group aot-entry-field";
         field.dataset.fieldKey = key;
@@ -1336,32 +1346,40 @@ function getAotBaseDefaults(path) {
 
 function buildAotTemplate(path, arr) {
     const baseDefaults = getAotBaseDefaults(path);
-    if (arr && arr.length > 0) {
-        const template = buildEmptyStructuredValue(arr[0]);
-        if (AOT_PATHS.has(path)) {
-            for (const [key, value] of Object.entries(baseDefaults)) {
-                if (!Object.hasOwn(template, key)) {
-                    template[key] = Array.isArray(value)
-                        ? []
-                        : isPlainObject(value)
-                          ? {}
-                          : value;
-                }
-            }
-            if (Object.hasOwn(template, "group_ids")) {
-                template.group_ids = [];
-            }
-            if (Object.hasOwn(template, "private_ids")) {
-                template.private_ids = [];
-            }
-            if (
-                path === "models.reply_judge.reviewers" &&
-                Object.hasOwn(template, "count")
-            ) {
-                template.count = "";
+    if (AOT_PATHS.has(path)) {
+        const template = {};
+        for (const [key, value] of Object.entries(baseDefaults)) {
+            if (Array.isArray(value)) {
+                template[key] = [...value];
+            } else if (isPlainObject(value)) {
+                template[key] = JSON.parse(JSON.stringify(value));
+            } else {
+                template[key] = value;
             }
         }
+        if (arr && arr.length > 0 && isPlainObject(arr[0])) {
+            for (const [key, value] of Object.entries(arr[0])) {
+                if (!Object.hasOwn(template, key)) {
+                    template[key] = buildEmptyStructuredValue(value);
+                }
+            }
+        }
+        if (Object.hasOwn(template, "group_ids")) {
+            template.group_ids = [];
+        }
+        if (Object.hasOwn(template, "private_ids")) {
+            template.private_ids = [];
+        }
+        if (
+            path === "models.reply_judge.reviewers" &&
+            Object.hasOwn(template, "count")
+        ) {
+            template.count = "";
+        }
         return template;
+    }
+    if (arr && arr.length > 0) {
+        return buildEmptyStructuredValue(arr[0]);
     }
     return baseDefaults;
 }

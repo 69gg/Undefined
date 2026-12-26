@@ -422,11 +422,16 @@ class MemeIngestMixin:
                     except (TypeError, ValueError):
                         meme_group_id = 0
                 elif meme_chat_type == "private":
-                    raw_uid = job.get("chat_id") or job.get("sender_id") or 0
-                    try:
-                        meme_user_id = max(0, int(str(raw_uid)))
-                    except (TypeError, ValueError):
-                        meme_user_id = 0
+                    for candidate in (job.get("chat_id"), job.get("sender_id")):
+                        if candidate is None:
+                            continue
+                        try:
+                            parsed_uid = int(str(candidate).strip())
+                        except (TypeError, ValueError):
+                            continue
+                        if parsed_uid > 0:
+                            meme_user_id = parsed_uid
+                            break
                 async with AsyncExitStack() as vision_ctx_stack:
                     if meme_group_id > 0:
                         await vision_ctx_stack.enter_async_context(
