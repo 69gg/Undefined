@@ -1,3 +1,13 @@
+## v3.27.1 私聊独立模型覆盖与全链路实时生效模型解析
+
+本版本为具备私聊运行路径的 9 种 LLM 模型新增与 `group_models` 完全独立的按私聊全量模型覆盖 `[[models.<kind>.private_models]]`，同步打通主对话循环、运行环境配置提示词与热重载链路上的实时生效模型解析，并完善 WebUI 表数组编辑与模板同步体验。
+
+- 9 种 LLM 独立按私聊模型覆盖（`[[models.<kind>.private_models]]`）：为 `chat`、`vision`、`security`、`naga`、`agent`、`historian`、`summary`、`message_polish`、`grok` 9 种支持私聊的模型新增独立 `private_models` 表数组（仅群聊触发的 `reply_judge` 与 `silent_memory` 不暴露该配置项）。每项支持 `private_ids`（正整数私聊 ID，严格拒绝空值、布尔、下划线及非整数，同模型重复报错，与 `group_ids` 互不冲突）与全部 22 项 LLM 参数；私聊命中 `private_models` 时始终最高优先级，绕过默认模型池与 `/compare` + 「选X」个人偏好（命中时对 `/compare` / 「选X」给出明确提示），并支持微信逻辑 QQ 号与 WebChat 虚拟用户（`42`）；群聊严格按群号隔离，绝不因 `sender_id` 误命中 `private_models`。同步对齐 `historian` / `summary` 非身份字段覆写时的继承规则、深拷贝 `Config.update_from` 嵌套可变字段，并补齐队列发车间隔与 `*.private_models` / `naga_model.*` 热重载监听。
+- 全链路实时生效模型解析与提示词同步：重构 `ai.ask()` 主对话循环在构建系统提示词前实时解析生效的 `chat` 配置（补齐主循环对 `group_models` / `private_models` 的完整参数生效与 `max_tokens` 透传，并在 Anthropic 模式下兜底非正数继承值），修复 `coordinator/batching.py` 群聊入队走主模型名及私聊残留陈旧 `selected_model_name` 的问题；`build_model_config_info()` 实时按当前会话作用域展示对话/视觉/Agent/安全/搜索 5 类生效模型名与思维链状态；同步打通 `vision`（含私聊表情包入库）、`security`、`naga`（`mode="both"` 遵循群聊优先、未命中再回退私聊；普通群聊上下文不再误回退）、`historian`、`summary`（含 `/bugfix` 群聊透传）、`message_polish`、`grok` 与自动化 `WorkflowRunner` 的实时会话模型解析与客户端缓存刷新。
+- WebUI 表数组编辑、配置同步与文档完善：`src/Undefined/webui/static/js/config-form.js` 新增 9 个 `private_models` 表数组编辑器（与 `group_models` 同构草稿态与 `private_ids` 置顶排序），并修复已有条目时点击新增导致数字/布尔/下拉/`request_params` 类型退化的问题；`src/Undefined/webui/utils/config_sync.py` 同步 `private_models` 模板与字段注释并优先保留用户主模型配置值；`config.toml.example` 为 9 种模型补充 `private_models = []` 及 `[models.naga]` 缺失的 `prompt_cache_enabled`；同步更新双语配置、多模型、WebUI 指南与架构文档（消除 `docs/configuration*.md` 章节号冲突）。
+
+---
+
 ## v3.27.0 功能级黑白名单、评审员整合与全量按群模型覆盖
 
 本版本为 `process_every_message`、回复评审与静默记忆（`[reply_judge]`）以及外发人格润色（`[message_polish]`）补齐与 `[access]` 同构的黑白名单开关，将回复评审员统一收拢至 `[[models.reply_judge.reviewers]]` 并支持按群专属评审团，为全部 11 种 LLM 模型新增全量参数无阉割的按群模型覆盖 `[[models.<kind>.group_models]]`，同时完成 WebUI 表单编辑、模板同步、保存前校验及全量双语文档的配套升级。
