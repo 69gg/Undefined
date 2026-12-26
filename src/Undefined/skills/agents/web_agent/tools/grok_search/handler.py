@@ -72,13 +72,29 @@ async def execute(args: dict[str, Any], context: dict[str, Any]) -> str:
         return "Grok 搜索功能不可用（models.grok 未加载）"
 
     raw_gid = context.get("group_id")
-    if raw_gid is not None and hasattr(grok_model, "resolve_for_group"):
+    gid = 0
+    if raw_gid is not None:
         try:
             gid = int(str(raw_gid).strip())
         except (TypeError, ValueError):
             gid = 0
-        if gid > 0:
+
+    req_type = str(context.get("request_type") or "").strip().lower()
+    if gid > 0 and req_type != "private":
+        if hasattr(grok_model, "resolve_for_group"):
             grok_model = grok_model.resolve_for_group(gid)
+    elif req_type != "group":
+        raw_uid = context.get("user_id")
+        if raw_uid is None:
+            raw_uid = context.get("sender_id")
+        uid = 0
+        if raw_uid is not None:
+            try:
+                uid = int(str(raw_uid).strip())
+            except (TypeError, ValueError):
+                uid = 0
+        if uid > 0 and hasattr(grok_model, "resolve_for_private"):
+            grok_model = grok_model.resolve_for_private(uid)
 
     missing = [
         key

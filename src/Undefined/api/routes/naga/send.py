@@ -415,11 +415,27 @@ async def naga_messages_send_impl(
                 len(content),
             )
             async with AsyncExitStack() as naga_ctx_stack:
-                if mode in {"group", "both"} and binding.group_id > 0:
+                if mode == "group" and binding.group_id > 0:
                     await naga_ctx_stack.enter_async_context(
                         RequestContext(
                             request_type="group",
                             group_id=binding.group_id,
+                        )
+                    )
+                elif mode == "private" and binding.qq_id > 0:
+                    await naga_ctx_stack.enter_async_context(
+                        RequestContext(
+                            request_type="private",
+                            user_id=binding.qq_id,
+                            sender_id=binding.qq_id,
+                        )
+                    )
+                elif mode == "both" and (binding.group_id > 0 or binding.qq_id > 0):
+                    await naga_ctx_stack.enter_async_context(
+                        RequestContext(
+                            request_type="group" if binding.group_id > 0 else "private",
+                            group_id=binding.group_id if binding.group_id > 0 else None,
+                            user_id=binding.qq_id if binding.qq_id > 0 else None,
                         )
                     )
                 result = await security.moderate_naga_message(

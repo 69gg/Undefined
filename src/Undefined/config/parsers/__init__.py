@@ -9,7 +9,12 @@ from .embedding import (
     _parse_rerank_model_config,
 )
 from .grok import _parse_grok_model_config
-from .group_models import _clone_group_models, _parse_group_models
+from .group_models import (
+    _clone_group_models,
+    _clone_private_models,
+    _parse_group_models,
+    _parse_private_models,
+)
 from .helpers import _log_debug_info, _merge_admins, _verify_required_fields
 from .historian import _parse_historian_model_config
 from .image import (
@@ -34,6 +39,7 @@ from .vision import _parse_vision_model_config
 
 __all__ = [
     "_clone_group_models",
+    "_clone_private_models",
     "_log_debug_info",
     "_merge_admins",
     "_parse_agent_model_config",
@@ -49,6 +55,7 @@ __all__ = [
     "_parse_message_polish_model_config",
     "_parse_model_pool",
     "_parse_naga_model_config",
+    "_parse_private_models",
     "_parse_reply_judge_model_config",
     "_parse_reply_judge_reviewers",
     "_parse_reply_judge_secondary_model_config",

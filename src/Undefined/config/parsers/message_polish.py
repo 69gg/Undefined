@@ -7,7 +7,7 @@ from typing import Any
 from Undefined.utils.request_params import merge_request_params
 
 from ..models import AgentModelConfig, ChatModelConfig
-from .group_models import _clone_group_models
+from .group_models import _clone_group_models, _clone_private_models
 from .reply_judge import _clone_model_pool, _parse_agent_fallback_model_config
 
 
@@ -38,6 +38,7 @@ def chat_to_agent_model_config(chat_model: ChatModelConfig) -> AgentModelConfig:
         request_params=merge_request_params(chat_model.request_params),
         pool=_clone_model_pool(chat_model.pool),
         group_models=_clone_group_models(chat_model.group_models),
+        private_models=_clone_private_models(chat_model.private_models),
     )
 
 
@@ -49,4 +50,5 @@ def _parse_message_polish_model_config(
         chat_to_agent_model_config(fallback),
         model_key="message_polish",
         env_prefix="MESSAGE_POLISH_MODEL_",
+        support_private_models=True,
     )

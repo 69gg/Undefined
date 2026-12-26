@@ -695,13 +695,22 @@ const AOT_PATHS = new Set([
     "models.silent_memory.group_models",
     "models.message_polish.group_models",
     "models.grok.group_models",
+    "models.chat.private_models",
+    "models.vision.private_models",
+    "models.security.private_models",
+    "models.naga.private_models",
+    "models.agent.private_models",
+    "models.historian.private_models",
+    "models.summary.private_models",
+    "models.message_polish.private_models",
+    "models.grok.private_models",
 ]);
 
 function getAotFieldComment(aotPath, key) {
     const direct = getComment(`${aotPath}.${key}`);
     if (direct) return direct;
     const match = aotPath.match(
-        /^models\.([^.]+)\.(?:pool\.models|group_models|reviewers)$/,
+        /^models\.([^.]+)\.(?:pool\.models|group_models|private_models|reviewers)$/,
     );
     if (match) {
         return getComment(`models.${match[1]}.${key}`);
@@ -1153,6 +1162,7 @@ function createAotScalarInput(key, value, fieldPath = "") {
     if (isArray) {
         input.dataset.arrayType =
             key === "group_ids" ||
+            key === "private_ids" ||
             value.every((item) => typeof item === "number")
                 ? "number"
                 : "string";
@@ -1186,6 +1196,12 @@ function createAotEntry(path, entry) {
     ) {
         normalizedEntry.group_ids = [];
     }
+    if (
+        path.endsWith(".private_models") &&
+        !Object.hasOwn(normalizedEntry, "private_ids")
+    ) {
+        normalizedEntry.private_ids = [];
+    }
 
     for (const [key, value] of Object.entries(normalizedEntry)) {
         const field = document.createElement("div");
@@ -1207,7 +1223,7 @@ function createAotEntry(path, entry) {
             field.appendChild(hint);
         }
 
-        if (key === "group_ids") {
+        if (key === "group_ids" || key === "private_ids") {
             field.dataset.fieldEditor = "scalar";
             field.appendChild(
                 createAotScalarInput(
@@ -1271,7 +1287,7 @@ const MODEL_POOL_ENTRY_DEFAULTS = {
 
 function getParentModelDefaults(path) {
     const match = path.match(
-        /^models\.([^.]+)\.(?:pool\.models|group_models|reviewers)$/,
+        /^models\.([^.]+)\.(?:pool\.models|group_models|private_models|reviewers)$/,
     );
     const parent = match ? state?.config?.models?.[match[1]] : null;
     const merged = {
@@ -1309,6 +1325,12 @@ function getAotBaseDefaults(path) {
             ...modelDefaults,
         };
     }
+    if (path.endsWith(".private_models")) {
+        return {
+            private_ids: [],
+            ...modelDefaults,
+        };
+    }
     return modelDefaults;
 }
 
@@ -1328,6 +1350,9 @@ function buildAotTemplate(path, arr) {
             }
             if (Object.hasOwn(template, "group_ids")) {
                 template.group_ids = [];
+            }
+            if (Object.hasOwn(template, "private_ids")) {
+                template.private_ids = [];
             }
             if (
                 path === "models.reply_judge.reviewers" &&
@@ -1372,20 +1397,26 @@ function createAotWidget(path, arr) {
     addBtn.onclick = () => {
         const entryEl = createAotEntry(path, buildAotTemplate(path, arr));
         entriesDiv.appendChild(entryEl);
-        if (path.endsWith(".group_models")) {
+        if (
+            path.endsWith(".group_models") ||
+            path.endsWith(".private_models")
+        ) {
+            const idKey = path.endsWith(".private_models")
+                ? "private_ids"
+                : "group_ids";
             entryEl.dataset.draft = "true";
-            const gidInput = entryEl.querySelector(
-                '[data-field-key="group_ids"] .aot-field-input',
+            const idInput = entryEl.querySelector(
+                `[data-field-key="${idKey}"] .aot-field-input`,
             );
-            if (gidInput) {
-                const origOnInput = gidInput.oninput;
-                gidInput.oninput = (ev) => {
-                    if (String(gidInput.value || "").trim()) {
+            if (idInput) {
+                const origOnInput = idInput.oninput;
+                idInput.oninput = (ev) => {
+                    if (String(idInput.value || "").trim()) {
                         delete entryEl.dataset.draft;
                     }
                     if (origOnInput) origOnInput(ev);
                 };
-                if (typeof gidInput.focus === "function") gidInput.focus();
+                if (typeof idInput.focus === "function") idInput.focus();
             }
             return;
         }
@@ -1475,6 +1506,14 @@ async function autoSave() {
                 aotPath.endsWith(".group_models") &&
                 entry.dataset.draft === "true" &&
                 (!Array.isArray(obj.group_ids) || obj.group_ids.length === 0)
+            ) {
+                return;
+            }
+            if (
+                aotPath.endsWith(".private_models") &&
+                entry.dataset.draft === "true" &&
+                (!Array.isArray(obj.private_ids) ||
+                    obj.private_ids.length === 0)
             ) {
                 return;
             }

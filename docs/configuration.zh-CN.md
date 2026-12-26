@@ -567,6 +567,30 @@ api_key = "sk-vip"
 max_tokens = 8192
 ```
 
+### 4.4.11 按私聊指定全量模型配置（`[[models.<kind>.private_models]]`）
+
+与 `group_models` 完全分开配置，支持具备私聊运行路径的 **9 种 LLM 模型**：`chat`、`vision`、`security`、`naga`、`agent`、`historian`、`summary`、`message_polish`、`grok`（仅群聊触发的 `reply_judge`、`silent_memory` 以及全局模型 `embedding` / `rerank` / `image_gen` / `image_edit` 不提供 `private_models`）。
+
+- **全量参数无阉割**：每条 `[[models.<kind>.private_models]]` 使用 `private_ids = [QQ号, ...]` 以及全部 22 项 LLM 参数；未填写字段逐项继承对应主模型。
+- **优先级与隔离**：
+  - 私聊命中 `private_models` 时始终为**最高优先级**（优先于默认模型池轮换及用户 `/compare` + 「选X」个人偏好）；
+  - 群聊消息严格按群号匹配 `group_models`，绝不会因发送者 `sender_id` 误命中 `private_models`；同一数字 ID 可同时出现在 `group_ids` 与 `private_ids` 中，互不冲突；
+  - 微信私聊按已绑定的逻辑 QQ 号匹配；WebChat（内置私聊虚拟 `user_id = 42`）若显式配置 `private_ids = [42]` 同样生效；
+  - `models.naga` 在双通道外发（`mode = "both"`）审核时按 `group_models(group_id)` → `private_models(qq_id)` → 默认 `[models.naga]` 顺序解析；
+  - 同一模型内若同一私聊 ID 重复出现在多条 `private_models` 中，或缺少有效正整数/包含非法 `private_ids`（含布尔值与非整数），配置加载、热更新与 WebUI 保存会直接报错拒绝；
+  - 主对话系统提示词中的 `【当前运行环境配置】`（含当前对话/视觉/Agent/安全/搜索模型名与思维链状态）会实时反映当前会话实际生效的模型配置。
+- **示例**：
+
+```toml
+[[models.chat.private_models]]
+private_ids = [10001, 10002]
+model_name = "gpt-5"
+api_url = "https://api.example.com/v1"
+api_key = "sk-private"
+max_tokens = 16384
+thinking_enabled = true
+```
+
 `request_params` 继承规则：
 - `[[models.<key>.pool.models]]` 的 `request_params` 会与主模型按顶层键浅合并。
 - 同名键由池条目覆盖；嵌套对象按整键替换，不做深合并。
@@ -1620,7 +1644,7 @@ Management 的 WebUI 配置按 [§4.23](#423-webui) 的时机生效：密码和�
 - 模型发车间隔 / 模型名 / 模型池变更（队列间隔刷新）
 - `models.grok.model_name` / `models.grok.queue_interval_seconds`（队列间隔刷新）
 - `models.summary` / `models.historian` / `models.grok` 的非队列字段会刷新 AI 运行时配置，但不会重建聊天、视觉或 Agent 模型客户端；其中 `models.summary` 热更新会重建摘要服务，`/summary`/`/sum`、SummaryService（如 `/bugfix`）会立即使用专用 summary 模型配置；主 AI 调用的 `summary_agent` 始终走 `models.agent`（及 agent 模型池）。
-- `[reply_judge]` / `[message_polish]`（含各自 `mode` 与黑白名单字段）、`core.process_every_message_mode` / `process_every_message_allowed_group_ids` / `process_every_message_blocked_group_ids`、11 种模型的 `group_models`、以及可选模型覆盖段（`models.reply_judge`、`models.reply_judge.reviewers`、`models.silent_memory`、`models.message_polish`）均支持热更新，无需重启；其中 `queue_interval_seconds`、`model_name` 或 `group_models` 变更同时会刷新队列间隔。
+- `[reply_judge]` / `[message_polish]`（含各自 `mode` 与黑白名单字段）、`core.process_every_message_mode` / `process_every_message_allowed_group_ids` / `process_every_message_blocked_group_ids`、11 种模型的 `group_models`、9 种支持私聊模型的 `private_models`、以及可选模型覆盖段（`models.reply_judge`、`models.reply_judge.reviewers`、`models.silent_memory`、`models.message_polish`、`models.naga`）均支持热更新，无需重启；其中 `queue_interval_seconds`、`model_name`、`group_models` 或 `private_models` 变更同时会刷新队列间隔。
 
 #### 消息总结模型路由（易混淆）
 

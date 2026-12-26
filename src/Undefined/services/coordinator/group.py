@@ -876,7 +876,9 @@ class GroupReplyMixin:
     ) -> None:
         """当检测到注入攻击时，生成并发送特定的防御性回复"""
         reply = await self.security.generate_injection_response(
-            text, group_id=(None if is_private else tid)
+            text,
+            group_id=(None if is_private else tid),
+            user_id=(tid if is_private else None),
         )
         if not reply.strip():
             return

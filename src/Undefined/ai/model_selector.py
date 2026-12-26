@@ -51,6 +51,21 @@ class ModelSelector:
             return int(ctx.group_id)
         return 0
 
+    @staticmethod
+    def _effective_private_user_id(effective_group_id: int, user_id: int) -> int:
+        if effective_group_id > 0:
+            return 0
+        ctx = RequestContext.current()
+        if ctx is not None and str(ctx.request_type or "").strip().lower() == "group":
+            return 0
+        if user_id and int(user_id) > 0:
+            return int(user_id)
+        if ctx is not None and str(ctx.request_type or "").strip().lower() == "private":
+            raw_uid = ctx.user_id if ctx.user_id is not None else ctx.sender_id
+            if raw_uid is not None and int(raw_uid) > 0:
+                return int(raw_uid)
+        return 0
+
     def select_chat_config(
         self,
         primary: ChatModelConfig,
@@ -58,10 +73,15 @@ class ModelSelector:
         user_id: int = 0,
         global_enabled: bool = True,
     ) -> ChatModelConfig:
-        """选择 chat 模型配置（群专属覆写优先于默认模型池）。"""
+        """选择 chat 模型配置（群聊/私聊专属覆写优先于默认模型池与用户偏好）。"""
         effective_gid = self._effective_group_id(group_id)
-        if effective_gid > 0 and primary.has_group_override(effective_gid):
-            return primary.resolve_for_group(effective_gid)
+        if effective_gid > 0:
+            if primary.has_group_override(effective_gid):
+                return primary.resolve_for_group(effective_gid)
+        else:
+            effective_uid = self._effective_private_user_id(effective_gid, user_id)
+            if effective_uid > 0 and primary.has_private_override(effective_uid):
+                return primary.resolve_for_private(effective_uid)
 
         if (
             not global_enabled
@@ -94,10 +114,15 @@ class ModelSelector:
         user_id: int = 0,
         global_enabled: bool = True,
     ) -> AgentModelConfig:
-        """选择 agent 模型配置（群专属覆写优先于默认模型池）。"""
+        """选择 agent 模型配置（群聊/私聊专属覆写优先于默认模型池与用户偏好）。"""
         effective_gid = self._effective_group_id(group_id)
-        if effective_gid > 0 and primary.has_group_override(effective_gid):
-            return primary.resolve_for_group(effective_gid)
+        if effective_gid > 0:
+            if primary.has_group_override(effective_gid):
+                return primary.resolve_for_group(effective_gid)
+        else:
+            effective_uid = self._effective_private_user_id(effective_gid, user_id)
+            if effective_uid > 0 and primary.has_private_override(effective_uid):
+                return primary.resolve_for_private(effective_uid)
 
         if (
             not global_enabled

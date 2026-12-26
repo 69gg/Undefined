@@ -263,19 +263,26 @@ class BatchingMixin:
             sender_id,
             len(items),
         )
+        chat_model = self.config.chat_model
+        effective_group_chat = (
+            chat_model.resolve_for_group(group_id)
+            if hasattr(chat_model, "resolve_for_group")
+            else chat_model
+        )
+        group_model_name = effective_group_chat.model_name
         if sender_id == self.config.superadmin_qq:
             logger.info("[AI] 投递至群聊超级管理员队列 (batched=%s)", len(items))
             await self.queue_manager.add_group_superadmin_request(
-                request_data, model_name=self.config.chat_model.model_name
+                request_data, model_name=group_model_name
             )
         elif any_at_bot:
             trigger = "拍一拍" if any_poke else "@机器人"
             logger.info("[AI] 触发原因: %s (batched=%s)", trigger, len(items))
             await self.queue_manager.add_group_mention_request(
-                request_data, model_name=self.config.chat_model.model_name
+                request_data, model_name=group_model_name
             )
         else:
             logger.info("[AI] 投递至普通请求队列 (batched=%s)", len(items))
             await self.queue_manager.add_group_normal_request(
-                request_data, model_name=self.config.chat_model.model_name
+                request_data, model_name=group_model_name
             )

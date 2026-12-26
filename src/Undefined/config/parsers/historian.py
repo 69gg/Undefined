@@ -32,7 +32,12 @@ from ..resolvers import (
     _resolve_thinking_param_enabled,
 )
 
-from .group_models import _clone_group_models, _parse_group_models
+from .group_models import (
+    _clone_group_models,
+    _clone_private_models,
+    _parse_group_models,
+    _parse_private_models,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,11 +57,13 @@ def _parse_historian_model_config(
             return replace(
                 fallback,
                 group_models=_clone_group_models(fallback.group_models),
+                private_models=_clone_private_models(fallback.private_models),
             )
         return replace(
             fallback,
             thinking_param_enabled=thinking_param_enabled,
             group_models=_clone_group_models(fallback.group_models),
+            private_models=_clone_private_models(fallback.private_models),
         )
     queue_interval_seconds = _coerce_float(
         h.get("queue_interval_seconds"), fallback.queue_interval_seconds
@@ -175,4 +182,8 @@ def _parse_historian_model_config(
         {"models": {"historian": h}}, "historian", config
     )
     config.group_models = parsed_group_models or []
+    parsed_private_models = _parse_private_models(
+        {"models": {"historian": h}}, "historian", config
+    )
+    config.private_models = parsed_private_models or []
     return config

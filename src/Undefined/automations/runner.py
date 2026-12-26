@@ -251,6 +251,7 @@ class WorkflowRunner:
         get_openai_tools: Callable[[], list[dict[str, Any]]],
         agent_config: Any,
         tool_context: dict[str, Any],
+        agent_config_resolver: Callable[[], Any] | None = None,
         node_timeout_seconds: float = DEFAULT_NODE_TIMEOUT_SECONDS,
         workflow_timeout_seconds: float = DEFAULT_WORKFLOW_TIMEOUT_SECONDS,
         blank_llm_max_iterations: int = DEFAULT_BLANK_LLM_MAX_ITERATIONS,
@@ -262,12 +263,20 @@ class WorkflowRunner:
         self.send_message = send_message
         self.get_openai_tools = get_openai_tools
         self.agent_config = agent_config
+        self._agent_config_resolver = agent_config_resolver
         self.tool_context = tool_context
         self.node_timeout_seconds = node_timeout_seconds
         self.workflow_timeout_seconds = workflow_timeout_seconds
         self.blank_llm_max_iterations = blank_llm_max_iterations
         self.loop_max_iterations = max(1, int(loop_max_iterations))
         self._continue_on_tool_error = False
+
+    def _resolve_agent_config(self) -> Any:
+        if callable(self._agent_config_resolver):
+            resolved = self._agent_config_resolver()
+            if resolved is not None:
+                return resolved
+        return self.agent_config
 
     def _task_id(self) -> str:
         return str(self.tool_context.get("scheduled_task_id") or "")
@@ -819,13 +828,14 @@ class WorkflowRunner:
         last_content = ""
         transport_state: dict[str, Any] | None = None
         for _iteration in range(max_iterations):
+            active_agent_config = self._resolve_agent_config()
             result = await self.submit_llm(
-                model_config=self.agent_config,
+                model_config=active_agent_config,
                 messages=messages,
                 tools=selected or None,
                 tool_choice="auto" if selected else None,
                 call_type="automation:blank",
-                max_tokens=getattr(self.agent_config, "max_tokens", None),
+                max_tokens=getattr(active_agent_config, "max_tokens", None),
                 transport_state=transport_state,
             )
             tool_name_map = (
@@ -989,13 +999,14 @@ class WorkflowRunner:
             )
         prompt = render_template(str(node.get("input") or ""), variables)
         messages = [{"role": "user", "content": prompt}]
+        active_agent_config = self._resolve_agent_config()
         result = await self.submit_llm(
-            model_config=self.agent_config,
+            model_config=active_agent_config,
             messages=messages,
             tools=tools,
             tool_choice="required",
             call_type="automation:branch",
-            max_tokens=getattr(self.agent_config, "max_tokens", None),
+            max_tokens=getattr(active_agent_config, "max_tokens", None),
         )
         choice = (result.get("choices") or [{}])[0]
         message = choice.get("message") if isinstance(choice, dict) else {}

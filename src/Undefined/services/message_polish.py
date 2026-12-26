@@ -542,6 +542,13 @@ class MessagePolishService:
                 and hasattr(model_config, "resolve_for_group")
             ):
                 model_config = model_config.resolve_for_group(target_gid)
+            elif (
+                is_private_target
+                and target_uid is not None
+                and target_uid > 0
+                and hasattr(model_config, "resolve_for_private")
+            ):
+                model_config = model_config.resolve_for_private(target_uid)
             model_config = resolve_standalone_model_config(
                 model_config,
                 global_pool_enabled=bool(

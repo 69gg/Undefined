@@ -350,9 +350,23 @@ class HistorianWorker:
         entity_type: str = "",
         entity_id: str = "",
     ) -> Any:
-        base_model = self._model_config or self._ai_client.agent_config
-        if base_model is None or not hasattr(base_model, "resolve_for_group"):
-            return base_model
+        base_model = None
+        runtime_getter = getattr(self._ai_client, "_get_runtime_config", None)
+        if callable(runtime_getter):
+            try:
+                runtime_cfg = runtime_getter()
+                live_model = getattr(runtime_cfg, "historian_model", None)
+                if live_model is not None:
+                    base_model = live_model
+            except Exception:
+                base_model = None
+        if base_model is None:
+            base_model = self._model_config or getattr(
+                self._ai_client, "agent_config", None
+            )
+        if base_model is None:
+            return None
+
         raw_gid = job.get("group_id")
         if (raw_gid is None or str(raw_gid).strip() == "") and entity_type == "group":
             raw_gid = entity_id
@@ -361,7 +375,22 @@ class HistorianWorker:
         except (TypeError, ValueError):
             gid = 0
         if gid > 0:
-            return base_model.resolve_for_group(gid)
+            if hasattr(base_model, "resolve_for_group"):
+                return base_model.resolve_for_group(gid)
+            return base_model
+
+        # 仅在无有效 group_id（纯私聊任务）时匹配 private_models，避免群成员误命中私聊覆写
+        raw_uid = job.get("user_id")
+        if raw_uid is None or str(raw_uid).strip() == "":
+            raw_uid = job.get("sender_id")
+        if (raw_uid is None or str(raw_uid).strip() == "") and entity_type == "user":
+            raw_uid = entity_id
+        try:
+            uid = int(str(raw_uid).strip()) if raw_uid is not None else 0
+        except (TypeError, ValueError):
+            uid = 0
+        if uid > 0 and hasattr(base_model, "resolve_for_private"):
+            return base_model.resolve_for_private(uid)
         return base_model
 
     async def _rewrite(

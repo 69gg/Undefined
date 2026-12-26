@@ -159,6 +159,8 @@ class PromptBuilder:
         if isinstance(extra_context, dict):
             if request_type is None and extra_context.get("request_type") is not None:
                 request_type = str(extra_context.get("request_type") or "") or None
+            elif request_type is None and bool(extra_context.get("is_private_chat")):
+                request_type = "private"
             if group_id is None and extra_context.get("group_id") is not None:
                 try:
                     group_id = int(extra_context["group_id"])
@@ -277,6 +279,7 @@ class PromptBuilder:
         recent_messages_snapshot: list[dict[str, Any]] | None = None,
         extra_context: dict[str, Any] | None = None,
         deferred_tool_names: Sequence[str] | None = None,
+        effective_chat_config: Any | None = None,
     ) -> list[dict[str, Any]]:
         """构建发送给 AI 的消息列表
 
@@ -361,7 +364,19 @@ class PromptBuilder:
         if self._runtime_config_getter is not None:
             try:
                 runtime_config = self._runtime_config_getter()
-                config_info = build_model_config_info(runtime_config)
+                scope_req_type, scope_gid, scope_uid = self._resolve_session_scope(
+                    extra_context
+                )
+                resolved_chat_model = effective_chat_config
+                if resolved_chat_model is None and isinstance(extra_context, dict):
+                    resolved_chat_model = extra_context.get("_effective_chat_config")
+                config_info = build_model_config_info(
+                    runtime_config,
+                    effective_chat_model=resolved_chat_model,
+                    request_type=scope_req_type,
+                    group_id=scope_gid,
+                    user_id=scope_uid,
+                )
                 if config_info:
                     messages.append(
                         {

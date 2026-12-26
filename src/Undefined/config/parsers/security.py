@@ -34,7 +34,12 @@ from ..resolvers import (
     _resolve_thinking_param_enabled,
 )
 
-from .group_models import _clone_group_models, _parse_group_models
+from .group_models import (
+    _clone_group_models,
+    _clone_private_models,
+    _parse_group_models,
+    _parse_private_models,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -181,6 +186,8 @@ def _parse_security_model_config(
         )
         parsed_group_models = _parse_group_models(data, "security", config)
         config.group_models = parsed_group_models or []
+        parsed_private_models = _parse_private_models(data, "security", config)
+        config.private_models = parsed_private_models or []
         return config
 
     logger.warning("未配置安全模型，将使用对话模型作为后备")
@@ -213,5 +220,11 @@ def _parse_security_model_config(
         parsed_group_models
         if parsed_group_models is not None
         else _clone_group_models(chat_model.group_models)
+    )
+    parsed_private_models = _parse_private_models(data, "security", config)
+    config.private_models = (
+        parsed_private_models
+        if parsed_private_models is not None
+        else _clone_private_models(chat_model.private_models)
     )
     return config

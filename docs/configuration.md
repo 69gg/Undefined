@@ -567,6 +567,30 @@ api_key = "sk-vip"
 max_tokens = 8192
 ```
 
+### 4.4.11 Per-Private-Chat Full-Parameter Model Overrides (`[[models.<kind>.private_models]]`)
+
+Configured separately from `group_models` and supported across the **9 LLM models** that have private-chat runtime paths: `chat`, `vision`, `security`, `naga`, `agent`, `historian`, `summary`, `message_polish`, and `grok` (group-only `reply_judge` and `silent_memory`, as well as global `embedding`, `rerank`, `image_gen`, and `image_edit`, do not expose `private_models`).
+
+- **Full parameter set**: Each `[[models.<kind>.private_models]]` entry sets `private_ids = [...]` plus all 22 LLM parameters; unset fields inherit from the primary model.
+- **Priority and isolation**:
+  - When a private chat matches `private_models`, the override always takes **highest precedence** (bypassing default pool rotation and `/compare` + `选X` personal preferences);
+  - Group chats strictly match `group_models` by `group_id` and never fall back to `private_models` via `sender_id`; the same numeric ID may appear in both `group_ids` and `private_ids` without conflict;
+  - WeChat private chats match by their bound logical QQ ID; WebChat (virtual `user_id = 42`) also matches when `private_ids = [42]` is explicitly configured;
+  - For dual-channel Naga moderation (`mode = "both"`), resolution follows `group_models(group_id)` → `private_models(qq_id)` → default `[models.naga]`;
+  - Duplicate `private_id`s across entries of the same model, or missing/non-positive/invalid `private_ids` (including booleans and non-integers), are rejected immediately on load, hot reload, and WebUI saves;
+  - The injected `【当前运行环境配置】` prompt block (chat, vision, agent, security, and search model names plus thinking/reasoning status) reflects the active session's resolved effective model configs in real time.
+- **Example**:
+
+```toml
+[[models.chat.private_models]]
+private_ids = [10001, 10002]
+model_name = "gpt-5"
+api_url = "https://api.example.com/v1"
+api_key = "sk-private"
+max_tokens = 16384
+thinking_enabled = true
+```
+
 `request_params` inheritance rules:
 - `request_params` in `[[models.<key>.pool.models]]` are shallow-merged by top-level keys with the primary model.
 - Same-named keys are overridden by the pool entry; nested objects are replaced whole without deep merging.
@@ -1620,7 +1644,7 @@ Management's WebUI settings take effect per [§4.23](#423-webui): password and u
 - Model dispatch intervals / model names / model pool changes (refreshes queue intervals)
 - `models.grok.model_name` / `models.grok.queue_interval_seconds` (refreshes queue interval)
 - Non-queue fields of `models.summary` / `models.historian` / `models.grok` refresh AI runtime config without reconstructing chat, vision, or agent model clients; hot reloading `models.summary` rebuilds the summary service so `/summary`/`/sum` and `SummaryService` (e.g., `/bugfix`) immediately use the dedicated summary model config, while `summary_agent` invoked by main AI always uses `models.agent` (and the agent pool).
-- `[reply_judge]` / `[message_polish]` (including their `mode` and allowlist/blacklist fields), `core.process_every_message_mode` / `process_every_message_allowed_group_ids` / `process_every_message_blocked_group_ids`, `group_models` across all 11 LLM models, and the model override sections (`models.reply_judge`, `models.reply_judge.reviewers`, `models.silent_memory`, `models.message_polish`) hot-apply without restarting; changes to `queue_interval_seconds`, `model_name`, or `group_models` also refresh queue intervals.
+- `[reply_judge]` / `[message_polish]` (including their `mode` and allowlist/blacklist fields), `core.process_every_message_mode` / `process_every_message_allowed_group_ids` / `process_every_message_blocked_group_ids`, `group_models` across all 11 LLM models, `private_models` across the 9 private-chat-capable LLM models, and the model override sections (`models.reply_judge`, `models.reply_judge.reviewers`, `models.silent_memory`, `models.message_polish`, `models.naga`) hot-apply without restarting; changes to `queue_interval_seconds`, `model_name`, `group_models`, or `private_models` also refresh queue intervals.
 
 #### Message Summary Model Routing (Commonly Confused)
 

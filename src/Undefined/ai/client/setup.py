@@ -122,14 +122,27 @@ def _resolve_summary_model_config(
     fallback: AgentModelConfig,
     *,
     group_id: int | None = None,
+    user_id: int | None = None,
 ) -> AgentModelConfig:
+    ctx = RequestContext.current()
     effective_gid: int | None = None
     if group_id is not None and int(group_id) > 0:
         effective_gid = int(group_id)
-    else:
-        ctx = RequestContext.current()
-        if ctx is not None and ctx.group_id is not None and int(ctx.group_id) > 0:
-            effective_gid = int(ctx.group_id)
+    elif ctx is not None and ctx.group_id is not None and int(ctx.group_id) > 0:
+        effective_gid = int(ctx.group_id)
+
+    effective_uid: int | None = None
+    if effective_gid is None and not (
+        ctx is not None and str(ctx.request_type or "").strip().lower() == "group"
+    ):
+        if user_id is not None and int(user_id) > 0:
+            effective_uid = int(user_id)
+        elif (
+            ctx is not None and str(ctx.request_type or "").strip().lower() == "private"
+        ):
+            raw_uid = ctx.user_id if ctx.user_id is not None else ctx.sender_id
+            if raw_uid is not None and int(raw_uid) > 0:
+                effective_uid = int(raw_uid)
 
     chosen = fallback
     if runtime_config is not None and getattr(
@@ -140,6 +153,8 @@ def _resolve_summary_model_config(
             chosen = summary_model
     if effective_gid is not None and hasattr(chosen, "resolve_for_group"):
         return chosen.resolve_for_group(effective_gid)
+    if effective_uid is not None and hasattr(chosen, "resolve_for_private"):
+        return chosen.resolve_for_private(effective_uid)
     return chosen
 
 
@@ -648,10 +663,16 @@ class ClientSetupMixin:
         )
 
     def _resolve_summary_model_for_requests(
-        self, *, group_id: int | None = None
+        self,
+        *,
+        group_id: int | None = None,
+        user_id: int | None = None,
     ) -> AgentModelConfig:
         return _resolve_summary_model_config(
-            self.runtime_config, self.agent_config, group_id=group_id
+            self.runtime_config,
+            self.agent_config,
+            group_id=group_id,
+            user_id=user_id,
         )
 
     def apply_attachment_config(self, runtime_config: Config) -> None:
@@ -696,6 +717,44 @@ class ClientSetupMixin:
                         self.chat_config,
                     )
         return self.chat_config
+
+    def _resolve_effective_chat_config(
+        self,
+        *,
+        pre_context: dict[str, Any],
+        group_id: int | None,
+        user_id: int | None,
+        request_type: str | None,
+    ) -> ChatModelConfig:
+        """按当前会话作用域解析主对话生效的 chat 模型配置。
+
+        优先级：
+        1. 群聊命中 ``chat.group_models`` -> 全量群覆写配置；
+        2. 私聊命中 ``chat.private_models`` -> 全量私聊覆写配置（绕过模型池与偏好）；
+        3. 显式 ``selected_model_name`` -> 主模型或模型池条目；
+        4. 默认主 ``chat_config``。
+        """
+        primary = self.chat_config
+        norm_req_type = str(request_type or "").strip().lower()
+        is_private_session = (
+            norm_req_type == "private" or bool(pre_context.get("is_private_chat"))
+        ) and not (group_id is not None and group_id > 0)
+
+        if group_id is not None and group_id > 0 and norm_req_type != "private":
+            if hasattr(primary, "has_group_override") and primary.has_group_override(
+                group_id
+            ):
+                return primary.resolve_for_group(group_id)
+        elif is_private_session and user_id is not None and user_id > 0:
+            if hasattr(
+                primary, "has_private_override"
+            ) and primary.has_private_override(user_id):
+                return primary.resolve_for_private(user_id)
+
+        selected_model_name = pre_context.get("selected_model_name")
+        if selected_model_name:
+            return self._find_chat_config_by_name(str(selected_model_name))
+        return primary
 
     def _get_prefetch_tool_names(self) -> list[str]:
         runtime_config = self._get_runtime_config()
@@ -1033,17 +1092,51 @@ class ClientSetupMixin:
         result: str = await service.polish(message, channel=channel, context=context)
         return result
 
-    async def summarize_chat(self, messages: str, context: str = "") -> str:
-        return await self._summary_service.summarize_chat(messages, context)
+    async def summarize_chat(
+        self,
+        messages: str,
+        context: str = "",
+        *,
+        group_id: int | None = None,
+        user_id: int | None = None,
+    ) -> str:
+        model_config = self._resolve_summary_model_for_requests(
+            group_id=group_id, user_id=user_id
+        )
+        return await self._summary_service.summarize_chat(
+            messages, context, model_config=model_config
+        )
 
-    async def merge_summaries(self, summaries: list[str]) -> str:
-        return await self._summary_service.merge_summaries(summaries)
+    async def merge_summaries(
+        self,
+        summaries: list[str],
+        *,
+        group_id: int | None = None,
+        user_id: int | None = None,
+    ) -> str:
+        model_config = self._resolve_summary_model_for_requests(
+            group_id=group_id, user_id=user_id
+        )
+        return await self._summary_service.merge_summaries(
+            summaries, model_config=model_config
+        )
 
     def split_messages_by_tokens(self, messages: str, max_tokens: int) -> list[str]:
         return self._summary_service.split_messages_by_tokens(messages, max_tokens)
 
-    async def generate_title(self, summary: str) -> str:
-        return await self._summary_service.generate_title(summary)
+    async def generate_title(
+        self,
+        summary: str,
+        *,
+        group_id: int | None = None,
+        user_id: int | None = None,
+    ) -> str:
+        model_config = self._resolve_summary_model_for_requests(
+            group_id=group_id, user_id=user_id
+        )
+        return await self._summary_service.generate_title(
+            summary, model_config=model_config
+        )
 
     def _extract_message_excerpt(self, question: str) -> str:
         matched = _CONTENT_TAG_PATTERN.search(question)

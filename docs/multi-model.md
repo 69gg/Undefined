@@ -9,7 +9,7 @@
 - **Chat Model Pool (Private Chat)**: Automatically switches via round-robin/random, or lets users pick a specific model in private chat using `选X`
 - **Agent Model Pool**: Automatically assigns models by strategy (round-robin/random) without user intervention
 
-> Manual Chat model switching and private-chat pool rotation are supported only in private chat. To assign a dedicated full-parameter model to specific groups (across all 11 LLM roles), use `[[models.<kind>.group_models]]` instead (precedence: per-group `group_models` > default `pool` > primary model); see [configuration.md §4.4.10](configuration.md#4410-per-group-full-parameter-model-overrides-modelskindgroup_models).
+> Manual Chat model switching and private-chat pool rotation are supported only in private chat. To assign a dedicated full-parameter model to specific groups (all 11 LLM roles), use `[[models.<kind>.group_models]]`; to assign one to specific private chats (the 9 private-chat-capable LLM roles), use `[[models.<kind>.private_models]]` (precedence: dedicated `group_models`/`private_models` > `/compare` preference & default `pool` > primary model); see [configuration.md §4.4.10–4.4.11](configuration.md#4410-per-group-full-parameter-model-overrides-modelskindgroup_models).
 
 ## Configuration Methods
 
@@ -136,7 +136,7 @@ features.pool_enabled        ← Global master switch (when false, completely in
 - Different models use separate queues and do not interfere with one another
 - Token usage is tracked across all models
 - The `选X` selection state expires after 5 minutes
-- Group chats do not participate in private-chat pool rotation or `选X`; use `[[models.<kind>.group_models]]` to configure dedicated per-group models (groups not listed fall back to the primary model / default pool)
+- Group chats do not participate in private-chat pool rotation or `选X`; use `[[models.<kind>.group_models]]` and `[[models.<kind>.private_models]]` separately to configure dedicated per-group and per-private-chat models (a matching `private_models` entry always overrides `/compare` preferences and the default pool; non-matching chats fall back to standard behavior)
 - Both the primary model and pool models share the main Chat response parsing chain; for tolerance rules when SDKs, CoT, or providers place tool calls inside ordinary `content`, see [Model API & Compatibility Layer](model-compatibility.md).
 
 ## Code Structure

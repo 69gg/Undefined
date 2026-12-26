@@ -50,26 +50,86 @@ def select_system_prompt_path(
     return default_path
 
 
-def build_model_config_info(runtime_config: Any) -> str:
+def _resolve_session_model_for_info(
+    model_config: Any,
+    *,
+    request_type: str | None,
+    group_id: int | None,
+    user_id: int | None,
+) -> tuple[Any, bool]:
+    """按当前会话作用域解析展示用的生效模型配置及是否命中专属覆写。"""
+    if model_config is None:
+        return None, False
+    norm_req_type = str(request_type or "").strip().lower()
+    if group_id is not None and group_id > 0 and norm_req_type != "private":
+        has_override = getattr(model_config, "has_group_override", None)
+        resolve_fn = getattr(model_config, "resolve_for_group", None)
+        if callable(resolve_fn):
+            hit = bool(callable(has_override) and has_override(group_id))
+            return resolve_fn(group_id), hit
+        return model_config, False
+    if (
+        norm_req_type != "group"
+        and (norm_req_type == "private" or not (group_id is not None and group_id > 0))
+        and (user_id is not None and user_id > 0)
+    ):
+        has_override = getattr(model_config, "has_private_override", None)
+        resolve_fn = getattr(model_config, "resolve_for_private", None)
+        if callable(resolve_fn):
+            hit = bool(callable(has_override) and has_override(user_id))
+            return resolve_fn(user_id), hit
+    return model_config, False
+
+
+def build_model_config_info(
+    runtime_config: Any,
+    *,
+    effective_chat_model: Any | None = None,
+    request_type: str | None = None,
+    group_id: int | None = None,
+    user_id: int | None = None,
+) -> str:
     """构建模型配置信息，用于注入到 AI 上下文中。
 
     只暴露非隐私字段（model_name 等），不暴露 api_key、api_url 等敏感信息。
+    优先反映当前会话实际生效的模型配置（含群聊/私聊覆写与私聊模型池选择）。
     """
     parts: list[str] = ["【当前运行环境配置】"]
 
-    chat_model = getattr(runtime_config, "chat_model", None)
+    base_chat_model = getattr(runtime_config, "chat_model", None)
+    resolved_session_chat, chat_session_overridden = _resolve_session_model_for_info(
+        base_chat_model,
+        request_type=request_type,
+        group_id=group_id,
+        user_id=user_id,
+    )
+    chat_model = (
+        effective_chat_model
+        if effective_chat_model is not None
+        else resolved_session_chat
+    )
     if chat_model:
         model_name = getattr(chat_model, "model_name", "未知")
         parts.append(f"- 我使用的模型: {model_name}")
 
-    vision_model = getattr(runtime_config, "vision_model", None)
+    vision_model, _ = _resolve_session_model_for_info(
+        getattr(runtime_config, "vision_model", None),
+        request_type=request_type,
+        group_id=group_id,
+        user_id=user_id,
+    )
     if vision_model:
         model_name = getattr(vision_model, "model_name", "")
         if model_name:
             parts.append(f"- 视觉模型: {model_name}")
 
     # Agent 模型
-    agent_model = getattr(runtime_config, "agent_model", None)
+    agent_model, _ = _resolve_session_model_for_info(
+        getattr(runtime_config, "agent_model", None),
+        request_type=request_type,
+        group_id=group_id,
+        user_id=user_id,
+    )
     if agent_model:
         model_name = getattr(agent_model, "model_name", "")
         if model_name:
@@ -81,14 +141,24 @@ def build_model_config_info(runtime_config: Any) -> str:
         if model_name:
             parts.append(f"- 嵌入模型: {model_name}")
 
-    security_model = getattr(runtime_config, "security_model", None)
+    security_model, _ = _resolve_session_model_for_info(
+        getattr(runtime_config, "security_model", None),
+        request_type=request_type,
+        group_id=group_id,
+        user_id=user_id,
+    )
     if security_model:
         model_name = getattr(security_model, "model_name", "")
         if model_name:
             parts.append(f"- 安全模型: {model_name}")
 
     # Grok 搜索模型
-    grok_model = getattr(runtime_config, "grok_model", None)
+    grok_model, _ = _resolve_session_model_for_info(
+        getattr(runtime_config, "grok_model", None),
+        request_type=request_type,
+        group_id=group_id,
+        user_id=user_id,
+    )
     if grok_model:
         model_name = getattr(grok_model, "model_name", "")
         if model_name:
@@ -139,13 +209,19 @@ def build_model_config_info(runtime_config: Any) -> str:
         else:
             parts.append("- 表情包库: 未启用")
 
-    if chat_model:
-        pool = getattr(chat_model, "pool", None)
+    pool_source = base_chat_model or chat_model
+    if pool_source:
+        pool = getattr(pool_source, "pool", None)
         if pool:
             pool_enabled = getattr(pool, "enabled", False)
             if pool_enabled:
                 strategy = getattr(pool, "strategy", "default")
-                parts.append(f"- 模型池: 已启用（{strategy}）")
+                if chat_session_overridden:
+                    parts.append(
+                        f"- 模型池: 已启用（{strategy}，当前会话使用专属模型覆写）"
+                    )
+                else:
+                    parts.append(f"- 模型池: 已启用（{strategy}）")
             else:
                 parts.append("- 模型池: 未启用")
 

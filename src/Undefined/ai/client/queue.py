@@ -240,8 +240,11 @@ class ClientQueueMixin(ClientSetupMixin):
         instruction: str = "",
         *,
         group_id: int | None = None,
+        user_id: int | None = None,
     ) -> str:
-        model_config = self._resolve_summary_model_for_requests(group_id=group_id)
+        model_config = self._resolve_summary_model_for_requests(
+            group_id=group_id, user_id=user_id
+        )
         built_messages = await self._summary_service.build_message_summary_messages(
             # messages_text, instruction
             messages_text,
@@ -261,18 +264,21 @@ class ClientQueueMixin(ClientSetupMixin):
         summaries: list[str],
         *,
         group_id: int | None = None,
+        user_id: int | None = None,
     ) -> str:
         if len(summaries) == 1:
             return summaries[0]
 
-        model_config = self._resolve_summary_model_for_requests(group_id=group_id)
+        model_config = self._resolve_summary_model_for_requests(
+            group_id=group_id, user_id=user_id
+        )
         messages = await self._summary_service.build_message_merge_messages(summaries)
         result = await self.submit_queued_llm_call(
             model_config=model_config,
             messages=messages,
             tools=None,
             call_type="merge_message_summaries",
-            max_tokens=8192,
+            max_tokens=getattr(model_config, "max_tokens", 8192),
         )
         return extract_choices_content(result).strip()
 
@@ -301,7 +307,10 @@ class ClientQueueMixin(ClientSetupMixin):
         if messages_text.startswith("无法解析时间范围"):
             return messages_text
 
-        summary_model = self._resolve_summary_model_for_requests(group_id=group_id)
+        effective_uid = user_id if group_id <= 0 else None
+        summary_model = self._resolve_summary_model_for_requests(
+            group_id=group_id, user_id=effective_uid
+        )
         input_budget = await self._summary_service.resolve_message_input_budget(
             instruction,
             model_config=summary_model,
@@ -313,14 +322,17 @@ class ClientQueueMixin(ClientSetupMixin):
                 messages_text,
                 instruction,
                 group_id=group_id,
+                user_id=effective_uid,
             )
 
         # 超长会话：分块摘要后再合并，避免超出上下文窗口
         chunks = self.split_messages_by_tokens(messages_text, input_budget)
         summaries = [
             await self._summarize_message_history_queued(
-                chunk, instruction, group_id=group_id
+                chunk, instruction, group_id=group_id, user_id=effective_uid
             )
             for chunk in chunks
         ]
-        return await self._merge_summaries_queued(summaries, group_id=group_id)
+        return await self._merge_summaries_queued(
+            summaries, group_id=group_id, user_id=effective_uid
+        )

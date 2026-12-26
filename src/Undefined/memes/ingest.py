@@ -414,15 +414,31 @@ class MemeIngestMixin:
                         source_path, uid
                     )
                 meme_group_id = 0
-                if str(job.get("chat_type") or "") == "group":
+                meme_user_id = 0
+                meme_chat_type = str(job.get("chat_type") or "").strip().lower()
+                if meme_chat_type == "group":
                     try:
                         meme_group_id = max(0, int(str(job.get("chat_id") or 0)))
                     except (TypeError, ValueError):
                         meme_group_id = 0
+                elif meme_chat_type == "private":
+                    raw_uid = job.get("chat_id") or job.get("sender_id") or 0
+                    try:
+                        meme_user_id = max(0, int(str(raw_uid)))
+                    except (TypeError, ValueError):
+                        meme_user_id = 0
                 async with AsyncExitStack() as vision_ctx_stack:
                     if meme_group_id > 0:
                         await vision_ctx_stack.enter_async_context(
                             RequestContext(request_type="group", group_id=meme_group_id)
+                        )
+                    elif meme_user_id > 0:
+                        await vision_ctx_stack.enter_async_context(
+                            RequestContext(
+                                request_type="private",
+                                user_id=meme_user_id,
+                                sender_id=meme_user_id,
+                            )
                         )
                     try:
                         judgement = await self._ai_client.judge_meme_image(analyze_path)

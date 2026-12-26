@@ -1221,13 +1221,55 @@ class AutomationService:
                 async def _missing_submit(*_a: Any, **_k: Any) -> dict[str, Any]:
                     raise WorkflowError("LLM 提交入口不可用")
 
+                def _resolve_workflow_agent_config() -> Any:
+                    base_agent = getattr(self.ai, "agent_config", None)
+                    runtime_cfg = getattr(self.ai, "runtime_config", None)
+                    if runtime_cfg is None:
+                        getter = getattr(self.ai, "_get_runtime_config", None)
+                        if callable(getter):
+                            try:
+                                runtime_cfg = getter()
+                            except Exception:
+                                runtime_cfg = None
+                    if base_agent is None and runtime_cfg is not None:
+                        base_agent = getattr(runtime_cfg, "agent_model", None)
+                    selector = getattr(self.ai, "model_selector", None)
+                    select_fn = getattr(selector, "select_agent_config", None)
+                    if base_agent is not None and callable(select_fn):
+                        eff_gid = (
+                            int(group_id)
+                            if isinstance(group_id, int) and group_id > 0
+                            else 0
+                        )
+                        eff_uid = (
+                            int(user_id)
+                            if eff_gid <= 0
+                            and request_type == "private"
+                            and isinstance(user_id, int)
+                            and user_id > 0
+                            else 0
+                        )
+                        global_enabled = bool(
+                            getattr(runtime_cfg, "model_pool_enabled", False)
+                            if runtime_cfg is not None
+                            else False
+                        )
+                        return select_fn(
+                            base_agent,
+                            group_id=eff_gid,
+                            user_id=eff_uid,
+                            global_enabled=global_enabled,
+                        )
+                    return base_agent
+
                 runner = WorkflowRunner(
                     execute_tool=self._execute_tool,
                     ask_main=ask_main,
                     submit_llm=submit_llm if callable(submit_llm) else _missing_submit,
                     send_message=send_msg_cb,
                     get_openai_tools=get_tools,
-                    agent_config=getattr(self.ai, "agent_config", None),
+                    agent_config=_resolve_workflow_agent_config(),
+                    agent_config_resolver=_resolve_workflow_agent_config,
                     tool_context=tool_context,
                     node_timeout_seconds=float(settings["node_timeout_seconds"]),
                     workflow_timeout_seconds=float(

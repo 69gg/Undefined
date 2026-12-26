@@ -402,19 +402,45 @@ class MultimodalAnalyzer:
 
         return content_items
 
-    def _resolve_vision_config(self, group_id: int | None = None) -> VisionModelConfig:
+    def _resolve_vision_config(
+        self,
+        group_id: int | None = None,
+        user_id: int | None = None,
+    ) -> VisionModelConfig:
+        base_vision = self._vision_config
+        if callable(self._config_getter):
+            try:
+                cfg = self._config_getter()
+                live_vision = getattr(cfg, "vision_model", None)
+                if isinstance(live_vision, VisionModelConfig):
+                    base_vision = live_vision
+            except Exception:
+                pass
+
+        ctx = RequestContext.current()
         effective_gid: int | None = None
         if group_id is not None and int(group_id) > 0:
             effective_gid = int(group_id)
-        else:
-            ctx = RequestContext.current()
-            if ctx is not None and ctx.group_id is not None and int(ctx.group_id) > 0:
-                effective_gid = int(ctx.group_id)
-        if effective_gid is not None and hasattr(
-            self._vision_config, "resolve_for_group"
+        elif ctx is not None and ctx.group_id is not None and int(ctx.group_id) > 0:
+            effective_gid = int(ctx.group_id)
+        if effective_gid is not None and hasattr(base_vision, "resolve_for_group"):
+            return base_vision.resolve_for_group(effective_gid)
+
+        if ctx is not None and str(ctx.request_type or "").strip().lower() == "group":
+            return base_vision
+
+        effective_uid: int | None = None
+        if user_id is not None and int(user_id) > 0:
+            effective_uid = int(user_id)
+        elif (
+            ctx is not None and str(ctx.request_type or "").strip().lower() == "private"
         ):
-            return self._vision_config.resolve_for_group(effective_gid)
-        return self._vision_config
+            raw_uid = ctx.user_id if ctx.user_id is not None else ctx.sender_id
+            if raw_uid is not None and int(raw_uid) > 0:
+                effective_uid = int(raw_uid)
+        if effective_uid is not None and hasattr(base_vision, "resolve_for_private"):
+            return base_vision.resolve_for_private(effective_uid)
+        return base_vision
 
     @staticmethod
     def _vision_cache_fingerprint(vision_config: VisionModelConfig) -> dict[str, Any]:
@@ -442,6 +468,7 @@ class MultimodalAnalyzer:
         *,
         strict_image_limit: int = 0,
         group_id: int | None = None,
+        user_id: int | None = None,
     ) -> dict[str, str]:
         """分析媒体文件。
 
@@ -456,7 +483,7 @@ class MultimodalAnalyzer:
             包含描述和类型特定信息的字典
         """
         detected_type = detect_media_type(media_url, media_type)
-        vision_config = self._resolve_vision_config(group_id)
+        vision_config = self._resolve_vision_config(group_id, user_id=user_id)
         safe_url = redact_string(media_url)
         logger.info(f"[媒体分析] 开始分析 {detected_type}: {safe_url[:50]}...")
         logger.debug(
@@ -689,12 +716,16 @@ class MultimodalAnalyzer:
         )
 
     async def judge_meme_image(
-        self, image_url: str | list[str], *, group_id: int | None = None
+        self,
+        image_url: str | list[str],
+        *,
+        group_id: int | None = None,
+        user_id: int | None = None,
     ) -> dict[str, Any]:
         safe_url = redact_string(
             str(image_url) if isinstance(image_url, list) else image_url
         )
-        vision_config = self._resolve_vision_config(group_id)
+        vision_config = self._resolve_vision_config(group_id, user_id=user_id)
         try:
             args = await self._request_required_tool_args(
                 prompt_path=MEME_JUDGE_PROMPT_PATH,
@@ -731,12 +762,16 @@ class MultimodalAnalyzer:
         return parsed
 
     async def describe_meme_image(
-        self, image_url: str | list[str], *, group_id: int | None = None
+        self,
+        image_url: str | list[str],
+        *,
+        group_id: int | None = None,
+        user_id: int | None = None,
     ) -> dict[str, Any]:
         safe_url = redact_string(
             str(image_url) if isinstance(image_url, list) else image_url
         )
-        vision_config = self._resolve_vision_config(group_id)
+        vision_config = self._resolve_vision_config(group_id, user_id=user_id)
         try:
             args = await self._request_required_tool_args(
                 prompt_path=MEME_DESCRIBE_PROMPT_PATH,

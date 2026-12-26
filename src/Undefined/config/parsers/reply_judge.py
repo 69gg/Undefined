@@ -38,7 +38,9 @@ from ..resolvers import (
 )
 from .group_models import (
     _clone_group_models,
+    _clone_private_models,
     _parse_group_models,
+    _parse_private_models,
     parse_strict_group_ids,
 )
 from .pool import _parse_model_pool
@@ -80,6 +82,7 @@ def _parse_agent_fallback_model_config(
     *,
     model_key: str,
     env_prefix: str,
+    support_private_models: bool = False,
 ) -> AgentModelConfig:
     models_raw = data.get("models", {})
     raw_section = models_raw.get(model_key, {}) if isinstance(models_raw, dict) else {}
@@ -222,6 +225,11 @@ def _parse_agent_fallback_model_config(
             request_params=merge_request_params(fallback.request_params),
             pool=_clone_model_pool(fallback.pool),
             group_models=_clone_group_models(fallback.group_models),
+            private_models=(
+                _clone_private_models(fallback.private_models)
+                if support_private_models
+                else []
+            ),
         )
 
     queue_interval_seconds = _normalize_queue_interval(
@@ -279,6 +287,16 @@ def _parse_agent_fallback_model_config(
         parsed.group_models = []
     else:
         parsed.group_models = _clone_group_models(fallback.group_models)
+    if support_private_models:
+        parsed_private_models = _parse_private_models(scoped_data, model_key, parsed)
+        if parsed_private_models is not None:
+            parsed.private_models = parsed_private_models
+        elif has_custom_model_override:
+            parsed.private_models = []
+        else:
+            parsed.private_models = _clone_private_models(fallback.private_models)
+    else:
+        parsed.private_models = []
     return parsed
 
 

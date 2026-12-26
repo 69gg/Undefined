@@ -261,11 +261,22 @@ class ClientAskLoopMixin(ClientQueueMixin):
             if tool_search_session is not None
             else None
         )
+        await self.model_selector.wait_ready()
+        effective_chat_config = self._resolve_effective_chat_config(
+            pre_context=pre_context,
+            group_id=session_group_id,
+            user_id=session_user_id,
+            request_type=session_request_type,
+        )
+        prompt_extra_context = dict(
+            pre_context if pre_context else (extra_context or {})
+        )
+        prompt_extra_context["_effective_chat_config"] = effective_chat_config
         messages = await self._prompt_builder.build_messages(
             question,
             get_recent_messages_callback=get_recent_messages_callback,
             recent_messages_snapshot=recent_messages_snapshot,
-            extra_context=pre_context if pre_context else extra_context,
+            extra_context=prompt_extra_context,
             deferred_tool_names=deferred_tool_names,
         )
         await emit_webchat_stage("context_ready")
@@ -443,12 +454,6 @@ class ClientAskLoopMixin(ClientQueueMixin):
 
         # ===== 阶段四：模型选择、思维链/重试参数与主循环状态初始化 =====
         await emit_webchat_stage("selecting_model")
-        await self.model_selector.wait_ready()
-        selected_model_name = pre_context.get("selected_model_name")
-        if selected_model_name:
-            effective_chat_config = self._find_chat_config_by_name(selected_model_name)
-        else:
-            effective_chat_config = self.chat_config
 
         max_iterations = 1000
         iteration = 0
@@ -510,10 +515,17 @@ class ClientAskLoopMixin(ClientQueueMixin):
                     "waiting_model",
                     f"iteration={iteration} model={effective_chat_config.model_name}",
                 )
+                raw_chat_max_tokens = getattr(effective_chat_config, "max_tokens", 8192)
+                effective_chat_max_tokens = (
+                    8192
+                    if raw_chat_max_tokens is None
+                    or isinstance(raw_chat_max_tokens, bool)
+                    else int(raw_chat_max_tokens)
+                )
                 result = await self.submit_queued_llm_call(
                     model_config=effective_chat_config,
                     messages=messages,
-                    max_tokens=8192,
+                    max_tokens=effective_chat_max_tokens,
                     call_type="chat",
                     tools=tools,
                     tool_choice="auto",

@@ -129,7 +129,13 @@ class SummaryService:
         )
         return max(1024, budget)
 
-    async def summarize_chat(self, messages: str, context: str = "") -> str:
+    async def summarize_chat(
+        self,
+        messages: str,
+        context: str = "",
+        *,
+        model_config: Any = None,
+    ) -> str:
         """对聊天记录进行总结
 
         参数:
@@ -156,14 +162,15 @@ class SummaryService:
         if context:
             user_message = f"前文摘要：\n{context}\n\n当前对话记录：\n{messages}"
 
+        active_cfg = model_config or self._chat_config
         try:
             result = await self._requester.request(
-                model_config=self._chat_config,
+                model_config=active_cfg,
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_message},
                 ],
-                max_tokens=8192,
+                max_tokens=getattr(active_cfg, "max_tokens", 8192),
                 call_type="summarize",
             )
             content = extract_choices_content(result)
@@ -197,7 +204,12 @@ class SummaryService:
         prompt += segments_text
         return [{"role": "user", "content": prompt}]
 
-    async def merge_summaries(self, summaries: list[str]) -> str:
+    async def merge_summaries(
+        self,
+        summaries: list[str],
+        *,
+        model_config: Any = None,
+    ) -> str:
         """将多个分段总结整合为一个最终总结
 
         参数:
@@ -210,12 +222,13 @@ class SummaryService:
             return summaries[0]
 
         messages = await self.build_merge_messages(summaries)
+        active_cfg = model_config or self._chat_config
 
         try:
             result = await self._requester.request(
-                model_config=self._chat_config,
+                model_config=active_cfg,
                 messages=messages,
-                max_tokens=8192,
+                max_tokens=getattr(active_cfg, "max_tokens", 8192),
                 call_type="merge_summaries",
             )
             content = extract_choices_content(result)
@@ -285,7 +298,12 @@ class SummaryService:
 
         return chunks
 
-    async def generate_title(self, summary: str) -> str:
+    async def generate_title(
+        self,
+        summary: str,
+        *,
+        model_config: Any = None,
+    ) -> str:
         """根据总结内容生成标题
 
         参数:
@@ -363,9 +381,10 @@ class SummaryService:
                 "分析报告：\n" + summary_text
             )
 
+        active_cfg = model_config or self._chat_config
         try:
             result = await self._requester.request(
-                model_config=self._chat_config,
+                model_config=active_cfg,
                 messages=[{"role": "user", "content": prompt}],
                 max_tokens=100,
                 call_type="generate_title",

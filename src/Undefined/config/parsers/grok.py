@@ -31,7 +31,7 @@ from ..resolvers import (
     _resolve_thinking_param_enabled,
 )
 
-from .group_models import _parse_group_models
+from .group_models import _parse_group_models, _parse_private_models
 
 logger = logging.getLogger(__name__)
 
@@ -167,4 +167,8 @@ def _parse_grok_model_config(data: dict[str, Any]) -> GrokModelConfig:
     )
     parsed_group_models = _parse_group_models(data, "grok", config)
     config.group_models = parsed_group_models if parsed_group_models is not None else []
+    parsed_private_models = _parse_private_models(data, "grok", config)
+    config.private_models = (
+        parsed_private_models if parsed_private_models is not None else []
+    )
     return config

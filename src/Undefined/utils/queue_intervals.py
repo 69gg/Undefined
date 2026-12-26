@@ -42,9 +42,25 @@ def _register_group_models_if_absent(
         )
 
 
+def _register_private_models_if_absent(
+    intervals: dict[str, float],
+    model_config: Any,
+) -> None:
+    if model_config is None:
+        return
+    for entry in getattr(model_config, "private_models", None) or ():
+        _register_interval_if_absent(
+            intervals,
+            getattr(entry, "model_name", ""),
+            float(getattr(entry, "queue_interval_seconds", 0.0)),
+        )
+
+
 def _register_model_and_pool_if_absent(
     intervals: dict[str, float],
     model_config: Any,
+    *,
+    include_private_models: bool = False,
 ) -> None:
     if model_config is None:
         return
@@ -62,6 +78,8 @@ def _register_model_and_pool_if_absent(
                 float(getattr(entry, "queue_interval_seconds", 0.0)),
             )
     _register_group_models_if_absent(intervals, model_config)
+    if include_private_models:
+        _register_private_models_if_absent(intervals, model_config)
 
 
 def build_model_queue_intervals(config: Config) -> dict[str, float]:
@@ -95,7 +113,7 @@ def build_model_queue_intervals(config: Config) -> dict[str, float]:
             continue
         intervals[name] = float(interval)
 
-    # 注册主模型 pool 与全部 8 个基础 LLM 模型的 group_models 队列间隔
+    # 注册主模型 pool 与全部 8 个基础 LLM 模型的 group_models / private_models 队列间隔
     for pool_source in (config.chat_model, config.agent_model):
         if pool_source.pool and pool_source.pool.enabled:
             for entry in pool_source.pool.models:
@@ -113,6 +131,7 @@ def build_model_queue_intervals(config: Config) -> dict[str, float]:
         config.historian_model,
     ):
         _register_group_models_if_absent(intervals, model_source)
+        _register_private_models_if_absent(intervals, model_source)
 
     if _is_feature_enabled(config, "reply_judge_enabled", "reply_judge"):
         reply_judge_cfg = getattr(config, "reply_judge", None)
@@ -159,6 +178,10 @@ def build_model_queue_intervals(config: Config) -> dict[str, float]:
             else float(mp_override)
         )
         intervals[QUEUE_KEY_MESSAGE_POLISH] = mp_interval
-        _register_model_and_pool_if_absent(intervals, message_polish_model)
+        _register_model_and_pool_if_absent(
+            intervals,
+            message_polish_model,
+            include_private_models=True,
+        )
 
     return intervals

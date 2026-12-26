@@ -173,6 +173,14 @@ stream_enabled = false
 # en: Matching a group override takes precedence over the default pool; non-matching groups fall back to the primary model (pool-off behavior is unaffected).
 group_models = []
 
+# zh: 按私聊指定全量模型配置（可选，数组表 [[models.chat.private_models]]）。
+# zh: 每项需填 private_ids = [QQ号, ...] 与全量模型参数（未填字段继承主 [models.chat]）；同一私聊 ID 不可重复出现在多条中（与 group_ids 互不冲突）。
+# zh: 命中私聊专属配置时始终最高优先级（绕过默认模型池与 /compare 个人偏好）；微信私聊按绑定的逻辑 QQ 号匹配，WebChat 可按 42 匹配。
+# en: Optional per-private-chat full-parameter model overrides ([[models.chat.private_models]]).
+# en: Each entry sets private_ids = [...] plus full model parameters (unset fields inherit from [models.chat]); duplicate private IDs across entries are rejected (independent from group_ids).
+# en: Matching a private override always takes highest precedence (bypassing the default pool and /compare preferences); WeChat private chats match by bound logical QQ ID and WebChat matches by 42.
+private_models = []
+
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
 [models.chat.request_params]
@@ -262,6 +270,10 @@ stream_enabled = false
 # en: Optional per-group full-parameter vision model overrides ([[models.vision.group_models]]; inherits [models.vision], rejects duplicates, falls back to primary).
 group_models = []
 
+# zh: 按私聊指定全量视觉模型配置（可选，[[models.vision.private_models]]；字段为 private_ids，未填字段继承 [models.vision]，同私聊重复报错，未命中回退主模型）。
+# en: Optional per-private-chat full-parameter vision model overrides ([[models.vision.private_models]]; uses private_ids, inherits [models.vision], rejects duplicates, falls back to primary).
+private_models = []
+
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
 [models.vision.request_params]
@@ -341,6 +353,10 @@ stream_enabled = false
 # en: Optional per-group full-parameter security model overrides ([[models.security.group_models]]; inherits [models.security], rejects duplicates, falls back to primary).
 group_models = []
 
+# zh: 按私聊指定全量安全模型配置（可选，[[models.security.private_models]]；字段为 private_ids，未填字段继承 [models.security]，同私聊重复报错，未命中回退主模型）。
+# en: Optional per-private-chat full-parameter security model overrides ([[models.security.private_models]]; uses private_ids, inherits [models.security], rejects duplicates, falls back to primary).
+private_models = []
+
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
 [models.security.request_params]
@@ -415,6 +431,10 @@ stream_enabled = false
 # zh: 按群指定全量 Naga 审核模型配置（可选，[[models.naga.group_models]]；未填字段继承 [models.naga]，同群重复报错，未命中回退主模型）。
 # en: Optional per-group full-parameter Naga moderation model overrides ([[models.naga.group_models]]; inherits [models.naga], rejects duplicates, falls back to primary).
 group_models = []
+
+# zh: 按私聊指定全量 Naga 审核模型配置（可选，[[models.naga.private_models]]；字段为 private_ids，mode="both" 时群聊覆写优先、未命中再回退私聊覆写，同私聊重复报错）。
+# en: Optional per-private-chat full-parameter Naga moderation model overrides ([[models.naga.private_models]]; uses private_ids, mode="both" prefers group_models then falls back to private_models, rejects duplicates).
+private_models = []
 
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
@@ -491,6 +511,10 @@ stream_enabled = false
 # zh: 按群指定全量 Agent 模型配置（可选，[[models.agent.group_models]]；未填字段继承 [models.agent]，优先于默认模型池，同群重复报错，未命中回退主模型）。
 # en: Optional per-group full-parameter Agent model overrides ([[models.agent.group_models]]; inherits [models.agent], takes precedence over default pool, rejects duplicates, falls back to primary).
 group_models = []
+
+# zh: 按私聊指定全量 Agent 模型配置（可选，[[models.agent.private_models]]；字段为 private_ids，未填字段继承 [models.agent]，优先于默认模型池，同私聊重复报错，未命中回退主模型）。
+# en: Optional per-private-chat full-parameter Agent model overrides ([[models.agent.private_models]]; uses private_ids, inherits [models.agent], takes precedence over default pool, rejects duplicates, falls back to primary).
+private_models = []
 
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
@@ -581,6 +605,10 @@ stream_enabled = false
 # en: Optional per-group full-parameter historian model overrides ([[models.historian.group_models]]; inherits [models.historian], rejects duplicates, falls back to primary).
 group_models = []
 
+# zh: 按私聊指定全量史官模型配置（可选，[[models.historian.private_models]]；字段为 private_ids，仅纯私聊任务匹配，未填字段继承 [models.historian]，同私聊重复报错）。
+# en: Optional per-private-chat full-parameter historian model overrides ([[models.historian.private_models]]; uses private_ids, applies to private-only jobs, inherits [models.historian], rejects duplicates).
+private_models = []
+
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
 [models.historian.request_params]
@@ -657,15 +685,19 @@ stream_enabled = false
 # en: Optional per-group full-parameter summary model overrides ([[models.summary.group_models]]; inherits [models.summary], rejects duplicates, falls back to primary).
 group_models = []
 
+# zh: 按私聊指定全量总结模型配置（可选，[[models.summary.private_models]]；字段为 private_ids，未填字段继承 [models.summary]，同私聊重复报错，未命中回退主模型）。
+# en: Optional per-private-chat full-parameter summary model overrides ([[models.summary.private_models]]; uses private_ids, inherits [models.summary], rejects duplicates, falls back to primary).
+private_models = []
+
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
 [models.summary.request_params]
 
 # zh: 回复评审主评审模型配置（未配置时回退到 agent 模型）。
-# zh: 说明：[models.reply_judge]、[models.silent_memory]、[models.message_polish] 均支持全量 Chat 模型参数、model pool（[models.<key>.pool]）与按群覆写（[[models.<key>.group_models]]）。
+# zh: 说明：[models.reply_judge]、[models.silent_memory]、[models.message_polish] 均支持全量 Chat 模型参数、model pool（[models.<key>.pool]）与按群覆写（[[models.<key>.group_models]]）；其中 [models.message_polish] 还支持按私聊覆写（[[models.message_polish.private_models]]）。
 # zh: 若需配置多个异构评审模型，请直接使用下方的 reviewers 列表（[[models.reply_judge.reviewers]]），无需再配置已弃用的 models.reply_judge_secondary。
 # en: Primary reply-judge model config (falls back to agent model when unset).
-# en: Note: [models.reply_judge], [models.silent_memory], and [models.message_polish] all support full Chat model parameters, [models.<key>.pool], and [[models.<key>.group_models]].
+# en: Note: [models.reply_judge], [models.silent_memory], and [models.message_polish] all support full Chat model parameters, [models.<key>.pool], and [[models.<key>.group_models]]; [models.message_polish] also supports per-private-chat overrides ([[models.message_polish.private_models]]).
 # en: To configure multiple heterogeneous judges, use reviewers ([[models.reply_judge.reviewers]]) below instead of the deprecated models.reply_judge_secondary section.
 [models.reply_judge]
 # zh: 是否让该模型请求使用 [proxy] 代理地址。默认关闭；若未填写本段则继承 [models.agent]。
@@ -940,6 +972,10 @@ stream_enabled = false
 # en: Optional per-group full-parameter message-polish overrides ([[models.message_polish.group_models]]; inherits [models.message_polish], beats default pool, rejects duplicates).
 group_models = []
 
+# zh: 按私聊指定全量外发润色模型配置（可选，[[models.message_polish.private_models]]；字段为 private_ids，未填字段继承 [models.message_polish]，优先于默认模型池，同私聊重复报错）。
+# en: Optional per-private-chat full-parameter message-polish overrides ([[models.message_polish.private_models]]; uses private_ids, inherits [models.message_polish], beats default pool, rejects duplicates).
+private_models = []
+
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
 [models.message_polish.request_params]
@@ -1028,6 +1064,10 @@ stream_enabled = false
 # zh: 按群指定全量 Grok 搜索模型配置（可选，[[models.grok.group_models]]；未填字段继承 [models.grok]，同群重复报错，未命中回退主模型）。
 # en: Optional per-group full-parameter Grok search model overrides ([[models.grok.group_models]]; inherits [models.grok], rejects duplicates, falls back to primary).
 group_models = []
+
+# zh: 按私聊指定全量 Grok 搜索模型配置（可选，[[models.grok.private_models]]；字段为 private_ids，未填字段继承 [models.grok]，同私聊重复报错，未命中回退主模型）。
+# en: Optional per-private-chat full-parameter Grok search model overrides ([[models.grok.private_models]]; uses private_ids, inherits [models.grok], rejects duplicates, falls back to primary).
+private_models = []
 
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.

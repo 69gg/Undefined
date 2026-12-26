@@ -194,6 +194,8 @@ class SecurityService:
         """应用热更新后的配置到安全服务。"""
         self.config = config
         self.rate_limiter.config = config
+        if hasattr(self._requester, "clear_client_cache"):
+            self._requester.clear_client_cache()
         self.injection_response_agent = InjectionResponseAgent(
             config.security_model,
             self._requester,
@@ -212,11 +214,67 @@ class SecurityService:
             return int(ctx.group_id)
         return None
 
-    def _resolve_model_for_group(self, model_config: Any, group_id: int | None) -> Any:
+    @staticmethod
+    def _resolve_effective_private_user_id(
+        user_id: int | None,
+        *,
+        effective_group_id: int | None,
+        allow_when_group_present: bool = False,
+    ) -> int | None:
+        if effective_group_id is not None and not allow_when_group_present:
+            return None
+        ctx = RequestContext.current()
+        if (
+            not allow_when_group_present
+            and ctx is not None
+            and str(ctx.request_type or "").strip().lower() == "group"
+        ):
+            return None
+        if user_id is not None and int(user_id) > 0:
+            return int(user_id)
+        if ctx is not None and (
+            str(ctx.request_type or "").strip().lower() == "private"
+            or allow_when_group_present
+        ):
+            raw_uid = (
+                ctx.user_id
+                if ctx.user_id is not None
+                else (
+                    ctx.sender_id
+                    if str(ctx.request_type or "").strip().lower() == "private"
+                    else None
+                )
+            )
+            if raw_uid is not None and int(raw_uid) > 0:
+                return int(raw_uid)
+        return None
+
+    def _resolve_model_for_session(
+        self,
+        model_config: Any,
+        *,
+        group_id: int | None = None,
+        user_id: int | None = None,
+        allow_private_fallback_when_group_present: bool = False,
+    ) -> Any:
         effective_gid = self._resolve_effective_group_id(group_id)
         if effective_gid is not None and hasattr(model_config, "resolve_for_group"):
-            return model_config.resolve_for_group(effective_gid)
+            has_group_override = getattr(model_config, "has_group_override", None)
+            if not allow_private_fallback_when_group_present or (
+                callable(has_group_override) and has_group_override(effective_gid)
+            ):
+                return model_config.resolve_for_group(effective_gid)
+        effective_uid = self._resolve_effective_private_user_id(
+            user_id,
+            effective_group_id=effective_gid,
+            allow_when_group_present=allow_private_fallback_when_group_present,
+        )
+        if effective_uid is not None and hasattr(model_config, "resolve_for_private"):
+            return model_config.resolve_for_private(effective_uid)
         return model_config
+
+    def _resolve_model_for_group(self, model_config: Any, group_id: int | None) -> Any:
+        return self._resolve_model_for_session(model_config, group_id=group_id)
 
     async def detect_injection(
         self,
@@ -224,6 +282,7 @@ class SecurityService:
         message_content: Optional[list[dict[str, Any]]] = None,
         *,
         group_id: int | None = None,
+        user_id: int | None = None,
     ) -> bool:
         """检测消息是否包含提示词注入攻击"""
         if not self.config.security_check_enabled():
@@ -277,8 +336,10 @@ class SecurityService:
             )
 
             # 使用安全模型配置进行注入检测（接入解码工具循环，严格透传全量配置）
-            security_config = self._resolve_model_for_group(
-                self.config.security_model, group_id
+            security_config = self._resolve_model_for_session(
+                self.config.security_model,
+                group_id=group_id,
+                user_id=user_id,
             )
             decode_tool_manager = getattr(self, "_decode_tool_manager", None)
             if decode_tool_manager is None:
@@ -325,11 +386,17 @@ class SecurityService:
             return True  # 安全起见默认检测到
 
     async def generate_injection_response(
-        self, original_message: str, *, group_id: int | None = None
+        self,
+        original_message: str,
+        *,
+        group_id: int | None = None,
+        user_id: int | None = None,
     ) -> str:
         """生成注入攻击响应"""
-        security_config = self._resolve_model_for_group(
-            self.config.security_model, group_id
+        security_config = self._resolve_model_for_session(
+            self.config.security_model,
+            group_id=group_id,
+            user_id=user_id,
         )
         return await self.injection_response_agent.generate_response(
             original_message, model_config=security_config
@@ -341,12 +408,18 @@ class SecurityService:
         message_format: str,
         content: str,
         group_id: int | None = None,
+        user_id: int | None = None,
     ) -> NagaModerationResult:
         """审核 Naga 外发消息。"""
         base_model_config = getattr(
             self.config, "naga_model", self.config.security_model
         )
-        source_model_config = self._resolve_model_for_group(base_model_config, group_id)
+        source_model_config = self._resolve_model_for_session(
+            base_model_config,
+            group_id=group_id,
+            user_id=user_id,
+            allow_private_fallback_when_group_present=True,
+        )
         model_config = source_model_config
         if get_api_mode(source_model_config) == API_MODE_RESPONSES:
             # Naga 审核必须稳定拿到 tool call。对部分 Responses 兼容层，

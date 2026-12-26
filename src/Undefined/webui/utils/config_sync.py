@@ -180,8 +180,19 @@ _GROUP_MODEL_KINDS: tuple[str, ...] = (
     "message_polish",
     "grok",
 )
+_PRIVATE_MODEL_KINDS: tuple[str, ...] = (
+    "chat",
+    "vision",
+    "security",
+    "naga",
+    "agent",
+    "historian",
+    "summary",
+    "message_polish",
+    "grok",
+)
 _NON_MODEL_ENTRY_KEYS: frozenset[str] = frozenset(
-    {"pool", "group_models", "reviewers", "enabled"}
+    {"pool", "group_models", "private_models", "reviewers", "enabled"}
 )
 
 
@@ -193,6 +204,10 @@ def _iter_aot_template_specs() -> list[tuple[tuple[str, ...], str, dict[str, Any
     for model_kind in _GROUP_MODEL_KINDS:
         specs.append(
             (("models", model_kind, "group_models"), model_kind, {"group_ids": []})
+        )
+    for model_kind in _PRIVATE_MODEL_KINDS:
+        specs.append(
+            (("models", model_kind, "private_models"), model_kind, {"private_ids": []})
         )
     specs.append(
         (

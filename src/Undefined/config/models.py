@@ -110,6 +110,39 @@ class GroupModelEntry:
         self.group_ids = tuple(int(gid) for gid in self.group_ids)
 
 
+@dataclass
+class PrivateModelEntry:
+    """按私聊覆写的全量 LLM 模型条目（已合并缺省值后的完整配置）。"""
+
+    private_ids: tuple[int, ...]
+    api_url: str
+    api_key: str
+    model_name: str
+    max_tokens: int  # OpenAI 模式非正数时省略；Anthropic Messages 要求正整数
+    use_proxy: bool = False
+    context_window_tokens: int = 8192
+    queue_interval_seconds: float = 1.0
+    api_mode: str = API_MODE_OPENAI_CHAT_COMPLETIONS
+    thinking_param_enabled: bool = True
+    thinking_enabled: bool = False
+    thinking_budget_tokens: int = 0
+    thinking_include_budget: bool = True
+    thinking_tool_call_compat: bool = True
+    reasoning_content_replay: bool = True
+    system_prompt_as_user: bool = False
+    responses_tool_choice_compat: bool = False
+    responses_force_stateless_replay: bool = False
+    prompt_cache_enabled: bool = True
+    reasoning_enabled: bool = False
+    reasoning_effort: str = "medium"  # 自定义 effort；adaptive 原样透传
+    stream_enabled: bool = False
+    request_params: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.api_mode = normalize_api_mode(self.api_mode)
+        self.private_ids = tuple(int(uid) for uid in self.private_ids)
+
+
 _LLMModelT = TypeVar(
     "_LLMModelT",
     "ChatModelConfig",
@@ -134,11 +167,25 @@ def _find_group_model_entry(
     return None
 
 
-def _build_llm_config_from_group_entry(
+def _find_private_model_entry(
+    entries: Sequence[PrivateModelEntry], user_id: int | None
+) -> PrivateModelEntry | None:
+    if user_id is None:
+        return None
+    target_uid = int(user_id)
+    if target_uid <= 0:
+        return None
+    for entry in entries:
+        if target_uid in entry.private_ids:
+            return entry
+    return None
+
+
+def _build_llm_config_from_override_entry(
     primary: _LLMModelT,
-    entry: GroupModelEntry,
+    entry: GroupModelEntry | PrivateModelEntry,
 ) -> _LLMModelT:
-    """用全量 ``GroupModelEntry`` 构造同类型模型配置（跳过默认 pool）。"""
+    """用全量 ``GroupModelEntry`` / ``PrivateModelEntry`` 构造同类型模型配置（跳过默认 pool）。"""
     kwargs: dict[str, Any] = {
         "api_url": entry.api_url,
         "api_key": entry.api_key,
@@ -163,10 +210,19 @@ def _build_llm_config_from_group_entry(
         "stream_enabled": entry.stream_enabled,
         "request_params": deepcopy(entry.request_params),
         "group_models": [],
+        "private_models": [],
     }
     if isinstance(primary, (ChatModelConfig, AgentModelConfig)):
         kwargs["pool"] = None
     return type(primary)(**kwargs)
+
+
+def _build_llm_config_from_group_entry(
+    primary: _LLMModelT,
+    entry: GroupModelEntry,
+) -> _LLMModelT:
+    """兼容辅助别名：委托至 ``_build_llm_config_from_override_entry``。"""
+    return _build_llm_config_from_override_entry(primary, entry)
 
 
 @dataclass
@@ -205,6 +261,7 @@ class ChatModelConfig:
     request_params: dict[str, Any] = field(default_factory=dict)
     pool: ModelPool | None = None  # 模型池配置
     group_models: list[GroupModelEntry] = field(default_factory=list)
+    private_models: list[PrivateModelEntry] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.api_mode = normalize_api_mode(self.api_mode)
@@ -216,7 +273,16 @@ class ChatModelConfig:
         entry = _find_group_model_entry(self.group_models, group_id)
         if entry is None:
             return self
-        return _build_llm_config_from_group_entry(self, entry)
+        return _build_llm_config_from_override_entry(self, entry)
+
+    def has_private_override(self, user_id: int | None) -> bool:
+        return _find_private_model_entry(self.private_models, user_id) is not None
+
+    def resolve_for_private(self, user_id: int | None) -> "ChatModelConfig":
+        entry = _find_private_model_entry(self.private_models, user_id)
+        if entry is None:
+            return self
+        return _build_llm_config_from_override_entry(self, entry)
 
 
 @dataclass
@@ -252,6 +318,7 @@ class VisionModelConfig:
     stream_enabled: bool = False  # 是否对上游启用流式请求
     request_params: dict[str, Any] = field(default_factory=dict)
     group_models: list[GroupModelEntry] = field(default_factory=list)
+    private_models: list[PrivateModelEntry] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.api_mode = normalize_api_mode(self.api_mode)
@@ -263,7 +330,16 @@ class VisionModelConfig:
         entry = _find_group_model_entry(self.group_models, group_id)
         if entry is None:
             return self
-        return _build_llm_config_from_group_entry(self, entry)
+        return _build_llm_config_from_override_entry(self, entry)
+
+    def has_private_override(self, user_id: int | None) -> bool:
+        return _find_private_model_entry(self.private_models, user_id) is not None
+
+    def resolve_for_private(self, user_id: int | None) -> "VisionModelConfig":
+        entry = _find_private_model_entry(self.private_models, user_id)
+        if entry is None:
+            return self
+        return _build_llm_config_from_override_entry(self, entry)
 
 
 @dataclass
@@ -299,6 +375,7 @@ class SecurityModelConfig:
     stream_enabled: bool = False  # 是否对上游启用流式请求
     request_params: dict[str, Any] = field(default_factory=dict)
     group_models: list[GroupModelEntry] = field(default_factory=list)
+    private_models: list[PrivateModelEntry] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.api_mode = normalize_api_mode(self.api_mode)
@@ -310,7 +387,16 @@ class SecurityModelConfig:
         entry = _find_group_model_entry(self.group_models, group_id)
         if entry is None:
             return self
-        return _build_llm_config_from_group_entry(self, entry)
+        return _build_llm_config_from_override_entry(self, entry)
+
+    def has_private_override(self, user_id: int | None) -> bool:
+        return _find_private_model_entry(self.private_models, user_id) is not None
+
+    def resolve_for_private(self, user_id: int | None) -> "SecurityModelConfig":
+        entry = _find_private_model_entry(self.private_models, user_id)
+        if entry is None:
+            return self
+        return _build_llm_config_from_override_entry(self, entry)
 
 
 @dataclass
@@ -439,6 +525,7 @@ class AgentModelConfig:
     request_params: dict[str, Any] = field(default_factory=dict)
     pool: ModelPool | None = None  # 模型池配置
     group_models: list[GroupModelEntry] = field(default_factory=list)
+    private_models: list[PrivateModelEntry] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.api_mode = normalize_api_mode(self.api_mode)
@@ -450,7 +537,16 @@ class AgentModelConfig:
         entry = _find_group_model_entry(self.group_models, group_id)
         if entry is None:
             return self
-        return _build_llm_config_from_group_entry(self, entry)
+        return _build_llm_config_from_override_entry(self, entry)
+
+    def has_private_override(self, user_id: int | None) -> bool:
+        return _find_private_model_entry(self.private_models, user_id) is not None
+
+    def resolve_for_private(self, user_id: int | None) -> "AgentModelConfig":
+        entry = _find_private_model_entry(self.private_models, user_id)
+        if entry is None:
+            return self
+        return _build_llm_config_from_override_entry(self, entry)
 
 
 @dataclass
@@ -482,6 +578,7 @@ class GrokModelConfig:
     stream_enabled: bool = False  # 是否对上游启用流式请求
     request_params: dict[str, Any] = field(default_factory=dict)
     group_models: list[GroupModelEntry] = field(default_factory=list)
+    private_models: list[PrivateModelEntry] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.api_mode = normalize_api_mode(self.api_mode)
@@ -493,7 +590,16 @@ class GrokModelConfig:
         entry = _find_group_model_entry(self.group_models, group_id)
         if entry is None:
             return self
-        return _build_llm_config_from_group_entry(self, entry)
+        return _build_llm_config_from_override_entry(self, entry)
+
+    def has_private_override(self, user_id: int | None) -> bool:
+        return _find_private_model_entry(self.private_models, user_id) is not None
+
+    def resolve_for_private(self, user_id: int | None) -> "GrokModelConfig":
+        entry = _find_private_model_entry(self.private_models, user_id)
+        if entry is None:
+            return self
+        return _build_llm_config_from_override_entry(self, entry)
 
 
 @dataclass

@@ -100,6 +100,7 @@ _CORE_AI_MODEL_CONFIG_PREFIXES: tuple[str, ...] = (
 _RUNTIME_AI_MODEL_CONFIG_PREFIXES: tuple[str, ...] = (
     "summary_model",
     "historian_model",
+    "naga_model",
     "reply_judge_model",
     "reply_judge_secondary_model",
     "reply_judge_reviewers",
@@ -143,6 +144,7 @@ _SEARCH_KEYS: set[str] = {"searxng_url"}
 # 依赖的模型配置与重试次数变化时才需要重建该步骤
 _SECURITY_KEYS: set[str] = {
     "security_model",
+    "naga_model",
     "security_model_enabled",
     "ai_request_max_retries",
 }
@@ -377,7 +379,8 @@ def _log_restart_required(changed_keys: set[str]) -> None:
 
 def _needs_queue_interval_update(changed_keys: set[str]) -> bool:
     return bool(changed_keys & (_QUEUE_INTERVAL_KEYS | _MODEL_NAME_KEYS)) or any(
-        key.endswith(".group_models") for key in changed_keys
+        key.endswith(".group_models") or key.endswith(".private_models")
+        for key in changed_keys
     )
 
 
@@ -400,7 +403,10 @@ def _needs_search_update(changed_keys: set[str]) -> bool:
 def _needs_security_update(changed_keys: set[str]) -> bool:
     if changed_keys & _SECURITY_KEYS:
         return True
-    return any(key.startswith("security_model.") for key in changed_keys)
+    return any(
+        key.startswith("security_model.") or key.startswith("naga_model.")
+        for key in changed_keys
+    )
 
 
 def _needs_attachment_update(changed_keys: set[str]) -> bool:

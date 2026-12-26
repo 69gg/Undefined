@@ -33,7 +33,12 @@ from ..resolvers import (
     _resolve_thinking_param_enabled,
 )
 
-from .group_models import _clone_group_models, _parse_group_models
+from .group_models import (
+    _clone_group_models,
+    _clone_private_models,
+    _parse_group_models,
+    _parse_private_models,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -187,6 +192,8 @@ def _parse_naga_model_config(
         )
         parsed_group_models = _parse_group_models(data, "naga", return_config)
         return_config.group_models = parsed_group_models or []
+        parsed_private_models = _parse_private_models(data, "naga", return_config)
+        return_config.private_models = parsed_private_models or []
         return return_config
 
     logger.info(
@@ -221,5 +228,11 @@ def _parse_naga_model_config(
         parsed_group_models
         if parsed_group_models is not None
         else _clone_group_models(security_model.group_models)
+    )
+    parsed_private_models = _parse_private_models(data, "naga", return_config)
+    return_config.private_models = (
+        parsed_private_models
+        if parsed_private_models is not None
+        else _clone_private_models(security_model.private_models)
     )
     return return_config

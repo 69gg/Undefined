@@ -120,7 +120,9 @@ class PrivateReplyMixin:
             security_text = text
             if reply_context is not None and reply_context.text:
                 security_text = f"{reply_context.text}\n{text}".strip()
-            if await self.security.detect_injection(security_text, message_content):
+            if await self.security.detect_injection(
+                security_text, message_content, user_id=user_id
+            ):
                 logger.warning(f"[Security] 私聊注入攻击: user_id={user_id}")
                 await self.history_manager.modify_last_private_message(
                     user_id, "<这句话检测到用户进行注入，已删除>"

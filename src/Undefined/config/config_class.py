@@ -405,6 +405,7 @@ class Config:
                 request_params=merge_request_params(self.agent_model.request_params),
                 pool=_clone_model_pool(self.agent_model.pool),
                 group_models=_clone_group_models(self.agent_model.group_models),
+                private_models=[],
             )
         if self.reply_judge_secondary_model is None:
             self.reply_judge_secondary_model = replace(
@@ -414,6 +415,7 @@ class Config:
                 ),
                 pool=_clone_model_pool(self.reply_judge_model.pool),
                 group_models=_clone_group_models(self.reply_judge_model.group_models),
+                private_models=[],
             )
         if self.silent_memory_model is None:
             self.silent_memory_model = replace(
@@ -421,6 +423,7 @@ class Config:
                 request_params=merge_request_params(self.agent_model.request_params),
                 pool=_clone_model_pool(self.agent_model.pool),
                 group_models=_clone_group_models(self.agent_model.group_models),
+                private_models=[],
             )
         if self.message_polish_model is None:
             self.message_polish_model = chat_to_agent_model_config(self.chat_model)
