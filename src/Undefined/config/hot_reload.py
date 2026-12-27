@@ -71,7 +71,7 @@ _QUEUE_INTERVAL_KEYS: set[str] = {
     "message_polish",
     "message_polish.enabled",
     "message_polish.queue_interval_seconds",
-    "grok_model.queue_interval_seconds",
+    "search_model.queue_interval_seconds",
     "chat_model.pool",
     "agent_model.pool",
 }
@@ -88,7 +88,7 @@ _MODEL_NAME_KEYS: set[str] = {
     "reply_judge_secondary_model.model_name",
     "silent_memory_model.model_name",
     "message_polish_model.model_name",
-    "grok_model.model_name",
+    "search_model.model_name",
 }
 
 _CORE_AI_MODEL_CONFIG_PREFIXES: tuple[str, ...] = (
@@ -108,7 +108,7 @@ _RUNTIME_AI_MODEL_CONFIG_PREFIXES: tuple[str, ...] = (
     "message_polish_model",
     "reply_judge",
     "message_polish",
-    "grok_model",
+    "search_model",
     "missing_tool_call_retries",
     "tool_search_enabled",
     "tool_search_always_loaded",

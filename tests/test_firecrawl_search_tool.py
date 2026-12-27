@@ -10,7 +10,7 @@ import pytest
 
 from Undefined.config.search import (
     SEARCH_TOOL_FIRECRAWL,
-    SEARCH_TOOL_GROK,
+    SEARCH_TOOL_AI,
     SEARCH_TOOL_SEARXNG,
 )
 from Undefined.skills.agents.runner import _filter_tools_for_runtime_config
@@ -28,7 +28,7 @@ def _runtime_config(**overrides: Any) -> SimpleNamespace:
         "firecrawl_api_key": "",
         "firecrawl_base_url": "https://api.firecrawl.dev",
         "search_priority": [
-            SEARCH_TOOL_GROK,
+            SEARCH_TOOL_AI,
             SEARCH_TOOL_FIRECRAWL,
             SEARCH_TOOL_SEARXNG,
         ],
@@ -200,7 +200,7 @@ async def test_firecrawl_search_reports_rate_limit(
 
 def test_runner_filters_firecrawl_search_for_web_agent_when_disabled() -> None:
     tools = [
-        {"function": {"name": SEARCH_TOOL_GROK}},
+        {"function": {"name": SEARCH_TOOL_AI}},
         {"function": {"name": SEARCH_TOOL_FIRECRAWL}},
         {"function": {"name": SEARCH_TOOL_SEARXNG}},
     ]
@@ -209,13 +209,13 @@ def test_runner_filters_firecrawl_search_for_web_agent_when_disabled() -> None:
         "web_agent",
         tools,
         SimpleNamespace(
-            grok_search_enabled=True,
+            ai_search_enabled=True,
             firecrawl_search_enabled=False,
         ),
     )
 
     assert [tool["function"]["name"] for tool in filtered] == [
-        SEARCH_TOOL_GROK,
+        SEARCH_TOOL_AI,
         SEARCH_TOOL_SEARXNG,
     ]
 
@@ -230,7 +230,7 @@ def test_web_agent_priority_prompt_uses_available_enabled_tools_only() -> None:
     prompt = _build_web_agent_search_priority_prompt(
         SimpleNamespace(
             search_priority=[
-                SEARCH_TOOL_GROK,
+                SEARCH_TOOL_AI,
                 SEARCH_TOOL_FIRECRAWL,
                 SEARCH_TOOL_SEARXNG,
             ]
@@ -239,4 +239,4 @@ def test_web_agent_priority_prompt_uses_available_enabled_tools_only() -> None:
     )
 
     assert "firecrawl_search > web_search" in prompt
-    assert "grok_search >" not in prompt
+    assert "ai_search >" not in prompt

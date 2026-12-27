@@ -159,7 +159,7 @@ _LLMModelT = TypeVar(
     "VisionModelConfig",
     "SecurityModelConfig",
     "AgentModelConfig",
-    "GrokModelConfig",
+    "SearchModelConfig",
 )
 
 
@@ -560,8 +560,8 @@ class AgentModelConfig:
 
 
 @dataclass
-class GrokModelConfig:
-    """Grok 搜索模型配置（仅用于 grok_search）"""
+class SearchModelConfig:
+    """联网搜索模型配置（供 ai_search 使用，需配置支持联网搜索的模型）"""
 
     api_url: str
     api_key: str
@@ -596,7 +596,7 @@ class GrokModelConfig:
     def has_group_override(self, group_id: int | None) -> bool:
         return _find_group_model_entry(self.group_models, group_id) is not None
 
-    def resolve_for_group(self, group_id: int | None) -> "GrokModelConfig":
+    def resolve_for_group(self, group_id: int | None) -> "SearchModelConfig":
         entry = _find_group_model_entry(self.group_models, group_id)
         if entry is None:
             return self
@@ -605,7 +605,7 @@ class GrokModelConfig:
     def has_private_override(self, user_id: int | None) -> bool:
         return _find_private_model_entry(self.private_models, user_id) is not None
 
-    def resolve_for_private(self, user_id: int | None) -> "GrokModelConfig":
+    def resolve_for_private(self, user_id: int | None) -> "SearchModelConfig":
         entry = _find_private_model_entry(self.private_models, user_id)
         if entry is None:
             return self

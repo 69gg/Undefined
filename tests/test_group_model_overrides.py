@@ -21,7 +21,7 @@ ALL_11_MODELS: tuple[str, ...] = (
     "reply_judge",
     "silent_memory",
     "message_polish",
-    "grok",
+    "search",
 )
 
 MODEL_ATTRS: dict[str, str] = {
@@ -35,7 +35,7 @@ MODEL_ATTRS: dict[str, str] = {
     "reply_judge": "reply_judge_model",
     "silent_memory": "silent_memory_model",
     "message_polish": "message_polish_model",
-    "grok": "grok_model",
+    "search": "search_model",
 }
 
 

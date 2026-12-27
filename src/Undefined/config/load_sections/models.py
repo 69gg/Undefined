@@ -15,13 +15,13 @@ from ..coercers import (
 from ..parsers import (
     _parse_agent_model_config,
     _parse_chat_model_config,
-    _parse_grok_model_config,
     _parse_historian_model_config,
     _parse_message_polish_model_config,
     _parse_naga_model_config,
     _parse_reply_judge_model_config,
     _parse_reply_judge_reviewers,
     _parse_reply_judge_secondary_model_config,
+    _parse_search_model_config,
     _parse_security_model_config,
     _parse_silent_memory_model_config,
     _parse_summary_model_config,
@@ -59,7 +59,7 @@ def load_models(
     reply_judge_reviewers = _parse_reply_judge_reviewers(data, reply_judge_model)
     silent_memory_model = _parse_silent_memory_model_config(data, agent_model)
     message_polish_model = _parse_message_polish_model_config(data, chat_model)
-    grok_model = _parse_grok_model_config(data)
+    search_model = _parse_search_model_config(data)
 
     model_pool_enabled = _coerce_bool(
         _get_value(data, ("features", "pool_enabled"), "MODEL_POOL_ENABLED"), False
@@ -80,6 +80,6 @@ def load_models(
         "reply_judge_reviewers": reply_judge_reviewers,
         "silent_memory_model": silent_memory_model,
         "message_polish_model": message_polish_model,
-        "grok_model": grok_model,
+        "search_model": search_model,
         "model_pool_enabled": model_pool_enabled,
     }

@@ -996,20 +996,20 @@ strategy = "default"
 # en: Model pool entries (full model parameters, unset fields inherit from [models.message_polish]).
 models = []
 
-# zh: Grok 搜索模型配置（仅供 web_agent 内的 grok_search 使用，支持与其他生成模型相同的 API/推理配置）。
-# en: Grok search model config (used only by grok_search inside web_agent, with the same API/reasoning controls as other generation models).
-[models.grok]
+# zh: 联网搜索模型配置（需配置支持联网搜索的模型，仅供 web_agent 内的 ai_search 使用，支持与其他生成模型相同的 API/推理配置）。
+# en: Web-search model config (must be a model with web-search capability; used only by ai_search inside web_agent, with the same API/reasoning controls as other generation models).
+[models.search]
 # zh: 是否让该模型请求使用 [proxy] 代理地址。默认关闭。
 # en: Whether this model uses proxy addresses from [proxy]. Disabled by default.
 use_proxy = false
 # zh: Provider 基址；格式由 api_mode 决定。
 # en: Provider base URL; its shape is determined by api_mode.
 api_url = ""
-# zh: Grok 搜索模型 API Key。
-# en: Grok search model API key.
+# zh: 联网搜索模型 API Key。
+# en: Web-search model API key.
 api_key = ""
-# zh: Grok 搜索模型名称。
-# en: Grok search model name.
+# zh: 联网搜索模型名称（需填写支持联网搜索的模型）。
+# en: Web-search model name (must be a model that supports web search).
 model_name = ""
 # zh: 可选限制：OpenAI 模式下非正数会省略上限，Anthropic Messages 要求为正整数。
 # en: Optional generation limit; non-positive values omit it in OpenAI modes, while Anthropic Messages requires a positive integer.
@@ -1064,17 +1064,17 @@ prompt_cache_enabled = true
 # en: Enable streaming requests to the upstream model API.
 stream_enabled = false
 
-# zh: 按群指定全量 Grok 搜索模型配置（可选，[[models.grok.group_models]]；未填字段继承 [models.grok]，同群重复报错，未命中回退主模型）。
-# en: Optional per-group full-parameter Grok search model overrides ([[models.grok.group_models]]; inherits [models.grok], rejects duplicates, falls back to primary).
+# zh: 按群指定全量联网搜索模型配置（可选，[[models.search.group_models]]；未填字段继承 [models.search]，同群重复报错，未命中回退主模型）。
+# en: Optional per-group full-parameter web-search model overrides ([[models.search.group_models]]; inherits [models.search], rejects duplicates, falls back to primary).
 group_models = []
 
-# zh: 按私聊指定全量 Grok 搜索模型配置（可选，[[models.grok.private_models]]；字段为 private_ids，未填字段继承 [models.grok]，同私聊重复报错，未命中回退主模型）。
-# en: Optional per-private-chat full-parameter Grok search model overrides ([[models.grok.private_models]]; uses private_ids, inherits [models.grok], rejects duplicates, falls back to primary).
+# zh: 按私聊指定全量联网搜索模型配置（可选，[[models.search.private_models]]；字段为 private_ids，未填字段继承 [models.search]，同私聊重复报错，未命中回退主模型）。
+# en: Optional per-private-chat full-parameter web-search model overrides ([[models.search.private_models]]; uses private_ids, inherits [models.search], rejects duplicates, falls back to primary).
 private_models = []
 
 # zh: 额外请求体参数（可选），可用于 temperature 或供应商私有参数。
 # en: Extra request-body params (optional), e.g. temperature or vendor-specific fields.
-[models.grok.request_params]
+[models.search.request_params]
 
 # zh: 嵌入模型默认配置（知识库 / 认知记忆 / 梗库默认共用；各功能可在下方 features 中单独覆写）。
 # en: Default embedding model config (shared by knowledge, cognitive memory and memes by default; override per feature below).
@@ -1750,15 +1750,15 @@ show_uptime = true
 use_proxy = false
 # zh: web_agent 搜索工具优先级。关闭的工具会从可用工具中隐藏；开启后模型按该顺序优先考虑，但不会被代码硬性路由。
 # en: Search tool priority for web_agent. Disabled tools are hidden; enabled tools are preferred in this order by prompt guidance, not hard routing.
-priority = ["grok_search", "firecrawl_search", "web_search"]
+priority = ["ai_search", "firecrawl_search", "web_search"]
 # zh: SearxNG 搜索服务地址，例如 http://127.0.0.1:8849。
-# zh: 可用 uv run deploy up --with searxng 一键部署，或连接已有实例（官方说明：https://docs.searxng.org/）；留空时内置 web_search 工具不可用，grok_search / firecrawl_search / crawl_webpage 不受影响。
+# zh: 可用 uv run deploy up --with searxng 一键部署，或连接已有实例（官方说明：https://docs.searxng.org/）；留空时内置 web_search 工具不可用，ai_search / firecrawl_search / crawl_webpage 不受影响。
 # en: SearxNG service URL, e.g. http://127.0.0.1:8849.
-# en: Deploy with uv run deploy up --with searxng or connect to an existing instance (official guide: https://docs.searxng.org/); when empty the built-in web_search tool is unavailable while grok_search / firecrawl_search / crawl_webpage keep working.
+# en: Deploy with uv run deploy up --with searxng or connect to an existing instance (official guide: https://docs.searxng.org/); when empty the built-in web_search tool is unavailable while ai_search / firecrawl_search / crawl_webpage keep working.
 searxng_url = ""
-# zh: 是否在 web_agent 中启用 grok_search。关闭时该工具会从 web_agent 工具列表中隐藏。
-# en: Enable grok_search in web_agent. When disabled, this tool is hidden from the web_agent tool list.
-grok_search_enabled = false
+# zh: 是否在 web_agent 中启用 ai_search（使用 [models.search] 配置的支持联网搜索的模型）。关闭时该工具会从 web_agent 工具列表中隐藏。
+# en: Enable ai_search in web_agent (uses the web-search-capable model configured under [models.search]). When disabled, this tool is hidden from the web_agent tool list.
+ai_search_enabled = false
 # zh: 是否在 web_agent 中启用 firecrawl_search。默认关闭；关闭时该工具会隐藏。无需自部署 Firecrawl，启用后可使用官方 keyless。
 # en: Enable firecrawl_search in web_agent. Disabled by default; when disabled, this tool is hidden. Self-hosting is optional; enable this to use official keyless search.
 firecrawl_search_enabled = false

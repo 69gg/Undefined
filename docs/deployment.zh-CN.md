@@ -95,7 +95,7 @@ uv run playwright install
 各项不部署时的具体影响：
 
 - **不部署 OneBot 协议端**：Bot 无法登录，收发不了任何 QQ 消息；严格模式缺少 `onebot.ws_url` 会直接报错退出。
-- **不部署 SearXNG 且未配置可用实例**：`web_search` 不可用；`grok_search`、`firecrawl_search`、`crawl_webpage` 按各自配置使用，不受该部署选项影响。
+- **不部署 SearXNG 且未配置可用实例**：`web_search` 不可用；`ai_search`、`firecrawl_search`、`crawl_webpage` 按各自配置使用，不受该部署选项影响。
 - **不自部署 Firecrawl**：仍可使用 `firecrawl_search`。将 `[search].firecrawl_search_enabled` 设为 `true`，保留 `base_url = "https://api.firecrawl.dev"`、`api_key = ""`，即可使用官方 keyless；也可填写自己的 API Key。只有关闭工具开关时，`firecrawl_search` 才会隐藏。完整示例和配额说明见 [Firecrawl 使用方式](docker-deploy.zh-CN.md#firecrawl官方-keyless-或自托管搜索)。
 - **不部署 lxmusic2api**（或 `[lxmusic2api].api_key` 留空）：全部 `music.*` 工具从模型工具列表隐藏，其余功能不受影响。
 

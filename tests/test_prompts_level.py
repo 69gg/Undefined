@@ -28,7 +28,7 @@ def _make_builder() -> PromptBuilder:
     runtime_config = SimpleNamespace(
         keyword_reply_enabled=False,
         knowledge_enabled=False,
-        grok_search_enabled=False,
+        ai_search_enabled=False,
         chat_model=SimpleNamespace(
             model_name="gpt-4.1",
             pool=SimpleNamespace(enabled=False),
@@ -39,7 +39,7 @@ def _make_builder() -> PromptBuilder:
         agent_model=SimpleNamespace(model_name="gpt-4.1-mini"),
         embedding_model=SimpleNamespace(model_name="text-embedding-3-small"),
         security_model=SimpleNamespace(model_name="gpt-4.1-mini"),
-        grok_model=SimpleNamespace(model_name="grok-4-search"),
+        search_model=SimpleNamespace(model_name="web-search-model"),
         cognitive=SimpleNamespace(enabled=False, recent_end_summaries_inject_k=0),
         memes=SimpleNamespace(
             enabled=False,

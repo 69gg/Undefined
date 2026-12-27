@@ -37,14 +37,27 @@ def load_network(
     searxng_url = _coerce_str(
         _get_value(data, ("search", "searxng_url"), "SEARXNG_URL"), ""
     )
-    grok_search_enabled = _coerce_bool(
-        _get_value(
-            data,
-            ("search", "grok_search_enabled"),
-            "GROK_SEARCH_ENABLED",
-        ),
-        False,
+    ai_search_enabled_value = _get_value(
+        data,
+        ("search", "ai_search_enabled"),
+        "AI_SEARCH_ENABLED",
     )
+    if ai_search_enabled_value is None:
+        legacy_toml_enabled = _get_nested(data, ("search", "grok_search_enabled"))
+        if legacy_toml_enabled is not None:
+            logger.warning(
+                "配置项 search.grok_search_enabled 已弃用，请改用 search.ai_search_enabled"
+            )
+            ai_search_enabled_value = legacy_toml_enabled
+        else:
+            legacy_env_enabled = os.getenv("GROK_SEARCH_ENABLED")
+            if legacy_env_enabled is not None and legacy_env_enabled.strip():
+                _warn_env_fallback("GROK_SEARCH_ENABLED")
+                logger.warning(
+                    "环境变量 GROK_SEARCH_ENABLED 已弃用，请改用 AI_SEARCH_ENABLED"
+                )
+                ai_search_enabled_value = legacy_env_enabled
+    ai_search_enabled = _coerce_bool(ai_search_enabled_value, False)
     firecrawl_enabled_value = _get_nested(
         data,
         ("search", "firecrawl_search_enabled"),
@@ -225,7 +238,7 @@ def load_network(
     return {
         "search_priority": search_priority,
         "searxng_url": searxng_url,
-        "grok_search_enabled": grok_search_enabled,
+        "ai_search_enabled": ai_search_enabled,
         "firecrawl_search_enabled": firecrawl_search_enabled,
         "firecrawl_api_key": firecrawl_api_key,
         "firecrawl_base_url": firecrawl_base_url,

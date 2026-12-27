@@ -694,7 +694,7 @@ const AOT_PATHS = new Set([
     "models.reply_judge.group_models",
     "models.silent_memory.group_models",
     "models.message_polish.group_models",
-    "models.grok.group_models",
+    "models.search.group_models",
     "models.chat.private_models",
     "models.vision.private_models",
     "models.security.private_models",
@@ -703,7 +703,7 @@ const AOT_PATHS = new Set([
     "models.historian.private_models",
     "models.summary.private_models",
     "models.message_polish.private_models",
-    "models.grok.private_models",
+    "models.search.private_models",
 ]);
 
 function getAotFieldComment(aotPath, key) {

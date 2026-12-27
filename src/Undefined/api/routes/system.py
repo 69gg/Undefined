@@ -234,7 +234,7 @@ async def internal_probe_handler(
         "agent_model",
         "security_model",
         "naga_model",
-        "grok_model",
+        "search_model",
     ):
         mcfg = getattr(cfg, label, None)
         if mcfg is not None:
@@ -352,15 +352,15 @@ async def external_probe_handler(
                 proxy_config=cfg,
             )
         )
-    grok_model = getattr(cfg, "grok_model", None)
-    if grok_model is not None:
+    search_model = getattr(cfg, "search_model", None)
+    if search_model is not None:
         checks.append(
             _probe_http_endpoint(
-                name="grok_model",
-                base_url=getattr(grok_model, "api_url", ""),
-                api_key=getattr(grok_model, "api_key", ""),
-                model_name=getattr(grok_model, "model_name", ""),
-                use_proxy=bool(getattr(grok_model, "use_proxy", False)),
+                name="search_model",
+                base_url=getattr(search_model, "api_url", ""),
+                api_key=getattr(search_model, "api_key", ""),
+                model_name=getattr(search_model, "model_name", ""),
+                use_proxy=bool(getattr(search_model, "use_proxy", False)),
                 proxy_config=cfg,
             )
         )

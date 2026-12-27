@@ -28,8 +28,8 @@ from Undefined.config import Config
 from Undefined.context import RequestContext
 from Undefined.services.message_polish import MessagePolishService
 from Undefined.services.security import SecurityService
-from Undefined.skills.agents.web_agent.tools.grok_search.handler import (
-    execute as grok_search_execute,
+from Undefined.skills.agents.web_agent.tools.ai_search.handler import (
+    execute as ai_search_execute,
 )
 
 
@@ -85,7 +85,7 @@ def _cfg_with_group_and_private(
             "models": {kind: section},
             "features": {"pool_enabled": with_pool},
             "message_polish": {"enabled": True},
-            "search": {"grok_search_enabled": True},
+            "search": {"ai_search_enabled": True},
         },
         strict=False,
     )
@@ -498,7 +498,7 @@ async def test_summary_private_override_and_summary_service_model_passthrough() 
 
 
 @pytest.mark.asyncio
-async def test_message_polish_and_grok_private_override() -> None:
+async def test_message_polish_and_search_private_override() -> None:
     polish_cfg = _cfg_with_group_and_private("message_polish")
     seen_polish_models: list[str] = []
 
@@ -521,37 +521,37 @@ async def test_message_polish_and_grok_private_override() -> None:
         )
     assert seen_polish_models == ["message_polish-private"]
 
-    grok_cfg = _cfg_with_group_and_private("grok")
-    seen_grok_models: list[str] = []
+    search_cfg = _cfg_with_group_and_private("search")
+    seen_search_models: list[str] = []
 
     async def _fake_submit(*, model_config: Any, **_kwargs: Any) -> dict[str, Any]:
-        seen_grok_models.append(model_config.model_name)
+        seen_search_models.append(model_config.model_name)
         return {"choices": [{"message": {"content": "search result"}}]}
 
     ai_stub = SimpleNamespace(
-        runtime_config=grok_cfg,
+        runtime_config=search_cfg,
         submit_queued_llm_call=_fake_submit,
     )
-    await grok_search_execute(
+    await ai_search_execute(
         {"search_request": "news"},
         {
-            "runtime_config": grok_cfg,
+            "runtime_config": search_cfg,
             "ai_client": ai_stub,
             "request_type": "private",
             "user_id": 20001,
         },
     )
-    await grok_search_execute(
+    await ai_search_execute(
         {"search_request": "news"},
         {
-            "runtime_config": grok_cfg,
+            "runtime_config": search_cfg,
             "ai_client": ai_stub,
             "request_type": "group",
             "group_id": 9999,
             "user_id": 20001,
         },
     )
-    assert seen_grok_models == ["grok-private", "grok-base"]
+    assert seen_search_models == ["search-private", "search-base"]
 
 
 def test_build_model_config_info_reflects_effective_session_models_and_thinking() -> (
@@ -609,12 +609,12 @@ def test_build_model_config_info_reflects_effective_session_models_and_thinking(
                         {"private_ids": [20001], "model_name": "security-priv-20001"}
                     ],
                 },
-                "grok": {
+                "search": {
                     "api_url": "https://g.example.com/v1",
                     "api_key": "sk-g",
-                    "model_name": "grok-base",
+                    "model_name": "search-base",
                     "private_models": [
-                        {"private_ids": [20001], "model_name": "grok-priv-20001"}
+                        {"private_ids": [20001], "model_name": "search-priv-20001"}
                     ],
                 },
             },
@@ -632,7 +632,7 @@ def test_build_model_config_info_reflects_effective_session_models_and_thinking(
     assert "- 视觉模型: vision-priv-20001" in priv_info
     assert "- Agent 模型: agent-priv-20001" in priv_info
     assert "- 安全模型: security-priv-20001" in priv_info
-    assert "- 搜索模型: grok-priv-20001" in priv_info
+    assert "- 搜索模型: search-priv-20001" in priv_info
     assert "- 思维链: 已启用" in priv_info
     assert "当前会话使用专属模型覆写" in priv_info
 

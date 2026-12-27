@@ -6,7 +6,7 @@ from Undefined.config.loader import Config
 from Undefined.config.models import (
     AgentModelConfig,
     ChatModelConfig,
-    GrokModelConfig,
+    SearchModelConfig,
     SecurityModelConfig,
     VisionModelConfig,
 )
@@ -112,17 +112,17 @@ stream_enabled = true
 temperature = 0.15
 metadata = { source = "summary" }
 
-[models.grok]
-api_url = "https://grok.example/v1"
-api_key = "sk-grok"
-model_name = "grok-4-search"
+[models.search]
+api_url = "https://search.example/v1"
+api_key = "sk-search"
+model_name = "web-search-model"
 reasoning_enabled = true
 reasoning_effort = "low"
 stream_enabled = true
 
-[models.grok.request_params]
+[models.search.request_params]
 temperature = 0.5
-metadata = { source = "grok" }
+metadata = { source = "search" }
 
 [models.embedding]
 api_url = "https://api.openai.com/v1"
@@ -254,13 +254,13 @@ background = "transparent"
         "metadata": {"source": "summary"},
         "response_format": {"type": "json_object"},
     }
-    assert cfg.grok_model.reasoning_enabled is True
-    assert cfg.grok_model.reasoning_effort == "low"
-    assert cfg.grok_model.prompt_cache_enabled is True
-    assert cfg.grok_model.stream_enabled is True
-    assert cfg.grok_model.request_params == {
+    assert cfg.search_model.reasoning_enabled is True
+    assert cfg.search_model.reasoning_effort == "low"
+    assert cfg.search_model.prompt_cache_enabled is True
+    assert cfg.search_model.stream_enabled is True
+    assert cfg.search_model.request_params == {
         "temperature": 0.5,
-        "metadata": {"source": "grok"},
+        "metadata": {"source": "search"},
     }
 
     assert cfg.embedding_model.request_params == {
@@ -324,17 +324,17 @@ metadata = { source = "naga" }
     }
 
 
-def test_grok_search_switch_defaults_false_and_can_enable(tmp_path: Path) -> None:
+def test_ai_search_switch_defaults_false_and_can_enable(tmp_path: Path) -> None:
     cfg = _load_config(
         tmp_path / "config.toml",
         """
 [search]
-grok_search_enabled = true
+ai_search_enabled = true
 """,
     )
 
-    assert cfg.grok_search_enabled is True
-    assert cfg.grok_model.model_name == ""
+    assert cfg.ai_search_enabled is True
+    assert cfg.search_model.model_name == ""
 
 
 def test_all_generation_models_and_pools_support_transport_settings(
@@ -451,10 +451,10 @@ reasoning_content_replay = false
 reasoning_enabled = true
 reasoning_effort = "Vendor-Custom"
 
-[models.grok]
+[models.search]
 api_url = "https://provider.example"
-api_key = "grok-key"
-model_name = "grok-model"
+api_key = "search-key"
+model_name = "search-model"
 max_tokens = -1
 api_mode = "anthropic.messages"
 thinking_param_enabled = false
@@ -469,7 +469,7 @@ reasoning_effort = "Vendor-Custom"
         | VisionModelConfig
         | SecurityModelConfig
         | AgentModelConfig
-        | GrokModelConfig
+        | SearchModelConfig
     ] = [
         cfg.chat_model,
         cfg.vision_model,
@@ -478,7 +478,7 @@ reasoning_effort = "Vendor-Custom"
         cfg.agent_model,
         cfg.historian_model,
         cfg.summary_model,
-        cfg.grok_model,
+        cfg.search_model,
     ]
     for model in generation_models:
         assert model.api_mode == "anthropic.messages"
@@ -543,4 +543,4 @@ thinking_param_enabled = false
     assert cfg.historian_model.thinking_param_enabled is False
     assert cfg.summary_model.thinking_param_enabled is False
     assert cfg.vision_model.thinking_param_enabled is True
-    assert cfg.grok_model.thinking_param_enabled is True
+    assert cfg.search_model.thinking_param_enabled is True

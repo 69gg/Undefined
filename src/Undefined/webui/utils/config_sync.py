@@ -178,7 +178,7 @@ _GROUP_MODEL_KINDS: tuple[str, ...] = (
     "reply_judge",
     "silent_memory",
     "message_polish",
-    "grok",
+    "search",
 )
 _PRIVATE_MODEL_KINDS: tuple[str, ...] = (
     "chat",
@@ -189,7 +189,7 @@ _PRIVATE_MODEL_KINDS: tuple[str, ...] = (
     "historian",
     "summary",
     "message_polish",
-    "grok",
+    "search",
 )
 _NON_MODEL_ENTRY_KEYS: frozenset[str] = frozenset(
     {"pool", "group_models", "private_models", "reviewers", "enabled"}

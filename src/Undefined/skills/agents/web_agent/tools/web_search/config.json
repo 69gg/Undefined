@@ -2,17 +2,26 @@
     "type": "function",
     "function": {
         "name": "web_search",
-        "description": "使用 SearXNG 搜索引擎进行网页搜索。是否优先使用取决于当前 search.priority 配置；适用于回答需要最新信息、通用网页结果或补充交叉检索的问题。",
+        "description": "使用 SearXNG 搜索引擎进行网页搜索，返回包含标题、URL、发布时间（若有）和摘要的结构化结果列表。是否优先使用取决于当前 search.priority 配置；适用于回答需要最新信息、通用网页结果或补充交叉检索的问题。涉及“今天、最新、近期”等时效性问题时，建议配合 time_range（如 day / week）筛选最新结果，必要时再用 crawl_webpage 打开返回 URL 读取正文。",
         "parameters": {
             "type": "object",
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "搜索关键词"
+                    "description": "搜索关键词。查最新事件或每日新闻时，建议带具体日期或明确主题词。"
                 },
                 "num_results": {
                     "type": "integer",
-                    "description": "返回结果数量（默认为 5）"
+                    "description": "返回结果数量（默认为 5，范围 1-20）"
+                },
+                "time_range": {
+                    "type": "string",
+                    "enum": ["day", "week", "month", "year"],
+                    "description": "可选的时间范围过滤：day（过去24小时）、week（过去一周）、month（过去一月）、year（过去一年）。查询今日/最新新闻时优先传 day 或 week。"
+                },
+                "categories": {
+                    "type": "string",
+                    "description": "可选的 SearXNG 搜索分类（如 general、news、science、it），多个分类可用英文逗号分隔；不传时使用 SearXNG 默认分类。"
                 }
             },
             "required": ["query"]

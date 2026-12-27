@@ -9,11 +9,11 @@ from unittest.mock import AsyncMock
 import pytest
 
 from Undefined.skills.agents.runner import _filter_tools_for_runtime_config
-from Undefined.skills.agents.web_agent.tools.grok_search import handler as grok_handler
+from Undefined.skills.agents.web_agent.tools.ai_search import handler as search_handler
 
 
-def test_grok_search_system_prompt_uses_provided_time_and_search_rules() -> None:
-    prompt = grok_handler._build_grok_search_system_prompt(
+def test_ai_search_system_prompt_uses_provided_time_and_search_rules() -> None:
+    prompt = search_handler._build_ai_search_system_prompt(
         datetime(2026, 5, 30, 12, 34, 56, tzinfo=timezone.utc)
     )
 
@@ -25,7 +25,7 @@ def test_grok_search_system_prompt_uses_provided_time_and_search_rules() -> None
     assert "必须给出来源" in prompt
 
 
-def test_grok_search_schema_requires_natural_language_search_request() -> None:
+def test_ai_search_schema_requires_natural_language_search_request() -> None:
     config_path = (
         Path("src")
         / "Undefined"
@@ -33,12 +33,13 @@ def test_grok_search_schema_requires_natural_language_search_request() -> None:
         / "agents"
         / "web_agent"
         / "tools"
-        / "grok_search"
+        / "ai_search"
         / "config.json"
     )
     schema = json.loads(config_path.read_text(encoding="utf-8"))
     parameters = schema["function"]["parameters"]
 
+    assert schema["function"]["name"] == "ai_search"
     assert parameters["required"] == ["search_request"]
     assert "search_request" in parameters["properties"]
     assert "query" not in parameters["properties"]
@@ -55,18 +56,18 @@ def test_grok_search_schema_requires_natural_language_search_request() -> None:
 
 
 @pytest.mark.asyncio
-async def test_grok_search_requires_search_request() -> None:
+async def test_ai_search_requires_search_request() -> None:
     ai_client = SimpleNamespace(submit_queued_llm_call=AsyncMock())
 
-    result = await grok_handler.execute(
+    result = await search_handler.execute(
         {},
         {
             "runtime_config": SimpleNamespace(
-                grok_search_enabled=True,
-                grok_model=SimpleNamespace(
-                    api_url="https://grok.example/v1",
-                    api_key="sk-grok",
-                    model_name="grok-4-search",
+                ai_search_enabled=True,
+                search_model=SimpleNamespace(
+                    api_url="https://search.example/v1",
+                    api_key="sk-search",
+                    model_name="web-search-model",
                 ),
             ),
             "ai_client": ai_client,
@@ -78,26 +79,26 @@ async def test_grok_search_requires_search_request() -> None:
 
 
 @pytest.mark.asyncio
-async def test_grok_search_returns_disabled_when_switch_is_off() -> None:
+async def test_ai_search_returns_disabled_when_switch_is_off() -> None:
     ai_client = SimpleNamespace(submit_queued_llm_call=AsyncMock())
 
-    result = await grok_handler.execute(
+    result = await search_handler.execute(
         {"search_request": "latest inference model releases"},
         {
             "runtime_config": SimpleNamespace(
-                grok_search_enabled=False,
-                grok_model=SimpleNamespace(),
+                ai_search_enabled=False,
+                search_model=SimpleNamespace(),
             ),
             "ai_client": ai_client,
         },
     )
 
-    assert result == "Grok 搜索功能未启用（search.grok_search_enabled=false）"
+    assert result == "AI 联网搜索功能未启用（search.ai_search_enabled=false）"
     ai_client.submit_queued_llm_call.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_grok_search_returns_message_content_from_dict_response() -> None:
+async def test_ai_search_returns_message_content_from_dict_response() -> None:
     ai_client = SimpleNamespace(
         submit_queued_llm_call=AsyncMock(
             return_value={
@@ -117,14 +118,14 @@ async def test_grok_search_returns_message_content_from_dict_response() -> None:
             }
         )
     )
-    grok_model = SimpleNamespace(
-        api_url="https://grok.example/v1",
-        api_key="sk-grok",
-        model_name="grok-4-search",
+    search_model = SimpleNamespace(
+        api_url="https://search.example/v1",
+        api_key="sk-search",
+        model_name="web-search-model",
         max_tokens=4096,
     )
 
-    result = await grok_handler.execute(
+    result = await search_handler.execute(
         {
             "search_request": (
                 "请搜索 2026 年最新 AI 芯片发布信息，重点比较发布时间、"
@@ -133,8 +134,8 @@ async def test_grok_search_returns_message_content_from_dict_response() -> None:
         },
         {
             "runtime_config": SimpleNamespace(
-                grok_search_enabled=True,
-                grok_model=grok_model,
+                ai_search_enabled=True,
+                search_model=search_model,
             ),
             "ai_client": ai_client,
         },
@@ -145,8 +146,8 @@ async def test_grok_search_returns_message_content_from_dict_response() -> None:
     assert "参考链接:" not in result
     ai_client.submit_queued_llm_call.assert_awaited_once()
     kwargs = ai_client.submit_queued_llm_call.await_args.kwargs
-    assert kwargs["model_config"] is grok_model
-    assert kwargs["call_type"] == "agent_tool:grok_search"
+    assert kwargs["model_config"] is search_model
+    assert kwargs["call_type"] == "agent_tool:ai_search"
     assert kwargs["messages"][0]["role"] == "system"
     assert "不要以模型内部时间为准" in kwargs["messages"][0]["content"]
     assert "必须先调用搜索" in kwargs["messages"][0]["content"]
@@ -162,7 +163,7 @@ async def test_grok_search_returns_message_content_from_dict_response() -> None:
 
 
 @pytest.mark.asyncio
-async def test_grok_search_returns_message_content_from_json_string_response() -> None:
+async def test_ai_search_returns_message_content_from_json_string_response() -> None:
     ai_client = SimpleNamespace(
         submit_queued_llm_call=AsyncMock(
             return_value=json.dumps(
@@ -180,19 +181,19 @@ async def test_grok_search_returns_message_content_from_json_string_response() -
             )
         )
     )
-    grok_model = SimpleNamespace(
-        api_url="https://grok.example/v1",
-        api_key="sk-grok",
-        model_name="grok-4-search",
+    search_model = SimpleNamespace(
+        api_url="https://search.example/v1",
+        api_key="sk-search",
+        model_name="web-search-model",
         max_tokens=4096,
     )
 
-    result = await grok_handler.execute(
+    result = await search_handler.execute(
         {"search_request": "请搜索一个测试主题并返回摘要。"},
         {
             "runtime_config": SimpleNamespace(
-                grok_search_enabled=True,
-                grok_model=grok_model,
+                ai_search_enabled=True,
+                search_model=search_model,
             ),
             "ai_client": ai_client,
         },
@@ -202,23 +203,23 @@ async def test_grok_search_returns_message_content_from_json_string_response() -
 
 
 @pytest.mark.asyncio
-async def test_grok_search_returns_original_text_when_json_parse_fails() -> None:
+async def test_ai_search_returns_original_text_when_json_parse_fails() -> None:
     ai_client = SimpleNamespace(
         submit_queued_llm_call=AsyncMock(return_value="{not valid json")
     )
-    grok_model = SimpleNamespace(
-        api_url="https://grok.example/v1",
-        api_key="sk-grok",
-        model_name="grok-4-search",
+    search_model = SimpleNamespace(
+        api_url="https://search.example/v1",
+        api_key="sk-search",
+        model_name="web-search-model",
         max_tokens=4096,
     )
 
-    result = await grok_handler.execute(
+    result = await search_handler.execute(
         {"search_request": "请搜索一个测试主题并返回摘要。"},
         {
             "runtime_config": SimpleNamespace(
-                grok_search_enabled=True,
-                grok_model=grok_model,
+                ai_search_enabled=True,
+                search_model=search_model,
             ),
             "ai_client": ai_client,
         },
@@ -227,9 +228,9 @@ async def test_grok_search_returns_original_text_when_json_parse_fails() -> None
     assert result == "{not valid json"
 
 
-def test_runner_filters_grok_search_for_web_agent_when_disabled() -> None:
+def test_runner_filters_ai_search_for_web_agent_when_disabled() -> None:
     tools = [
-        {"function": {"name": "grok_search"}},
+        {"function": {"name": "ai_search"}},
         {"function": {"name": "web_search"}},
         {"function": {"name": "crawl_webpage"}},
     ]
@@ -237,7 +238,7 @@ def test_runner_filters_grok_search_for_web_agent_when_disabled() -> None:
     filtered = _filter_tools_for_runtime_config(
         "web_agent",
         tools,
-        SimpleNamespace(grok_search_enabled=False),
+        SimpleNamespace(ai_search_enabled=False),
     )
 
     assert [tool["function"]["name"] for tool in filtered] == [
@@ -246,19 +247,19 @@ def test_runner_filters_grok_search_for_web_agent_when_disabled() -> None:
     ]
 
 
-def test_runner_keeps_grok_search_for_other_agents() -> None:
+def test_runner_keeps_ai_search_for_other_agents() -> None:
     tools = [
-        {"function": {"name": "grok_search"}},
+        {"function": {"name": "ai_search"}},
         {"function": {"name": "web_search"}},
     ]
 
     filtered = _filter_tools_for_runtime_config(
         "info_agent",
         tools,
-        SimpleNamespace(grok_search_enabled=False),
+        SimpleNamespace(ai_search_enabled=False),
     )
 
     assert [tool["function"]["name"] for tool in filtered] == [
-        "grok_search",
+        "ai_search",
         "web_search",
     ]

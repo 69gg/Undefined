@@ -6,8 +6,8 @@ from typing import Any
 
 from Undefined.config.search import (
     DEFAULT_SEARCH_PRIORITY,
+    SEARCH_TOOL_AI,
     SEARCH_TOOL_FIRECRAWL,
-    SEARCH_TOOL_GROK,
     SEARCH_TOOL_SEARXNG,
     order_by_priority,
 )
@@ -152,15 +152,15 @@ def build_model_config_info(
         if model_name:
             parts.append(f"- 安全模型: {model_name}")
 
-    # Grok 搜索模型
-    grok_model, _ = _resolve_session_model_for_info(
-        getattr(runtime_config, "grok_model", None),
+    # 联网搜索模型
+    search_model, _ = _resolve_session_model_for_info(
+        getattr(runtime_config, "search_model", None),
         request_type=request_type,
         group_id=group_id,
         user_id=user_id,
     )
-    if grok_model:
-        model_name = getattr(grok_model, "model_name", "")
+    if search_model:
+        model_name = getattr(search_model, "model_name", "")
         if model_name:
             parts.append(f"- 搜索模型: {model_name}")
 
@@ -176,8 +176,8 @@ def build_model_config_info(
         getattr(runtime_config, "search_priority", []) or DEFAULT_SEARCH_PRIORITY
     )
     enabled_search_tools: list[str] = []
-    if bool(getattr(runtime_config, "grok_search_enabled", False)):
-        enabled_search_tools.append(SEARCH_TOOL_GROK)
+    if bool(getattr(runtime_config, "ai_search_enabled", False)):
+        enabled_search_tools.append(SEARCH_TOOL_AI)
     if bool(getattr(runtime_config, "firecrawl_search_enabled", False)):
         enabled_search_tools.append(SEARCH_TOOL_FIRECRAWL)
     if str(getattr(runtime_config, "searxng_url", "") or "").strip():

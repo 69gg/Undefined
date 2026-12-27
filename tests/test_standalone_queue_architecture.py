@@ -69,7 +69,7 @@ def _make_config(
         security_model=_make_model("security-model", 0.25),
         naga_model=_make_model("naga-model", 0.75),
         summary_model=_make_model("summary-model", 1.0),
-        grok_model=_make_model("grok-model", 1.25),
+        search_model=_make_model("search-model", 1.25),
         historian_model=_make_model(historian_name, historian_interval),
         reply_judge=SimpleNamespace(
             enabled=reply_judge_enabled,

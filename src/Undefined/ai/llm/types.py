@@ -7,8 +7,8 @@ from Undefined.config import (
     AgentModelConfig,
     ChatModelConfig,
     EmbeddingModelConfig,
-    GrokModelConfig,
     RerankModelConfig,
+    SearchModelConfig,
     SecurityModelConfig,
     VisionModelConfig,
 )
@@ -19,7 +19,7 @@ ModelConfig = (
     | AgentModelConfig
     | SecurityModelConfig
     | EmbeddingModelConfig
-    | GrokModelConfig
+    | SearchModelConfig
     | RerankModelConfig
 )
 

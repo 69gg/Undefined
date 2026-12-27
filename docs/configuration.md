@@ -493,10 +493,10 @@ Defaults:
 - When `[message_polish].queue_interval_seconds` is unset, the `__message_polish__` queue falls back to `models.message_polish.queue_interval_seconds`.
 - Environment variable prefix: `MESSAGE_POLISH_MODEL_*` (all 21 common generation-model fields).
 
-### 4.4.8 `[models.grok]` Grok Search Model
+### 4.4.8 `[models.search]` Web Search Model
 
 Purpose:
-- Used exclusively by the `grok_search` sub-tool inside `web_agent`.
+- Used exclusively by the `ai_search` sub-tool inside `web_agent` (requires a model that supports web search).
 - When calling this model, the tool injects a dedicated system prompt: using the server's current time as the baseline for "today / latest / recent", requiring searching first, issuing multiple search queries or multiple search tools, prohibiting fabrication, and citing sources in the output.
 
 Defaults:
@@ -516,8 +516,8 @@ Defaults:
 - `use_proxy=false`
 
 Notes:
-- Like other generative models, Grok supports all three `api_mode` options and full thinking/reasoning/replay configuration.
-- Reserved-field rules for `[models.grok.request_params]` are determined by the selected `api_mode`.
+- Like other generative models, `[models.search]` supports all three `api_mode` options and full thinking/reasoning/replay configuration.
+- Reserved-field rules for `[models.search.request_params]` are determined by the selected `api_mode`.
 
 ### 4.4.9 Model Pools
 
@@ -559,7 +559,7 @@ Activation conditions (all must be satisfied to enable a pool):
 
 #### 4.4.9.1 Per-Group Full-Parameter Model Overrides (`[[models.<kind>.group_models]]`)
 
-Supported across all 11 chat/generation/judging models: `chat`, `vision`, `security`, `naga`, `agent`, `historian`, `summary`, `reply_judge`, `silent_memory`, `message_polish`, and `grok` (`embedding`, `rerank`, `image_gen`, and `image_edit` remain global).
+Supported across all 11 chat/generation/judging models: `chat`, `vision`, `security`, `naga`, `agent`, `historian`, `summary`, `reply_judge`, `silent_memory`, `message_polish`, and `search` (`embedding`, `rerank`, `image_gen`, and `image_edit` remain global).
 
 - **Full parameter set**: Each `[[models.<kind>.group_models]]` entry accepts `group_ids = [...]` plus all 22 LLM parameters (`api_url`, `api_key`, `model_name`, `max_tokens`, `context_window_tokens`, `queue_interval_seconds`, `api_mode`, `thinking_*`, `reasoning_*`, `responses_*`, `prompt_cache_enabled`, `stream_enabled`, `use_proxy`, `request_params`); unset fields inherit from the primary model.
 - **Priority and fallback**:
@@ -580,7 +580,7 @@ max_tokens = 8192
 
 #### 4.4.9.2 Per-Private-Chat Full-Parameter Model Overrides (`[[models.<kind>.private_models]]`)
 
-Configured separately from `group_models` and supported across the **9 LLM models** that have private-chat runtime paths: `chat`, `vision`, `security`, `naga`, `agent`, `historian`, `summary`, `message_polish`, and `grok` (group-only `reply_judge` and `silent_memory`, as well as global `embedding`, `rerank`, `image_gen`, and `image_edit`, do not expose `private_models`).
+Configured separately from `group_models` and supported across the **9 LLM models** that have private-chat runtime paths: `chat`, `vision`, `security`, `naga`, `agent`, `historian`, `summary`, `message_polish`, and `search` (group-only `reply_judge` and `silent_memory`, as well as global `embedding`, `rerank`, `image_gen`, and `image_edit`, do not expose `private_models`).
 
 - **Full parameter set**: Each `[[models.<kind>.private_models]]` entry sets `private_ids = [...]` plus all 22 LLM parameters; unset fields inherit from the primary model.
 - **Priority and isolation**:
@@ -990,9 +990,9 @@ In source checkouts, naming private files `config/prompts/*.local.*` is recommen
 
 | Field | Default | Description |
 |---|---:|---|
-| `priority` | `["grok_search", "firecrawl_search", "web_search"]` | `web_agent` search tool priority; disabled tools are hidden, while enabled tools are guided via prompts |
+| `priority` | `["ai_search", "firecrawl_search", "web_search"]` | `web_agent` search tool priority; disabled tools are hidden, while enabled tools are guided via prompts |
 | `searxng_url` | `""` | SearXNG URL; empty disables the search wrapper |
-| `grok_search_enabled` | `false` | Whether to expose `grok_search` in `web_agent`; hidden when off |
+| `ai_search_enabled` | `false` | Whether to expose `ai_search` (using the web-search model under `[models.search]`) in `web_agent`; hidden when off |
 | `firecrawl_search_enabled` | `false` | Whether to expose `firecrawl_search` in `web_agent`; hidden when off |
 | `use_proxy` | `false` | Whether search-related HTTP requests use the proxy configured in `[proxy]` |
 
@@ -1005,12 +1005,12 @@ In source checkouts, naming private files `config/prompts/*.local.*` is recommen
 
 Additional notes:
 - `searxng_url` supports hot reload; runtime rebuilds the search client.
-- `grok_search_enabled`, `firecrawl_search_enabled`, `search.firecrawl.*`, and `priority` do not require client reconstruction; they affect `web_agent` tool exposure and prompt priority.
+- `ai_search_enabled`, `firecrawl_search_enabled`, `search.firecrawl.*`, and `priority` do not require client reconstruction; they affect `web_agent` tool exposure and prompt priority.
 - `firecrawl_search` calls Firecrawl `POST /v2/search`; sends `Authorization: Bearer` when `api_key` is set, or uses Firecrawl keyless when empty.
 
 Search service deployment notes (both are optional; if not deployed, web search can still be served by other sub-tools—see [Overview of Self-Hosted Services to Deploy Alongside](deployment.md#4-self-hosted-companion-services-overview)):
 
-- **SearXNG**: `searxng_url` must point to a working SearXNG instance—either deployed in one step via `uv run deploy up --with searxng`, or set up manually per [SearXNG Official Docs](https://docs.searxng.org/); if you already have an instance, enter its URL directly. When empty, the built-in `web_search` tool is unavailable (calls return "search feature not enabled"), while `grok_search`, `firecrawl_search`, and `crawl_webpage` are unaffected.
+- **SearXNG**: `searxng_url` must point to a working SearXNG instance—either deployed in one step via `uv run deploy up --with searxng`, or set up manually per [SearXNG Official Docs](https://docs.searxng.org/); if you already have an instance, enter its URL directly. When empty, the built-in `web_search` tool is unavailable (calls return "search feature not enabled"), while `ai_search`, `firecrawl_search`, and `crawl_webpage` are unaffected.
 - **Firecrawl**: **You can use `firecrawl_search` without self-hosting Firecrawl**. With `firecrawl_search_enabled = true`, there are three usage modes: (1) Official keyless (keep default `base_url`, leave `api_key` empty; subject to [official rate limits](https://docs.firecrawl.dev/rate-limits#keyless-no-api-key)); (2) Official + your own API Key (fill `api_key`, keep default `base_url`); (3) Self-hosted instance (point `base_url` to your instance; `api_key` can usually be empty; API contract remains `POST /v2/search`). `uv run deploy up` preserves existing tool switches, URLs, and keys when Firecrawl is not selected, rather than disabling the tool. See [Firecrawl Usage](docker-deploy.md#firecrawl-official-keyless-or-self-hosted-search) for examples; for self-hosting, refer to [Firecrawl Self-Host Docs](https://docs.firecrawl.dev/contributing/self-host) and note that its search backend may require separate setup (e.g., SearXNG).
 
 ---
@@ -1644,8 +1644,8 @@ Management's WebUI settings take effect per [§4.23](#423-webui): password and u
 - `core.group_llm_queue_max_pending` (next normal group-chat LLM enqueue uses the new cap; keeps already accepted requests and retries)
 - `onebot.file_send_mode` / `onebot.file_send_host` (new deliveries read a snapshot; in-progress deliveries and existing URL lifetimes are unchanged)
 - Model dispatch intervals / model names / model pool changes (refreshes queue intervals)
-- `models.grok.model_name` / `models.grok.queue_interval_seconds` (refreshes queue interval)
-- Non-queue fields of `models.summary` / `models.historian` / `models.grok` refresh AI runtime config without reconstructing chat, vision, or agent model clients; hot reloading `models.summary` rebuilds the summary service so `/summary`/`/sum` and `SummaryService` (e.g., `/bugfix`) immediately use the dedicated summary model config, while `summary_agent` invoked by main AI always uses `models.agent` (and the agent pool).
+- `models.search.model_name` / `models.search.queue_interval_seconds` (refreshes queue interval)
+- Non-queue fields of `models.summary` / `models.historian` / `models.search` refresh AI runtime config without reconstructing chat, vision, or agent model clients; hot reloading `models.summary` rebuilds the summary service so `/summary`/`/sum` and `SummaryService` (e.g., `/bugfix`) immediately use the dedicated summary model config, while `summary_agent` invoked by main AI always uses `models.agent` (and the agent pool).
 - `[reply_judge]` / `[message_polish]` (including their `mode` and allowlist/blacklist fields), `core.process_every_message_mode` / `process_every_message_allowed_group_ids` / `process_every_message_blocked_group_ids`, `group_models` across all 11 LLM models, `private_models` across the 9 private-chat-capable LLM models, and the model override sections (`models.reply_judge`, `models.reply_judge.reviewers`, `models.silent_memory`, `models.message_polish`, `models.naga`) hot-apply without restarting; changes to `queue_interval_seconds`, `model_name`, `group_models`, or `private_models` also refresh queue intervals.
 
 #### Message Summary Model Routing (Commonly Confused)
@@ -1663,7 +1663,7 @@ Therefore: **configuring `[models.summary]` alone affects only slash commands an
 - `skills.tool_search_*` (refreshes on-demand tool loading config for subsequent new `ask()` calls of main AI)
 - `lxmusic2api.base_url` / `lxmusic2api.api_key` (refreshes subsequent music requests and `music.*` tool visibility)
 - `search.searxng_url` (refreshes search client)
-- `search.priority` / `search.grok_search_enabled` / `search.firecrawl_search_enabled` / `search.firecrawl.*` update with runtime config for subsequent `web_agent` tool exposure and prompt priority; no restart needed.
+- `search.priority` / `search.ai_search_enabled` / `search.firecrawl_search_enabled` / `search.firecrawl.*` update with runtime config for subsequent `web_agent` tool exposure and prompt priority; no restart needed.
 - `api.tool_invoke_callback_use_proxy` updates with runtime config for subsequent Runtime tool invoke callbacks.
 - `use_proxy` in feature and model sections updates with runtime config; model requesters clear their client cache so subsequent requests select connectivity using the new toggle and `[proxy]` addresses.
 - `skills.hot_reload*` (restarts the skills hot-reload task)
@@ -1877,31 +1877,31 @@ See `src/Undefined/config/env_registry.py` for the full registry.
 | `models.embedding.model_name` | `EMBEDDING_MODEL_NAME` |
 | `models.embedding.use_proxy` | `EMBEDDING_MODEL_USE_PROXY` |
 
-#### `models.grok`
+#### `models.search`
 
 | TOML Path | Environment Variable |
 |-----------|----------|
-| `models.grok.api_key` | `GROK_MODEL_API_KEY` |
-| `models.grok.api_mode` | `GROK_MODEL_API_MODE` |
-| `models.grok.api_url` | `GROK_MODEL_API_URL` |
-| `models.grok.context_window_tokens` | `GROK_MODEL_CONTEXT_WINDOW_TOKENS` |
-| `models.grok.max_tokens` | `GROK_MODEL_MAX_TOKENS` |
-| `models.grok.model_name` | `GROK_MODEL_NAME` |
-| `models.grok.prompt_cache_enabled` | `GROK_MODEL_PROMPT_CACHE_ENABLED` |
-| `models.grok.queue_interval_seconds` | `GROK_MODEL_QUEUE_INTERVAL` |
-| `models.grok.reasoning_content_replay` | `GROK_MODEL_REASONING_CONTENT_REPLAY` |
-| `models.grok.reasoning_effort` | `GROK_MODEL_REASONING_EFFORT` |
-| `models.grok.reasoning_enabled` | `GROK_MODEL_REASONING_ENABLED` |
-| `models.grok.responses_force_stateless_replay` | `GROK_MODEL_RESPONSES_FORCE_STATELESS_REPLAY` |
-| `models.grok.responses_tool_choice_compat` | `GROK_MODEL_RESPONSES_TOOL_CHOICE_COMPAT` |
-| `models.grok.stream_enabled` | `GROK_MODEL_STREAM_ENABLED` |
-| `models.grok.system_prompt_as_user` | `GROK_MODEL_SYSTEM_PROMPT_AS_USER` |
-| `models.grok.thinking_budget_tokens` | `GROK_MODEL_THINKING_BUDGET_TOKENS` |
-| `models.grok.thinking_enabled` | `GROK_MODEL_THINKING_ENABLED` |
-| `models.grok.thinking_include_budget` | `GROK_MODEL_THINKING_INCLUDE_BUDGET` |
-| `models.grok.thinking_param_enabled` | `GROK_MODEL_THINKING_PARAM_ENABLED` |
-| `models.grok.thinking_tool_call_compat` | `GROK_MODEL_THINKING_TOOL_CALL_COMPAT` |
-| `models.grok.use_proxy` | `GROK_MODEL_USE_PROXY` |
+| `models.search.api_key` | `SEARCH_MODEL_API_KEY` |
+| `models.search.api_mode` | `SEARCH_MODEL_API_MODE` |
+| `models.search.api_url` | `SEARCH_MODEL_API_URL` |
+| `models.search.context_window_tokens` | `SEARCH_MODEL_CONTEXT_WINDOW_TOKENS` |
+| `models.search.max_tokens` | `SEARCH_MODEL_MAX_TOKENS` |
+| `models.search.model_name` | `SEARCH_MODEL_NAME` |
+| `models.search.prompt_cache_enabled` | `SEARCH_MODEL_PROMPT_CACHE_ENABLED` |
+| `models.search.queue_interval_seconds` | `SEARCH_MODEL_QUEUE_INTERVAL` |
+| `models.search.reasoning_content_replay` | `SEARCH_MODEL_REASONING_CONTENT_REPLAY` |
+| `models.search.reasoning_effort` | `SEARCH_MODEL_REASONING_EFFORT` |
+| `models.search.reasoning_enabled` | `SEARCH_MODEL_REASONING_ENABLED` |
+| `models.search.responses_force_stateless_replay` | `SEARCH_MODEL_RESPONSES_FORCE_STATELESS_REPLAY` |
+| `models.search.responses_tool_choice_compat` | `SEARCH_MODEL_RESPONSES_TOOL_CHOICE_COMPAT` |
+| `models.search.stream_enabled` | `SEARCH_MODEL_STREAM_ENABLED` |
+| `models.search.system_prompt_as_user` | `SEARCH_MODEL_SYSTEM_PROMPT_AS_USER` |
+| `models.search.thinking_budget_tokens` | `SEARCH_MODEL_THINKING_BUDGET_TOKENS` |
+| `models.search.thinking_enabled` | `SEARCH_MODEL_THINKING_ENABLED` |
+| `models.search.thinking_include_budget` | `SEARCH_MODEL_THINKING_INCLUDE_BUDGET` |
+| `models.search.thinking_param_enabled` | `SEARCH_MODEL_THINKING_PARAM_ENABLED` |
+| `models.search.thinking_tool_call_compat` | `SEARCH_MODEL_THINKING_TOOL_CALL_COMPAT` |
+| `models.search.use_proxy` | `SEARCH_MODEL_USE_PROXY` |
 
 #### `models.historian`
 
@@ -2173,6 +2173,7 @@ See `src/Undefined/config/env_registry.py` for the full registry.
 
 | TOML Path | Environment Variable |
 |-----------|----------|
+| `search.ai_search_enabled` | `AI_SEARCH_ENABLED` |
 | `search.use_proxy` | `SEARCH_USE_PROXY` |
 | `search.priority` | `SEARCH_PRIORITY` |
 | `search.searxng_url` | `SEARXNG_URL` |

@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Final
 
 from .coercers import coerce_str_list
 
-SEARCH_TOOL_GROK: Final = "grok_search"
+logger = logging.getLogger(__name__)
+
+SEARCH_TOOL_AI: Final = "ai_search"
 SEARCH_TOOL_FIRECRAWL: Final = "firecrawl_search"
 SEARCH_TOOL_SEARXNG: Final = "web_search"
 
+_LEGACY_SEARCH_TOOL_ALIASES: Final[dict[str, str]] = {
+    "grok_search": SEARCH_TOOL_AI,
+}
+
 DEFAULT_SEARCH_PRIORITY: Final[tuple[str, ...]] = (
-    SEARCH_TOOL_GROK,
+    SEARCH_TOOL_AI,
     SEARCH_TOOL_FIRECRAWL,
     SEARCH_TOOL_SEARXNG,
 )
@@ -23,10 +30,22 @@ def normalize_search_priority(value: Any) -> list[str]:
 
     raw_items = coerce_str_list(value)
     normalized: list[str] = []
+    legacy_mapped: set[str] = set()
     for item in raw_items:
-        if item not in KNOWN_SEARCH_TOOLS or item in normalized:
+        canonical = _LEGACY_SEARCH_TOOL_ALIASES.get(item, item)
+        if canonical != item:
+            legacy_mapped.add(item)
+        if canonical not in KNOWN_SEARCH_TOOLS or canonical in normalized:
             continue
-        normalized.append(item)
+        normalized.append(canonical)
+
+    for legacy_name in sorted(legacy_mapped):
+        target = _LEGACY_SEARCH_TOOL_ALIASES[legacy_name]
+        logger.warning(
+            "配置项 search.priority 中的 %s 已弃用，请改用 %s",
+            legacy_name,
+            target,
+        )
 
     if not normalized:
         return list(DEFAULT_SEARCH_PRIORITY)

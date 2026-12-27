@@ -152,7 +152,7 @@ NapCat 必需，不用在 `--with` 中填写。没有登录 QQ 时，Bot 无法�
 
 SearXNG 为 `web_agent` 中的 `web_search` 工具提供搜索结果，适合希望自己运行搜索服务的用户。选中后会自动开启 JSON 搜索接口，并写入 `[search].searxng_url`；默认浏览器入口是 `http://127.0.0.1:8080/`。
 
-已有可用实例时，可直接在配置中填写它的地址，无需重复部署。未部署且未配置可用地址时，`web_search` 不可用；`grok_search`、`firecrawl_search` 和网页读取工具不受此选项影响，按各自配置使用。
+已有可用实例时，可直接在配置中填写它的地址，无需重复部署。未部署且未配置可用地址时，`web_search` 不可用；`ai_search`、`firecrawl_search` 和网页读取工具不受此选项影响，按各自配置使用。
 
 ### Firecrawl：官方 keyless 或自托管搜索
 

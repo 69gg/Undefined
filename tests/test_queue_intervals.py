@@ -67,10 +67,10 @@ queue_interval_seconds = 0
 model_name = "summary-model"
 queue_interval_seconds = 0
 
-[models.grok]
-api_url = "https://grok.example/v1"
-api_key = "sk-grok"
-model_name = "grok-model"
+[models.search]
+api_url = "https://search.example/v1"
+api_key = "sk-search"
+model_name = "search-model"
 queue_interval_seconds = 0
 
 [models.embedding]
@@ -97,7 +97,7 @@ queue_interval_seconds = 0
     assert cfg.agent_model.queue_interval_seconds == 0.0
     assert cfg.historian_model.queue_interval_seconds == 0.0
     assert cfg.summary_model.queue_interval_seconds == 0.0
-    assert cfg.grok_model.queue_interval_seconds == 0.0
+    assert cfg.search_model.queue_interval_seconds == 0.0
     assert cfg.embedding_model.queue_interval_seconds == 0.0
     assert cfg.rerank_model.queue_interval_seconds == 0.0
 
@@ -106,7 +106,7 @@ queue_interval_seconds = 0
     assert queue_manager.get_interval("chat-pool-model") == 0.0
     assert queue_manager.get_interval("agent-model") == 0.0
     assert queue_manager.get_interval("summary-model") == 0.0
-    assert queue_manager.get_interval("grok-model") == 0.0
+    assert queue_manager.get_interval("search-model") == 0.0
     assert queue_manager.get_interval("naga-model") == 0.0
 
 
@@ -165,10 +165,10 @@ queue_interval_seconds = -1
 model_name = "summary-model"
 queue_interval_seconds = -1
 
-[models.grok]
-api_url = "https://grok.example/v1"
-api_key = "sk-grok"
-model_name = "grok-model"
+[models.search]
+api_url = "https://search.example/v1"
+api_key = "sk-search"
+model_name = "search-model"
 queue_interval_seconds = -1
 
 [models.embedding]
@@ -195,7 +195,7 @@ queue_interval_seconds = -1
     assert cfg.agent_model.queue_interval_seconds == 0.5
     assert cfg.historian_model.queue_interval_seconds == 0.0
     assert cfg.summary_model.queue_interval_seconds == 0.0
-    assert cfg.grok_model.queue_interval_seconds == 0.0
+    assert cfg.search_model.queue_interval_seconds == 0.0
     assert cfg.embedding_model.queue_interval_seconds == 0.0
     assert cfg.rerank_model.queue_interval_seconds == 0.0
 

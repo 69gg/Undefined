@@ -21,7 +21,6 @@ from .models import (
     CognitiveConfig,
     EmbeddingFeatureOverride,
     EmbeddingModelConfig,
-    GrokModelConfig,
     ImageGenConfig,
     ImageGenModelConfig,
     MemeConfig,
@@ -33,6 +32,7 @@ from .models import (
     ReplyJudgeConfig,
     ReplyJudgeReviewerEntry,
     RerankModelConfig,
+    SearchModelConfig,
     SecurityModelConfig,
     VisionModelConfig,
     WeixinConfig,
@@ -93,7 +93,7 @@ class Config:
     historian_model: AgentModelConfig
     summary_model: AgentModelConfig
     summary_model_configured: bool
-    grok_model: GrokModelConfig
+    search_model: SearchModelConfig
     model_pool_enabled: bool
     log_level: str
     log_file_path: str
@@ -138,7 +138,7 @@ class Config:
     agent_intro_hash_path: str
     search_priority: list[str]
     searxng_url: str
-    grok_search_enabled: bool
+    ai_search_enabled: bool
     firecrawl_search_enabled: bool
     firecrawl_api_key: str
     firecrawl_base_url: str
@@ -509,6 +509,16 @@ class Config:
         """兼容旧字段名，等价于 bilibili_cookie。"""
         return self.bilibili_cookie
 
+    @property
+    def grok_model(self) -> SearchModelConfig:
+        """兼容旧字段名，等价于 search_model。"""
+        return self.search_model
+
+    @property
+    def grok_search_enabled(self) -> bool:
+        """兼容旧字段名，等价于 ai_search_enabled。"""
+        return self.ai_search_enabled
+
     def allowlist_mode_enabled(self) -> bool:
         """是否启用白名单限制模式。"""
 
@@ -810,7 +820,7 @@ class Config:
                         VisionModelConfig,
                         SecurityModelConfig,
                         AgentModelConfig,
-                        GrokModelConfig,
+                        SearchModelConfig,
                         # WeixinService 等组件在构造时持有该对象，替换身份会导致
                         # 热更新后仍读到旧值，因此同样原地展开更新
                         WeixinConfig,

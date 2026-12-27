@@ -39,7 +39,7 @@ def load_finalize(ctx: dict[str, Any], *, strict: bool = True) -> None:
         "naga_model",
         "agent_model",
         "summary_model",
-        "grok_model",
+        "search_model",
     )
     if all(key in ctx for key in debug_keys):
         _log_debug_info(*(ctx[key] for key in debug_keys))

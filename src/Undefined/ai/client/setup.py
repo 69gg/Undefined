@@ -30,7 +30,7 @@ from Undefined.config import (
     VisionModelConfig,
     AgentModelConfig,
     Config,
-    GrokModelConfig,
+    SearchModelConfig,
 )
 from Undefined.context import RequestContext
 from Undefined.utils.paths import PACKAGE_ROOT
@@ -994,7 +994,7 @@ class ClientSetupMixin:
     async def request_model(
         self,
         model_config: (
-            ChatModelConfig | VisionModelConfig | AgentModelConfig | GrokModelConfig
+            ChatModelConfig | VisionModelConfig | AgentModelConfig | SearchModelConfig
         ),
         messages: list[dict[str, Any]],
         max_tokens: int = 8192,

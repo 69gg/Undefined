@@ -28,7 +28,7 @@ from Undefined.ai.transports.openai_transport import (
 )
 from Undefined.ai.parsing import extract_choices_content
 from Undefined.config.models import ChatModelConfig
-from Undefined.config.models import GrokModelConfig
+from Undefined.config.models import SearchModelConfig
 from Undefined.context import RequestContext
 from Undefined.token_usage_storage import TokenUsageStorage
 
@@ -294,7 +294,7 @@ async def test_chat_request_uses_model_reasoning_and_request_params(
 
 
 @pytest.mark.asyncio
-async def test_grok_request_defaults_to_chat_completions() -> None:
+async def test_search_request_defaults_to_chat_completions() -> None:
     requester = ModelRequester(
         http_client=httpx.AsyncClient(),
         token_usage_storage=cast(TokenUsageStorage, _FakeUsageStorage()),
@@ -305,10 +305,10 @@ async def test_grok_request_defaults_to_chat_completions() -> None:
         "_get_openai_client_for_model",
         lambda _cfg: cast(AsyncOpenAI, fake_client),
     )
-    cfg = GrokModelConfig(
-        api_url="https://grok.example/v1",
-        api_key="sk-grok",
-        model_name="grok-4-search",
+    cfg = SearchModelConfig(
+        api_url="https://search.example/v1",
+        api_key="sk-search",
+        model_name="web-search-model",
         max_tokens=1024,
         reasoning_enabled=True,
         reasoning_effort="low",
@@ -319,11 +319,11 @@ async def test_grok_request_defaults_to_chat_completions() -> None:
         model_config=cfg,
         messages=[{"role": "user", "content": "latest AI chip news"}],
         max_tokens=256,
-        call_type="grok_search",
+        call_type="ai_search",
     )
 
     assert fake_client.chat.completions.last_kwargs is not None
-    assert fake_client.chat.completions.last_kwargs["model"] == "grok-4-search"
+    assert fake_client.chat.completions.last_kwargs["model"] == "web-search-model"
     assert fake_client.chat.completions.last_kwargs["max_tokens"] == 256
     assert fake_client.chat.completions.last_kwargs["temperature"] == 0.3
     assert fake_client.chat.completions.last_kwargs["reasoning_effort"] == "low"

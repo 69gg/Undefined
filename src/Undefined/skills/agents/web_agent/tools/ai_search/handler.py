@@ -8,7 +8,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
-def _extract_grok_content(result: Any) -> str:
+def _extract_search_content(result: Any) -> str:
     payload = result
     if isinstance(result, str):
         text = result.strip()
@@ -36,7 +36,7 @@ def _extract_grok_content(result: Any) -> str:
     return str(result)
 
 
-def _build_grok_search_system_prompt(now: datetime | None = None) -> str:
+def _build_ai_search_system_prompt(now: datetime | None = None) -> str:
     current_time = (now or datetime.now().astimezone()).isoformat(timespec="seconds")
     return "\n".join(
         [
@@ -63,13 +63,13 @@ async def execute(args: dict[str, Any], context: dict[str, Any]) -> str:
         )
 
     if runtime_config is None:
-        return "Grok 搜索功能不可用（缺少运行时配置）"
-    if not bool(getattr(runtime_config, "grok_search_enabled", False)):
-        return "Grok 搜索功能未启用（search.grok_search_enabled=false）"
+        return "AI 联网搜索功能不可用（缺少运行时配置）"
+    if not bool(getattr(runtime_config, "ai_search_enabled", False)):
+        return "AI 联网搜索功能未启用（search.ai_search_enabled=false）"
 
-    grok_model = getattr(runtime_config, "grok_model", None)
-    if grok_model is None:
-        return "Grok 搜索功能不可用（models.grok 未加载）"
+    search_model = getattr(runtime_config, "search_model", None)
+    if search_model is None:
+        return "AI 联网搜索功能不可用（models.search 未加载）"
 
     raw_gid = context.get("group_id")
     gid = 0
@@ -81,8 +81,8 @@ async def execute(args: dict[str, Any], context: dict[str, Any]) -> str:
 
     req_type = str(context.get("request_type") or "").strip().lower()
     if gid > 0 and req_type != "private":
-        if hasattr(grok_model, "resolve_for_group"):
-            grok_model = grok_model.resolve_for_group(gid)
+        if hasattr(search_model, "resolve_for_group"):
+            search_model = search_model.resolve_for_group(gid)
     elif req_type != "group":
         raw_uid = context.get("user_id")
         if raw_uid is None:
@@ -93,35 +93,35 @@ async def execute(args: dict[str, Any], context: dict[str, Any]) -> str:
                 uid = int(str(raw_uid).strip())
             except (TypeError, ValueError):
                 uid = 0
-        if uid > 0 and hasattr(grok_model, "resolve_for_private"):
-            grok_model = grok_model.resolve_for_private(uid)
+        if uid > 0 and hasattr(search_model, "resolve_for_private"):
+            search_model = search_model.resolve_for_private(uid)
 
     missing = [
         key
         for key in ("api_url", "api_key", "model_name")
-        if not str(getattr(grok_model, key, "") or "").strip()
+        if not str(getattr(search_model, key, "") or "").strip()
     ]
     if missing:
-        return f"Grok 搜索模型配置不完整：缺少 models.grok.{', models.grok.'.join(missing)}"
+        return f"联网搜索模型配置不完整：缺少 models.search.{', models.search.'.join(missing)}"
 
     ai_client = context.get("ai_client")
     if ai_client is None:
-        return "Grok 搜索功能不可用（缺少 AI client）"
+        return "AI 联网搜索功能不可用（缺少 AI client）"
 
     messages = [
-        {"role": "system", "content": _build_grok_search_system_prompt()},
+        {"role": "system", "content": _build_ai_search_system_prompt()},
         {"role": "user", "content": search_request},
     ]
 
     try:
         result = await ai_client.submit_queued_llm_call(
-            model_config=grok_model,
+            model_config=search_model,
             messages=messages,
-            call_type="agent_tool:grok_search",
-            max_tokens=getattr(grok_model, "max_tokens", 8192),
+            call_type="agent_tool:ai_search",
+            max_tokens=getattr(search_model, "max_tokens", 8192),
         )
     except Exception as exc:
-        logger.exception("[grok_search] 搜索失败: %s", exc)
-        return "Grok 搜索失败，请稍后重试"
+        logger.exception("[ai_search] 搜索失败: %s", exc)
+        return "AI 联网搜索失败，请稍后重试"
 
-    return _extract_grok_content(result)
+    return _extract_search_content(result)

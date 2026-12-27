@@ -19,9 +19,9 @@ from ..coercers import (
 from ..models import (
     AgentModelConfig,
     ChatModelConfig,
-    GrokModelConfig,
     GroupModelEntry,
     PrivateModelEntry,
+    SearchModelConfig,
     SecurityModelConfig,
     VisionModelConfig,
 )
@@ -32,7 +32,7 @@ LLMModelConfig = (
     | VisionModelConfig
     | SecurityModelConfig
     | AgentModelConfig
-    | GrokModelConfig
+    | SearchModelConfig
 )
 
 

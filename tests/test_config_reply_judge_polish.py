@@ -604,7 +604,7 @@ def test_config_toml_example_contains_all_six_new_sections() -> None:
         "reply_judge",
         "silent_memory",
         "message_polish",
-        "grok",
+        "search",
     ):
         assert parsed["models"][kind]["group_models"] == [], (
             f"models.{kind}.group_models 应位于 [models.{kind}] 顶层而非 request_params"

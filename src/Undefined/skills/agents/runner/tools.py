@@ -12,7 +12,7 @@ from Undefined.skills.agents.runner.webchat_utils import (
     webchat_agent_path,
     webchat_depth,
 )
-from Undefined.config.search import SEARCH_TOOL_FIRECRAWL, SEARCH_TOOL_GROK
+from Undefined.config.search import SEARCH_TOOL_AI, SEARCH_TOOL_FIRECRAWL
 from Undefined.utils.easter_egg_calls import (
     agent_call_key,
     prepare_easter_egg_call_batch,
@@ -50,8 +50,8 @@ def _filter_tools_for_runtime_config(
     for tool in tools:
         function = tool.get("function") if isinstance(tool, dict) else None
         name = function.get("name") if isinstance(function, dict) else None
-        if name == SEARCH_TOOL_GROK and not bool(
-            getattr(runtime_config, "grok_search_enabled", False)
+        if name == SEARCH_TOOL_AI and not bool(
+            getattr(runtime_config, "ai_search_enabled", False)
         ):
             continue
         if name == SEARCH_TOOL_FIRECRAWL and not bool(

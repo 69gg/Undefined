@@ -42,7 +42,7 @@ def _make_builder(
         inverted_question_enabled=inverted_question_enabled,
         easter_egg_agent_call_message_mode=easter_egg_agent_call_message_mode,
         knowledge_enabled=False,
-        grok_search_enabled=False,
+        ai_search_enabled=False,
         chat_model=SimpleNamespace(
             model_name="gpt-test",
             pool=SimpleNamespace(enabled=False),
@@ -53,7 +53,7 @@ def _make_builder(
         agent_model=None,
         embedding_model=None,
         security_model=None,
-        grok_model=None,
+        search_model=None,
         cognitive=None,
         memes=None,
     )

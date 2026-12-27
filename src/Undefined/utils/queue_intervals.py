@@ -100,7 +100,7 @@ def build_model_queue_intervals(config: Config) -> dict[str, float]:
             summary_model.model_name,
             summary_model.queue_interval_seconds,
         ),
-        (config.grok_model.model_name, config.grok_model.queue_interval_seconds),
+        (config.search_model.model_name, config.search_model.queue_interval_seconds),
         (
             config.historian_model.model_name,
             config.historian_model.queue_interval_seconds,
@@ -127,7 +127,7 @@ def build_model_queue_intervals(config: Config) -> dict[str, float]:
         config.security_model,
         config.naga_model,
         summary_model,
-        config.grok_model,
+        config.search_model,
         config.historian_model,
     ):
         _register_group_models_if_absent(intervals, model_source)

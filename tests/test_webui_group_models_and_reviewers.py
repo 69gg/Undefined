@@ -28,7 +28,7 @@ ALL_11_MODELS: tuple[str, ...] = (
     "reply_judge",
     "silent_memory",
     "message_polish",
-    "grok",
+    "search",
 )
 
 

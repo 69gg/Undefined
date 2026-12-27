@@ -74,9 +74,9 @@ Agents are highly autonomous task processors driven by independent LLMs. When th
 
 Handles web search and webpage content scraping to obtain real-time, up-to-date information from the internet.
 
-**Sub-tools**: `grok_search` (Grok search), `firecrawl_search` (Firecrawl search), `web_search` (SearXNG search), `crawl_webpage` (webpage content extraction)
+**Sub-tools**: `ai_search` (web-search model), `firecrawl_search` (Firecrawl search), `web_search` (SearXNG search with `time_range`/`categories` filters and structured output), `crawl_webpage` (webpage content extraction)
 
-When `grok_search` is enabled, the tool injects search constraints when invoking the Grok model: use the server-provided current time as reference, invoke search capabilities first, cross-reference with multiple search queries or multiple search tools, prohibit fabrication, and cite sources in the output.
+When `ai_search` is enabled, the tool injects search constraints when invoking the web-search model configured in `[models.search]`: use the server-provided current time as reference, invoke search capabilities first, cross-reference with multiple search queries or multiple search tools, prohibit fabrication, and cite sources in the output.
 
 Search tool priority is configured by `[search].priority` and injected into the `web_agent` prompt; disabled search tools are hidden from the tool list. `firecrawl_search` supports a Firecrawl API Key and falls back to keyless search when no key is configured.
 

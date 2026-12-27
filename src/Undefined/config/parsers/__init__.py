@@ -8,7 +8,7 @@ from .embedding import (
     _parse_embedding_model_config,
     _parse_rerank_model_config,
 )
-from .grok import _parse_grok_model_config
+from .search import _parse_search_model_config
 from .group_models import (
     _clone_group_models,
     _clone_private_models,
@@ -46,7 +46,7 @@ __all__ = [
     "_parse_chat_model_config",
     "_parse_embedding_feature_overrides",
     "_parse_embedding_model_config",
-    "_parse_grok_model_config",
+    "_parse_search_model_config",
     "_parse_group_models",
     "_parse_historian_model_config",
     "_parse_image_edit_model_config",

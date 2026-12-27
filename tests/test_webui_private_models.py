@@ -26,7 +26,7 @@ PRIVATE_SUPPORTED_9_MODELS: tuple[str, ...] = (
     "historian",
     "summary",
     "message_polish",
-    "grok",
+    "search",
 )
 
 GROUP_ONLY_MODELS: tuple[str, ...] = ("reply_judge", "silent_memory")

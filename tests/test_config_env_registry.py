@@ -36,6 +36,7 @@ def test_registry_has_model_context_window_entries() -> None:
 
 def test_registry_has_search_firecrawl_entries() -> None:
     assert ENV_REGISTRY[("search", "priority")] == "SEARCH_PRIORITY"
+    assert ENV_REGISTRY[("search", "ai_search_enabled")] == "AI_SEARCH_ENABLED"
     assert (
         ENV_REGISTRY[("search", "firecrawl_search_enabled")]
         == "FIRECRAWL_SEARCH_ENABLED"
@@ -88,7 +89,7 @@ def test_generation_transport_env_keys_cover_every_primary_model() -> None:
         "security": "SECURITY",
         "naga": "NAGA",
         "agent": "AGENT",
-        "grok": "GROK",
+        "search": "SEARCH",
     }.items():
         assert ENV_REGISTRY[("models", model_name, "api_mode")] == (
             f"{prefix}_MODEL_API_MODE"

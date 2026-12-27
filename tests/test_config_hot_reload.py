@@ -143,8 +143,8 @@ def test_apply_config_updates_propagates_to_security_service() -> None:
                 model_name="naga",
                 queue_interval_seconds=1.0,
             ),
-            grok_model=SimpleNamespace(
-                model_name="grok",
+            search_model=SimpleNamespace(
+                model_name="search",
                 queue_interval_seconds=1.0,
             ),
             historian_model=SimpleNamespace(
@@ -205,8 +205,8 @@ def test_apply_config_updates_hot_reloads_ai_request_max_retries() -> None:
                 model_name="naga",
                 queue_interval_seconds=1.0,
             ),
-            grok_model=SimpleNamespace(
-                model_name="grok",
+            search_model=SimpleNamespace(
+                model_name="search",
                 queue_interval_seconds=1.0,
             ),
             historian_model=SimpleNamespace(
@@ -268,8 +268,8 @@ def test_apply_config_updates_hot_reloads_ai_model_configs() -> None:
                 model_name="naga",
                 queue_interval_seconds=1.0,
             ),
-            grok_model=SimpleNamespace(
-                model_name="grok",
+            search_model=SimpleNamespace(
+                model_name="search",
                 queue_interval_seconds=1.0,
             ),
             historian_model=SimpleNamespace(
@@ -337,8 +337,8 @@ def test_apply_config_updates_runtime_model_config_without_rebuilding_core_model
                 model_name="naga",
                 queue_interval_seconds=1.0,
             ),
-            grok_model=SimpleNamespace(
-                model_name="grok",
+            search_model=SimpleNamespace(
+                model_name="search",
                 queue_interval_seconds=1.0,
             ),
             historian_model=SimpleNamespace(
@@ -571,8 +571,8 @@ def test_apply_config_updates_hot_reloads_attachment_config(
                 model_name="naga",
                 queue_interval_seconds=1.0,
             ),
-            grok_model=SimpleNamespace(
-                model_name="grok",
+            search_model=SimpleNamespace(
+                model_name="search",
                 queue_interval_seconds=1.0,
             ),
             historian_model=SimpleNamespace(
@@ -691,7 +691,9 @@ def test_apply_config_updates_isolates_failed_step(
                 model_name="security", queue_interval_seconds=1.0
             ),
             naga_model=SimpleNamespace(model_name="naga", queue_interval_seconds=1.0),
-            grok_model=SimpleNamespace(model_name="grok", queue_interval_seconds=1.0),
+            search_model=SimpleNamespace(
+                model_name="search", queue_interval_seconds=1.0
+            ),
             historian_model=SimpleNamespace(
                 model_name="historian", queue_interval_seconds=1.0
             ),

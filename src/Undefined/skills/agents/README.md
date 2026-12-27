@@ -274,9 +274,9 @@ Sub-tools inside each Agent are automatically discovered by `AgentToolRegistry`.
 - **Capabilities**: Web search, webpage reading, source verification, and up-to-date information retrieval.
 - **Suitable for**: Searching news/announcements/docs, summarizing specific URLs, comparing multiple sources, and verifying time-sensitive questions.
 - **Not suitable for**: Structured queries like weather, gold price, trending topics, Whois, Bilibili, or arXiv search; user attachments or file parsing.
-- **Sub-tools**: `grok_search`, `firecrawl_search`, `web_search`, `crawl_webpage`.
+- **Sub-tools**: `ai_search`, `firecrawl_search`, `web_search`, `crawl_webpage`.
 - **Search priority**: Guided by `[search].priority` injected into the prompt; disabled search tools are hidden from `web_agent`'s tool list.
-- **`grok_search` parameters**: Uses `search_request`; describe the full search requirement in natural language rather than passing keywords alone.
+- **`ai_search` parameters**: Uses `search_request`; describe the full search requirement in natural language rather than passing keywords alone.
 
 ### file_analysis_agent (File Analysis Assistant)
 - **Capabilities**: Analyzes user-provided attachments, internal UIDs, URLs, legacy `file_id`s, arXiv paper IDs, Bilibili video IDs, or JM comic IDs to extract file content.

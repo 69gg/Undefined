@@ -27,7 +27,7 @@ _PROXY_ENV_KEYS = (
     "AGENT_MODEL_USE_PROXY",
     "HISTORIAN_MODEL_USE_PROXY",
     "SUMMARY_MODEL_USE_PROXY",
-    "GROK_MODEL_USE_PROXY",
+    "SEARCH_MODEL_USE_PROXY",
     "EMBEDDING_MODEL_USE_PROXY",
     "RERANK_MODEL_USE_PROXY",
     "IMAGE_GEN_MODEL_USE_PROXY",
@@ -99,7 +99,7 @@ def test_proxy_switches_default_false_and_legacy_global_ignored(
     assert cfg.agent_model.use_proxy is False
     assert cfg.historian_model.use_proxy is False
     assert cfg.summary_model.use_proxy is False
-    assert cfg.grok_model.use_proxy is False
+    assert cfg.search_model.use_proxy is False
     assert cfg.embedding_model.use_proxy is False
     assert cfg.rerank_model.use_proxy is False
     assert cfg.models_image_gen.use_proxy is False
@@ -184,10 +184,10 @@ def test_proxy_switches_parse_per_feature_and_per_model(
     }
     models["historian"] = {"model_name": "gpt-historian", "use_proxy": True}
     models["summary"] = {"model_name": "gpt-summary", "use_proxy": True}
-    models["grok"] = {
-        "api_url": "https://grok.example/v1",
-        "api_key": "sk-grok",
-        "model_name": "grok-4-search",
+    models["search"] = {
+        "api_url": "https://search.example/v1",
+        "api_key": "sk-search",
+        "model_name": "web-search-model",
         "use_proxy": True,
     }
     models["embedding"] = {
@@ -242,7 +242,7 @@ def test_proxy_switches_parse_per_feature_and_per_model(
     assert cfg.agent_model.pool.models[1].use_proxy is False
     assert cfg.historian_model.use_proxy is True
     assert cfg.summary_model.use_proxy is True
-    assert cfg.grok_model.use_proxy is True
+    assert cfg.search_model.use_proxy is True
     assert cfg.embedding_model.use_proxy is True
     assert cfg.rerank_model.use_proxy is True
     assert cfg.models_image_gen.use_proxy is True

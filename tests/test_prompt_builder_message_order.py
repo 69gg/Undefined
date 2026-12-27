@@ -89,7 +89,7 @@ def _make_builder() -> PromptBuilder:
     runtime_config = SimpleNamespace(
         keyword_reply_enabled=True,
         knowledge_enabled=True,
-        grok_search_enabled=True,
+        ai_search_enabled=True,
         chat_model=SimpleNamespace(
             model_name="gpt-5.4",
             pool=SimpleNamespace(enabled=False),
@@ -100,7 +100,7 @@ def _make_builder() -> PromptBuilder:
         agent_model=SimpleNamespace(model_name="gpt-5.4-mini"),
         embedding_model=SimpleNamespace(model_name="text-embedding-3-small"),
         security_model=SimpleNamespace(model_name="gpt-4.1-mini"),
-        grok_model=SimpleNamespace(model_name="grok-4-search"),
+        search_model=SimpleNamespace(model_name="web-search-model"),
         cognitive=SimpleNamespace(enabled=True, recent_end_summaries_inject_k=1),
         memes=SimpleNamespace(
             enabled=True,
@@ -125,7 +125,7 @@ def _make_builder_with_cognitive_service(cognitive_service: Any) -> PromptBuilde
         repeat_enabled=False,
         inverted_question_enabled=False,
         knowledge_enabled=False,
-        grok_search_enabled=False,
+        ai_search_enabled=False,
         chat_model=SimpleNamespace(
             model_name="gpt-test",
             pool=SimpleNamespace(enabled=False),
@@ -136,7 +136,7 @@ def _make_builder_with_cognitive_service(cognitive_service: Any) -> PromptBuilde
         agent_model=None,
         embedding_model=None,
         security_model=None,
-        grok_model=None,
+        search_model=None,
         cognitive=SimpleNamespace(enabled=True, recent_end_summaries_inject_k=0),
         memes=None,
     )
@@ -156,7 +156,7 @@ def _make_builder_with_system_info() -> PromptBuilder:
         repeat_enabled=False,
         inverted_question_enabled=False,
         knowledge_enabled=False,
-        grok_search_enabled=False,
+        ai_search_enabled=False,
         chat_model=SimpleNamespace(
             model_name="gpt-test",
             pool=SimpleNamespace(enabled=False),
@@ -167,7 +167,7 @@ def _make_builder_with_system_info() -> PromptBuilder:
         agent_model=None,
         embedding_model=None,
         security_model=None,
-        grok_model=None,
+        search_model=None,
         cognitive=SimpleNamespace(enabled=False, recent_end_summaries_inject_k=0),
         memes=None,
         prompt_system_info=SimpleNamespace(enabled=True),

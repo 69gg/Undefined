@@ -20,8 +20,8 @@ from Undefined.services.message_polish import MessagePolishService
 from Undefined.services.reply_judge import ReplyJudgeService
 from Undefined.services.security import SecurityService
 from Undefined.services.silent_memory import SilentMemoryService
-from Undefined.skills.agents.web_agent.tools.grok_search.handler import (
-    execute as grok_search_execute,
+from Undefined.skills.agents.web_agent.tools.ai_search.handler import (
+    execute as ai_search_execute,
 )
 
 
@@ -60,7 +60,7 @@ def _cfg_with_group_override(kind: str, *, with_pool: bool = False) -> Config:
         "features": {"pool_enabled": with_pool},
         "reply_judge": {"enabled": True, "reviewer_count": 2},
         "message_polish": {"enabled": True},
-        "search": {"grok_search_enabled": True},
+        "search": {"ai_search_enabled": True},
     }
     return Config.from_mapping(data, strict=False)
 
@@ -273,7 +273,7 @@ def test_historian_worker_resolves_group_model() -> None:
 
 
 @pytest.mark.asyncio
-async def test_reply_judge_silent_memory_polish_and_grok_route_per_group() -> None:
+async def test_reply_judge_silent_memory_polish_and_search_route_per_group() -> None:
     # reply_judge
     rj_cfg = _cfg_with_group_override("reply_judge", with_pool=True)
     rj_seen: list[str] = []
@@ -364,23 +364,23 @@ async def test_reply_judge_silent_memory_polish_and_grok_route_per_group() -> No
     await mp_svc.polish("原始回复", context={"request_type": "group", "group_id": 1001})
     assert mp_seen == ["message_polish-vip"]
 
-    # grok_search
-    grok_cfg = _cfg_with_group_override("grok")
+    # ai_search
+    search_cfg = _cfg_with_group_override("search")
     mock_ai = SimpleNamespace(
-        runtime_config=grok_cfg,
+        runtime_config=search_cfg,
         submit_queued_llm_call=AsyncMock(
             return_value={"choices": [{"message": {"content": "search result"}}]}
         ),
     )
-    res = await grok_search_execute(
+    res = await ai_search_execute(
         {"search_request": "test"},
-        {"runtime_config": grok_cfg, "ai_client": mock_ai, "group_id": 1001},
+        {"runtime_config": search_cfg, "ai_client": mock_ai, "group_id": 1001},
     )
     assert res == "search result"
     assert mock_ai.submit_queued_llm_call.await_args is not None
     assert (
         mock_ai.submit_queued_llm_call.await_args.kwargs["model_config"].model_name
-        == "grok-vip"
+        == "search-vip"
     )
 
 

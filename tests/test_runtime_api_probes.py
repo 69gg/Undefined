@@ -37,9 +37,9 @@ async def test_runtime_internal_probe_includes_chat_model_transport_fields() -> 
                 reasoning_enabled=True,
                 reasoning_effort="high",
             ),
-            grok_model=SimpleNamespace(
-                model_name="grok-4-search",
-                api_url="https://grok.example/v1",
+            search_model=SimpleNamespace(
+                model_name="web-search-model",
+                api_url="https://search.example/v1",
                 thinking_enabled=False,
                 thinking_param_enabled=True,
                 prompt_cache_enabled=True,
@@ -85,9 +85,9 @@ async def test_runtime_internal_probe_includes_chat_model_transport_fields() -> 
         "model_name": "text-embedding-3-small",
         "api_url": "https://api.example.com/...",
     }
-    assert payload["models"]["grok_model"] == {
-        "model_name": "grok-4-search",
-        "api_url": "https://grok.example/...",
+    assert payload["models"]["search_model"] == {
+        "model_name": "web-search-model",
+        "api_url": "https://search.example/...",
         "thinking_enabled": False,
         "thinking_param_enabled": True,
         "prompt_cache_enabled": True,
@@ -389,9 +389,9 @@ async def test_runtime_external_probe_skips_naga_model_when_integration_disabled
                 api_url="https://api.example.com/v1",
                 api_key="k5",
             ),
-            grok_model=SimpleNamespace(
-                model_name="grok",
-                api_url="https://grok.example/v1",
+            search_model=SimpleNamespace(
+                model_name="search-model",
+                api_url="https://search.example/v1",
                 api_key="k55",
             ),
             embedding_model=SimpleNamespace(
@@ -429,8 +429,8 @@ async def test_runtime_external_probe_skips_naga_model_when_integration_disabled
         "reason": "naga_integration_disabled",
         "model_name": "naga",
     }
-    grok_probe = next(
-        item for item in payload["results"] if item["name"] == "grok_model"
+    search_probe = next(
+        item for item in payload["results"] if item["name"] == "search_model"
     )
-    assert grok_probe["status"] == "ok"
-    assert grok_probe["model_name"] == "grok"
+    assert search_probe["status"] == "ok"
+    assert search_probe["model_name"] == "search-model"

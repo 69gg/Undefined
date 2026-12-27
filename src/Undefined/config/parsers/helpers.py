@@ -12,7 +12,7 @@ from ..models import (
     AgentModelConfig,
     ChatModelConfig,
     EmbeddingModelConfig,
-    GrokModelConfig,
+    SearchModelConfig,
     SecurityModelConfig,
     VisionModelConfig,
 )
@@ -88,7 +88,7 @@ def _log_debug_info(
     naga_model: SecurityModelConfig,
     agent_model: AgentModelConfig,
     summary_model: AgentModelConfig,
-    grok_model: GrokModelConfig,
+    search_model: SearchModelConfig,
 ) -> None:
     configs: list[
         tuple[
@@ -97,7 +97,7 @@ def _log_debug_info(
             | VisionModelConfig
             | SecurityModelConfig
             | AgentModelConfig
-            | GrokModelConfig,
+            | SearchModelConfig,
         ]
     ] = [
         ("chat", chat_model),
@@ -106,7 +106,7 @@ def _log_debug_info(
         ("naga", naga_model),
         ("agent", agent_model),
         ("summary", summary_model),
-        ("grok", grok_model),
+        ("search", search_model),
     ]
     for name, cfg in configs:
         logger.debug(

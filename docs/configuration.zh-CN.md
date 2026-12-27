@@ -493,10 +493,10 @@ Prompt caching 补充：
 - 当 `[message_polish].queue_interval_seconds` 未设置时，`__message_polish__` 独立队列发车间隔回退到 `models.message_polish.queue_interval_seconds`。
 - 环境变量前缀：`MESSAGE_POLISH_MODEL_*`（覆盖全部 21 个通用生成模型字段）。
 
-### 4.4.8 `[models.grok]` Grok 搜索模型
+### 4.4.8 `[models.search]` 联网搜索模型
 
 用途：
-- 仅供 `web_agent` 内的 `grok_search` 子工具使用。
+- 仅供 `web_agent` 内的 `ai_search` 子工具使用（需配置支持联网搜索的模型）。
 - 工具调用该模型时会注入专用 system prompt：以服务端当前时间作为“今天 / 最新 / 最近”的基准，要求先搜索、使用多组搜索查询或多个搜索工具、禁止编造，并在结果中给出来源。
 
 默认：
@@ -516,8 +516,8 @@ Prompt caching 补充：
 - `use_proxy=false`
 
 补充：
-- Grok 与其他生成模型一样支持三种 `api_mode` 及完整 thinking/reasoning/replay 配置。
-- `[models.grok.request_params]` 的保留字段规则由所选 `api_mode` 决定。
+- `[models.search]` 与其他生成模型一样支持三种 `api_mode` 及完整 thinking/reasoning/replay 配置。
+- `[models.search.request_params]` 的保留字段规则由所选 `api_mode` 决定。
 
 ### 4.4.9 模型池
 
@@ -559,7 +559,7 @@ Prompt caching 补充：
 
 #### 4.4.9.1 按群指定全量模型配置（`[[models.<kind>.group_models]]`）
 
-支持全部 11 种对话/生成/判断类模型：`chat`、`vision`、`security`、`naga`、`agent`、`historian`、`summary`、`reply_judge`、`silent_memory`、`message_polish`、`grok`（`embedding` / `rerank` / `image_gen` / `image_edit` 保持全局配置）。
+支持全部 11 种对话/生成/判断类模型：`chat`、`vision`、`security`、`naga`、`agent`、`historian`、`summary`、`reply_judge`、`silent_memory`、`message_polish`、`search`（`embedding` / `rerank` / `image_gen` / `image_edit` 保持全局配置）。
 
 - **全量参数无阉割**：每条 `[[models.<kind>.group_models]]` 都支持 `group_ids = [群号, ...]` 以及全部 22 项 LLM 参数（含 `api_url`、`api_key`、`model_name`、`max_tokens`、`context_window_tokens`、`queue_interval_seconds`、`api_mode`、`thinking_*`、`reasoning_*`、`responses_*`、`prompt_cache_enabled`、`stream_enabled`、`use_proxy`、`request_params`）；未填写字段逐项继承对应主模型。
 - **优先级与回退**：
@@ -580,7 +580,7 @@ max_tokens = 8192
 
 #### 4.4.9.2 按私聊指定全量模型配置（`[[models.<kind>.private_models]]`）
 
-与 `group_models` 完全分开配置，支持具备私聊运行路径的 **9 种 LLM 模型**：`chat`、`vision`、`security`、`naga`、`agent`、`historian`、`summary`、`message_polish`、`grok`（仅群聊触发的 `reply_judge`、`silent_memory` 以及全局模型 `embedding` / `rerank` / `image_gen` / `image_edit` 不提供 `private_models`）。
+与 `group_models` 完全分开配置，支持具备私聊运行路径的 **9 种 LLM 模型**：`chat`、`vision`、`security`、`naga`、`agent`、`historian`、`summary`、`message_polish`、`search`（仅群聊触发的 `reply_judge`、`silent_memory` 以及全局模型 `embedding` / `rerank` / `image_gen` / `image_edit` 不提供 `private_models`）。
 
 - **全量参数无阉割**：每条 `[[models.<kind>.private_models]]` 使用 `private_ids = [QQ号, ...]` 以及全部 22 项 LLM 参数；未填写字段逐项继承对应主模型。
 - **优先级与隔离**：
@@ -990,9 +990,9 @@ summary = ""
 
 | 字段 | 默认值 | 说明 |
 |---|---:|---|
-| `priority` | `["grok_search", "firecrawl_search", "web_search"]` | `web_agent` 搜索工具优先级；关闭的工具会隐藏，开启后仅通过提示词引导选择 |
+| `priority` | `["ai_search", "firecrawl_search", "web_search"]` | `web_agent` 搜索工具优先级；关闭的工具会隐藏，开启后仅通过提示词引导选择 |
 | `searxng_url` | `""` | SearXNG 地址；为空则禁用搜索包装器 |
-| `grok_search_enabled` | `false` | 是否在 `web_agent` 中暴露 `grok_search`；关闭时隐藏该工具 |
+| `ai_search_enabled` | `false` | 是否在 `web_agent` 中暴露 `ai_search`（使用 `[models.search]` 配置的联网搜索模型）；关闭时隐藏该工具 |
 | `firecrawl_search_enabled` | `false` | 是否在 `web_agent` 中暴露 `firecrawl_search`；关闭时隐藏该工具 |
 | `use_proxy` | `false` | 搜索相关 HTTP 请求是否使用 `[proxy]` 中的代理地址 |
 
@@ -1005,12 +1005,12 @@ summary = ""
 
 补充：
 - `searxng_url` 可热更新，运行时会重建搜索客户端。
-- `grok_search_enabled`、`firecrawl_search_enabled`、`search.firecrawl.*`、`priority` 不需要重建客户端；它们影响 `web_agent` 的工具暴露和提示词优先级。
+- `ai_search_enabled`、`firecrawl_search_enabled`、`search.firecrawl.*`、`priority` 不需要重建客户端；它们影响 `web_agent` 的工具暴露和提示词优先级。
 - `firecrawl_search` 调用 Firecrawl `POST /v2/search`；配置 `api_key` 时发送 `Authorization: Bearer`，为空则走 Firecrawl keyless。
 
 搜索服务部署说明（两者都是可选项，不部署时联网检索仍可由其他子工具承担，概览见[需要一并部署的自托管服务](deployment.zh-CN.md#4-需要一并部署的自托管服务概览)）：
 
-- **SearXNG**：`searxng_url` 需要指向一个可用的 SearXNG 实例，可用 `uv run deploy up --with searxng` 一键部署，或按 [SearXNG 官方部署说明](https://docs.searxng.org/) 手工搭建；已有实例时直接填写地址即可。留空时内置 `web_search` 工具不可用（调用会返回“搜索功能未启用”），`grok_search`、`firecrawl_search`、`crawl_webpage` 不受影响。
+- **SearXNG**：`searxng_url` 需要指向一个可用的 SearXNG 实例，可用 `uv run deploy up --with searxng` 一键部署，或按 [SearXNG 官方部署说明](https://docs.searxng.org/) 手工搭建；已有实例时直接填写地址即可。留空时内置 `web_search` 工具不可用（调用会返回“搜索功能未启用”），`ai_search`、`firecrawl_search`、`crawl_webpage` 不受影响。
 - **Firecrawl**：**不自部署 Firecrawl 也能使用 `firecrawl_search`**。开启 `firecrawl_search_enabled = true` 后有三种用法：① 官方 keyless（保留默认 `base_url`，`api_key` 留空，受[官方配额与限流](https://docs.firecrawl.dev/rate-limits#keyless-no-api-key)约束）；② 官方 + 自己的 API Key（填写 `api_key`，保留默认 `base_url`）；③ 自部署实例（把 `base_url` 改为自部署地址，通常可留空 `api_key`，接口契约仍为 `POST /v2/search`）。`uv run deploy up` 未选择 Firecrawl 时会保留已有的工具开关、地址与 Key，不会因此禁用工具。示例见 [Firecrawl 使用方式](docker-deploy.zh-CN.md#firecrawl官方-keyless-或自托管搜索)；自部署请参考 [Firecrawl 自托管说明](https://docs.firecrawl.dev/contributing/self-host)，并注意其搜索后端可能需要另行配置（例如 SearXNG）。
 
 ---
@@ -1644,8 +1644,8 @@ Management 的 WebUI 配置按 [§4.23](#423-webui) 的时机生效：密码和�
 - `core.group_llm_queue_max_pending`（下一次普通群聊 LLM 入队使用新上限，保留已接收请求与重试）
 - `onebot.file_send_mode` / `onebot.file_send_host`（新投递读取快照；进行中投递及旧 URL 生命周期不变）
 - 模型发车间隔 / 模型名 / 模型池变更（队列间隔刷新）
-- `models.grok.model_name` / `models.grok.queue_interval_seconds`（队列间隔刷新）
-- `models.summary` / `models.historian` / `models.grok` 的非队列字段会刷新 AI 运行时配置，但不会重建聊天、视觉或 Agent 模型客户端；其中 `models.summary` 热更新会重建摘要服务，`/summary`/`/sum`、SummaryService（如 `/bugfix`）会立即使用专用 summary 模型配置；主 AI 调用的 `summary_agent` 始终走 `models.agent`（及 agent 模型池）。
+- `models.search.model_name` / `models.search.queue_interval_seconds`（队列间隔刷新）
+- `models.summary` / `models.historian` / `models.search` 的非队列字段会刷新 AI 运行时配置，但不会重建聊天、视觉或 Agent 模型客户端；其中 `models.summary` 热更新会重建摘要服务，`/summary`/`/sum`、SummaryService（如 `/bugfix`）会立即使用专用 summary 模型配置；主 AI 调用的 `summary_agent` 始终走 `models.agent`（及 agent 模型池）。
 - `[reply_judge]` / `[message_polish]`（含各自 `mode` 与黑白名单字段）、`core.process_every_message_mode` / `process_every_message_allowed_group_ids` / `process_every_message_blocked_group_ids`、11 种模型的 `group_models`、9 种支持私聊模型的 `private_models`、以及可选模型覆盖段（`models.reply_judge`、`models.reply_judge.reviewers`、`models.silent_memory`、`models.message_polish`、`models.naga`）均支持热更新，无需重启；其中 `queue_interval_seconds`、`model_name`、`group_models` 或 `private_models` 变更同时会刷新队列间隔。
 
 #### 消息总结模型路由（易混淆）
@@ -1663,7 +1663,7 @@ Management 的 WebUI 配置按 [§4.23](#423-webui) 的时机生效：密码和�
 - `skills.tool_search_*`（主 AI 后续新 `ask()` 的按需工具加载配置刷新）
 - `lxmusic2api.base_url` / `lxmusic2api.api_key`（后续音乐请求与 `music.*` 工具可见性刷新）
 - `search.searxng_url`（搜索客户端刷新）
-- `search.priority` / `search.grok_search_enabled` / `search.firecrawl_search_enabled` / `search.firecrawl.*` 会随运行时配置更新，用于后续 `web_agent` 工具暴露和提示词优先级；无需重启。
+- `search.priority` / `search.ai_search_enabled` / `search.firecrawl_search_enabled` / `search.firecrawl.*` 会随运行时配置更新，用于后续 `web_agent` 工具暴露和提示词优先级；无需重启。
 - `api.tool_invoke_callback_use_proxy` 会随运行时配置更新，用于后续 Runtime tool invoke 回调。
 - 各功能段与模型段的 `use_proxy` 会随运行时配置更新；模型 requester 会清理 client cache，后续请求按新的开关与 `[proxy]` 地址选择连接方式。
 - `skills.hot_reload*`（技能热重载任务重启）
@@ -1877,31 +1877,31 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 | `models.embedding.model_name` | `EMBEDDING_MODEL_NAME` |
 | `models.embedding.use_proxy` | `EMBEDDING_MODEL_USE_PROXY` |
 
-#### `models.grok`
+#### `models.search`
 
 | TOML 路径 | 环境变量 |
 |-----------|----------|
-| `models.grok.api_key` | `GROK_MODEL_API_KEY` |
-| `models.grok.api_mode` | `GROK_MODEL_API_MODE` |
-| `models.grok.api_url` | `GROK_MODEL_API_URL` |
-| `models.grok.context_window_tokens` | `GROK_MODEL_CONTEXT_WINDOW_TOKENS` |
-| `models.grok.max_tokens` | `GROK_MODEL_MAX_TOKENS` |
-| `models.grok.model_name` | `GROK_MODEL_NAME` |
-| `models.grok.prompt_cache_enabled` | `GROK_MODEL_PROMPT_CACHE_ENABLED` |
-| `models.grok.queue_interval_seconds` | `GROK_MODEL_QUEUE_INTERVAL` |
-| `models.grok.reasoning_content_replay` | `GROK_MODEL_REASONING_CONTENT_REPLAY` |
-| `models.grok.reasoning_effort` | `GROK_MODEL_REASONING_EFFORT` |
-| `models.grok.reasoning_enabled` | `GROK_MODEL_REASONING_ENABLED` |
-| `models.grok.responses_force_stateless_replay` | `GROK_MODEL_RESPONSES_FORCE_STATELESS_REPLAY` |
-| `models.grok.responses_tool_choice_compat` | `GROK_MODEL_RESPONSES_TOOL_CHOICE_COMPAT` |
-| `models.grok.stream_enabled` | `GROK_MODEL_STREAM_ENABLED` |
-| `models.grok.system_prompt_as_user` | `GROK_MODEL_SYSTEM_PROMPT_AS_USER` |
-| `models.grok.thinking_budget_tokens` | `GROK_MODEL_THINKING_BUDGET_TOKENS` |
-| `models.grok.thinking_enabled` | `GROK_MODEL_THINKING_ENABLED` |
-| `models.grok.thinking_include_budget` | `GROK_MODEL_THINKING_INCLUDE_BUDGET` |
-| `models.grok.thinking_param_enabled` | `GROK_MODEL_THINKING_PARAM_ENABLED` |
-| `models.grok.thinking_tool_call_compat` | `GROK_MODEL_THINKING_TOOL_CALL_COMPAT` |
-| `models.grok.use_proxy` | `GROK_MODEL_USE_PROXY` |
+| `models.search.api_key` | `SEARCH_MODEL_API_KEY` |
+| `models.search.api_mode` | `SEARCH_MODEL_API_MODE` |
+| `models.search.api_url` | `SEARCH_MODEL_API_URL` |
+| `models.search.context_window_tokens` | `SEARCH_MODEL_CONTEXT_WINDOW_TOKENS` |
+| `models.search.max_tokens` | `SEARCH_MODEL_MAX_TOKENS` |
+| `models.search.model_name` | `SEARCH_MODEL_NAME` |
+| `models.search.prompt_cache_enabled` | `SEARCH_MODEL_PROMPT_CACHE_ENABLED` |
+| `models.search.queue_interval_seconds` | `SEARCH_MODEL_QUEUE_INTERVAL` |
+| `models.search.reasoning_content_replay` | `SEARCH_MODEL_REASONING_CONTENT_REPLAY` |
+| `models.search.reasoning_effort` | `SEARCH_MODEL_REASONING_EFFORT` |
+| `models.search.reasoning_enabled` | `SEARCH_MODEL_REASONING_ENABLED` |
+| `models.search.responses_force_stateless_replay` | `SEARCH_MODEL_RESPONSES_FORCE_STATELESS_REPLAY` |
+| `models.search.responses_tool_choice_compat` | `SEARCH_MODEL_RESPONSES_TOOL_CHOICE_COMPAT` |
+| `models.search.stream_enabled` | `SEARCH_MODEL_STREAM_ENABLED` |
+| `models.search.system_prompt_as_user` | `SEARCH_MODEL_SYSTEM_PROMPT_AS_USER` |
+| `models.search.thinking_budget_tokens` | `SEARCH_MODEL_THINKING_BUDGET_TOKENS` |
+| `models.search.thinking_enabled` | `SEARCH_MODEL_THINKING_ENABLED` |
+| `models.search.thinking_include_budget` | `SEARCH_MODEL_THINKING_INCLUDE_BUDGET` |
+| `models.search.thinking_param_enabled` | `SEARCH_MODEL_THINKING_PARAM_ENABLED` |
+| `models.search.thinking_tool_call_compat` | `SEARCH_MODEL_THINKING_TOOL_CALL_COMPAT` |
+| `models.search.use_proxy` | `SEARCH_MODEL_USE_PROXY` |
 
 #### `models.historian`
 
@@ -2173,6 +2173,7 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 
 | TOML 路径 | 环境变量 |
 |-----------|----------|
+| `search.ai_search_enabled` | `AI_SEARCH_ENABLED` |
 | `search.use_proxy` | `SEARCH_USE_PROXY` |
 | `search.priority` | `SEARCH_PRIORITY` |
 | `search.searxng_url` | `SEARXNG_URL` |
