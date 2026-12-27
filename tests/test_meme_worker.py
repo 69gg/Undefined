@@ -20,16 +20,24 @@ class _FakeQueue:
         jobs: list[tuple[str, dict[str, Any]]] | None = None,
         *,
         fail_once: bool = False,
+        dequeue_target: int = 0,
+        complete_target: int = 0,
     ) -> None:
         self._jobs = list(jobs or [])
         self._fail_once = fail_once
+        self._dequeue_target = dequeue_target
+        self._complete_target = complete_target
         self.dequeue_calls = 0
+        self.dequeue_reached = asyncio.Event()
+        self.complete_reached = asyncio.Event()
         self.completed: list[str] = []
         self.requeued: list[tuple[str, str]] = []
         self.failed: list[tuple[str, str]] = []
 
     async def dequeue(self) -> tuple[str, dict[str, Any]] | None:
         self.dequeue_calls += 1
+        if self._dequeue_target and self.dequeue_calls >= self._dequeue_target:
+            self.dequeue_reached.set()
         if self._fail_once:
             self._fail_once = False
             raise RuntimeError("queue boom")
@@ -39,6 +47,8 @@ class _FakeQueue:
 
     async def complete(self, job_id: str) -> None:
         self.completed.append(job_id)
+        if self._complete_target and len(self.completed) >= self._complete_target:
+            self.complete_reached.set()
 
     async def requeue(self, job_id: str, error: str) -> None:
         self.requeued.append((job_id, error))
@@ -59,7 +69,8 @@ async def test_meme_worker_respects_max_concurrency() -> None:
             ("job-1", {"kind": "ingest"}),
             ("job-2", {"kind": "ingest"}),
             ("job-3", {"kind": "ingest"}),
-        ]
+        ],
+        complete_target=3,
     )
     current = 0
     max_seen = 0
@@ -80,8 +91,10 @@ async def test_meme_worker_respects_max_concurrency() -> None:
     )
 
     await worker.start()
-    await asyncio.sleep(0.25)
-    await worker.stop()
+    try:
+        await asyncio.wait_for(queue.complete_reached.wait(), timeout=2.0)
+    finally:
+        await worker.stop()
 
     assert max_seen == 1
     assert queue.completed == ["job-1", "job-2", "job-3"]
@@ -89,7 +102,7 @@ async def test_meme_worker_respects_max_concurrency() -> None:
 
 @pytest.mark.asyncio
 async def test_meme_worker_handles_dequeue_errors_without_exiting() -> None:
-    queue = _FakeQueue(fail_once=True)
+    queue = _FakeQueue(fail_once=True, dequeue_target=2)
     processed: list[dict[str, Any]] = []
 
     async def _process_job(job: dict[str, Any]) -> None:
@@ -104,8 +117,10 @@ async def test_meme_worker_handles_dequeue_errors_without_exiting() -> None:
     )
 
     await worker.start()
-    await asyncio.sleep(0.12)
-    await worker.stop()
+    try:
+        await asyncio.wait_for(queue.dequeue_reached.wait(), timeout=2.0)
+    finally:
+        await worker.stop()
 
     assert queue.dequeue_calls >= 2
     assert processed == []
