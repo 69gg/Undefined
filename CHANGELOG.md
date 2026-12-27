@@ -1,3 +1,13 @@
+## v3.27.2 联网搜索工具结构化升级与 `[models.search]` 通用化重构
+
+本版本升级 `web_agent` 内置的 SearXNG 搜索工具 `web_search`，返回含标题、URL、发布时间与摘要的结构化结果并支持时间范围与分类过滤；同时将原先绑定特定品牌命名的 `[models.grok]` 与 `grok_search` 通用化重构为 `[models.search]` 与 `ai_search`（需配置支持联网搜索的模型），在模板、WebUI 与文档中全面移除旧命名，并在配置解析层保留旧字段兼容与弃用告警。
+
+- `web_search` 结构化输出与时效过滤升级：重构 `src/Undefined/skills/agents/web_agent/tools/web_search/handler.py` 与 `config.json`，改用异步线程调用 `SearxSearchWrapper.results()`（保留对仅实现 `.run()` 封装的回退兼容），输出包含标题、URL、发布时间（自动关联原始 `publishedDate`）、来源引擎与摘要的结构化条目，正确识别无结果占位项并限制 `num_results` 范围为 `1-20`；新增可选 `time_range`（`day` / `week` / `month` / `year`）与 `categories`（如 `general` / `news` / `science` / `it`）参数直接透传给 SearXNG，同步更新 `web_agent/prompt.md` 引导在查询今日/最新新闻时优先配合 `time_range` 与具体日期关键词，并在需要时调用 `crawl_webpage` 核实正文，新增 `tests/test_web_search_tool.py`。
+- `[models.grok]` → `[models.search]` 与 `grok_search` → `ai_search` 通用化重构：将模型配置段 `[models.grok]`（含 `group_models` / `private_models` / `request_params`）、环境变量 `GROK_MODEL_*`、配置类 `GrokModelConfig`、`Config.grok_model`、开关 `[search].grok_search_enabled` 与 `web_agent` 子工具 `grok_search` 统一重构为 `[models.search]`、`SEARCH_MODEL_*`、`SearchModelConfig`、`Config.search_model`、`[search].ai_search_enabled`（环境变量 `AI_SEARCH_ENABLED`）与 `ai_search`（优先级默认值更新为 `["ai_search", "firecrawl_search", "web_search"]`）；同步更新运行时探针 `/api/v1/system`、热重载、队列间隔、`build_model_config_info()`、WebUI 表单编辑器（`config-form.js`）、模板同步（`config_sync.py`）、`config.toml.example` 及全量双语文档。
+- 旧配置平滑兼容与弃用告警：配置解析层保留对旧 `[models.grok]`（含 `request_params` / `group_models` / `private_models`）、`GROK_MODEL_*` 环境变量、`search.grok_search_enabled` / `GROK_SEARCH_ENABLED` 及 `search.priority` 中 `"grok_search"` 的自动兼容回退（新配置项优先）并输出明确弃用警告；`Config` 保留只读兼容属性 `grok_model` 与 `grok_search_enabled`，并在 `tests/test_search_config.py` 与 `tests/test_ai_search_tool.py` 中补齐回归与兼容测试。
+
+---
+
 ## v3.27.1 私聊独立模型覆盖与全链路实时生效模型解析
 
 本版本为具备私聊运行路径的 9 种 LLM 模型新增与 `group_models` 完全独立的按私聊全量模型覆盖 `[[models.<kind>.private_models]]`，同步打通主对话循环、运行环境配置提示词与热重载链路上的实时生效模型解析，并完善 WebUI 表数组编辑与模板同步体验。
