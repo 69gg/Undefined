@@ -312,6 +312,13 @@ class Config:
     process_every_message_blocked_group_ids: list[int] = dataclass_field(
         default_factory=list
     )
+    # DeepSeek 搜索与抓取（带默认值，保障手工构造 Config 的兼容性）
+    deepseek_search_enabled: bool = False
+    deepseek_fetch_enabled: bool = False
+    search_fetch_priority: str = "deepseek"
+    deepseek_search_api_key: str = ""
+    deepseek_search_base_url: str = "https://api.deepseek.com"
+    deepseek_search_localization: str = ""
     _allowed_group_ids_set: set[int] = dataclass_field(
         default_factory=set,
         init=False,

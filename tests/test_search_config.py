@@ -8,7 +8,10 @@ import pytest
 
 from Undefined.config import Config
 from Undefined.config.search import (
+    FETCH_PROVIDER_CRAWL4AI,
+    FETCH_PROVIDER_DEEPSEEK,
     SEARCH_TOOL_AI,
+    SEARCH_TOOL_DEEPSEEK,
     SEARCH_TOOL_FIRECRAWL,
     SEARCH_TOOL_SEARXNG,
     order_by_priority,
@@ -30,10 +33,17 @@ def test_search_config_defaults() -> None:
 
     assert cfg.search_priority == [
         SEARCH_TOOL_AI,
+        SEARCH_TOOL_DEEPSEEK,
         SEARCH_TOOL_FIRECRAWL,
         SEARCH_TOOL_SEARXNG,
     ]
     assert cfg.ai_search_enabled is False
+    assert cfg.deepseek_search_enabled is False
+    assert cfg.deepseek_fetch_enabled is False
+    assert cfg.search_fetch_priority == FETCH_PROVIDER_DEEPSEEK
+    assert cfg.deepseek_search_api_key == ""
+    assert cfg.deepseek_search_base_url == "https://api.deepseek.com"
+    assert cfg.deepseek_search_localization == ""
     assert cfg.firecrawl_search_enabled is False
     assert cfg.firecrawl_api_key == ""
     assert cfg.firecrawl_base_url == "https://api.firecrawl.dev"
@@ -92,6 +102,7 @@ base_url = "https://firecrawl.internal/"
         SEARCH_TOOL_SEARXNG,
         SEARCH_TOOL_FIRECRAWL,
         SEARCH_TOOL_AI,
+        SEARCH_TOOL_DEEPSEEK,
     ]
     assert cfg.ai_search_enabled is True
     assert cfg.firecrawl_search_enabled is True
@@ -157,6 +168,7 @@ def test_search_config_env_vars(monkeypatch: pytest.MonkeyPatch) -> None:
         SEARCH_TOOL_FIRECRAWL,
         SEARCH_TOOL_SEARXNG,
         SEARCH_TOOL_AI,
+        SEARCH_TOOL_DEEPSEEK,
     ]
     assert cfg.ai_search_enabled is True
     assert cfg.firecrawl_search_enabled is True
@@ -198,6 +210,7 @@ def test_search_config_legacy_grok_toml_fallback_and_warnings(
     assert cfg.search_priority == [
         SEARCH_TOOL_AI,
         SEARCH_TOOL_SEARXNG,
+        SEARCH_TOOL_DEEPSEEK,
         SEARCH_TOOL_FIRECRAWL,
     ]
     assert cfg.ai_search_enabled is True
@@ -252,3 +265,75 @@ def test_search_config_prefers_models_search_over_legacy_grok(
     assert cfg.search_model.api_url == "https://new.example/v1"
     assert cfg.search_model.api_key == "sk-new"
     assert cfg.search_model.model_name == "new-search-model"
+
+
+def test_search_config_loads_deepseek_toml_and_fetch_priority(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(
+        """
+[onebot]
+ws_url = "ws://127.0.0.1:3001"
+
+[models.chat]
+api_url = "u"
+api_key = "k"
+model_name = "chat"
+
+[models.vision]
+api_url = "u"
+api_key = "k"
+model_name = "vision"
+
+[models.agent]
+api_url = "u"
+api_key = "k"
+model_name = "agent"
+
+[search]
+priority = ["deepseek_search", "web_search"]
+deepseek_search_enabled = true
+deepseek_fetch_enabled = true
+fetch_priority = "crawl4ai"
+
+[search.deepseek]
+api_key = "sk-ds-toml"
+base_url = "https://ds.internal/"
+localization = "1.2.3.4"
+""",
+        encoding="utf-8",
+    )
+
+    cfg = Config.load(config_path, strict=False)
+
+    assert cfg.search_priority == [
+        SEARCH_TOOL_DEEPSEEK,
+        SEARCH_TOOL_SEARXNG,
+        SEARCH_TOOL_AI,
+        SEARCH_TOOL_FIRECRAWL,
+    ]
+    assert cfg.deepseek_search_enabled is True
+    assert cfg.deepseek_fetch_enabled is True
+    assert cfg.search_fetch_priority == FETCH_PROVIDER_CRAWL4AI
+    assert cfg.deepseek_search_api_key == "sk-ds-toml"
+    assert cfg.deepseek_search_base_url == "https://ds.internal"
+    assert cfg.deepseek_search_localization == "1.2.3.4"
+
+
+def test_search_config_deepseek_env_and_invalid_fetch_priority(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DEEPSEEK_SEARCH_ENABLED", "true")
+    monkeypatch.setenv("DEEPSEEK_FETCH_ENABLED", "true")
+    monkeypatch.setenv("SEARCH_FETCH_PRIORITY", "invalid_engine")
+    monkeypatch.setenv("DEEPSEEK_SEARCH_API_KEY", "sk-ds-env")
+    monkeypatch.setenv("DEEPSEEK_SEARCH_BASE_URL", "https://ds.env/")
+    monkeypatch.setenv("DEEPSEEK_SEARCH_LOCALIZATION", "8.8.8.8")
+
+    cfg = Config.from_mapping(_MINIMAL_MAPPING, strict=False)
+
+    assert cfg.deepseek_search_enabled is True
+    assert cfg.deepseek_fetch_enabled is True
+    assert cfg.search_fetch_priority == FETCH_PROVIDER_DEEPSEEK
+    assert cfg.deepseek_search_api_key == "sk-ds-env"
+    assert cfg.deepseek_search_base_url == "https://ds.env"
+    assert cfg.deepseek_search_localization == "8.8.8.8"

@@ -1750,18 +1750,40 @@ show_uptime = true
 use_proxy = false
 # zh: web_agent 搜索工具优先级。关闭的工具会从可用工具中隐藏；开启后模型按该顺序优先考虑，但不会被代码硬性路由。
 # en: Search tool priority for web_agent. Disabled tools are hidden; enabled tools are preferred in this order by prompt guidance, not hard routing.
-priority = ["ai_search", "firecrawl_search", "web_search"]
+priority = ["ai_search", "deepseek_search", "firecrawl_search", "web_search"]
 # zh: SearxNG 搜索服务地址，例如 http://127.0.0.1:8849。
-# zh: 可用 uv run deploy up --with searxng 一键部署，或连接已有实例（官方说明：https://docs.searxng.org/）；留空时内置 web_search 工具不可用，ai_search / firecrawl_search / crawl_webpage 不受影响。
+# zh: 可用 uv run deploy up --with searxng 一键部署，或连接已有实例（官方说明：https://docs.searxng.org/）；留空时内置 web_search 工具不可用，ai_search / deepseek_search / firecrawl_search / crawl_webpage 不受影响。
 # en: SearxNG service URL, e.g. http://127.0.0.1:8849.
-# en: Deploy with uv run deploy up --with searxng or connect to an existing instance (official guide: https://docs.searxng.org/); when empty the built-in web_search tool is unavailable while ai_search / firecrawl_search / crawl_webpage keep working.
+# en: Deploy with uv run deploy up --with searxng or connect to an existing instance (official guide: https://docs.searxng.org/); when empty the built-in web_search tool is unavailable while ai_search / deepseek_search / firecrawl_search / crawl_webpage keep working.
 searxng_url = ""
 # zh: 是否在 web_agent 中启用 ai_search（使用 [models.search] 配置的支持联网搜索的模型）。关闭时该工具会从 web_agent 工具列表中隐藏。
 # en: Enable ai_search in web_agent (uses the web-search-capable model configured under [models.search]). When disabled, this tool is hidden from the web_agent tool list.
 ai_search_enabled = false
+# zh: 是否在 web_agent 中启用 deepseek_search（DeepSeek 网页搜索与图片搜索，共用下方 [search.deepseek].api_key）。开启后可在上方 priority 中调整优先级；关闭时该工具会隐藏。
+# en: Enable deepseek_search in web_agent (DeepSeek web & image search, sharing [search.deepseek].api_key below). Once enabled, its order can be edited in priority above; hidden when disabled.
+deepseek_search_enabled = false
+# zh: 是否启用 DeepSeek 网页抓取（Fetch API，共用下方 [search.deepseek].api_key）。开启后由 crawl_webpage 按 fetch_priority 优先调用，失败时自动回退到另一个抓取引擎。
+# en: Enable DeepSeek webpage fetching (Fetch API, sharing [search.deepseek].api_key below). When enabled, crawl_webpage routes by fetch_priority and falls back automatically on failure.
+deepseek_fetch_enabled = false
+# zh: 开启 deepseek_fetch_enabled 后的网页抓取首选引擎："deepseek"（优先 DeepSeek Fetch，失败回退 crawl4ai）或 "crawl4ai"（优先 crawl4ai，失败回退 DeepSeek Fetch）。
+# en: Preferred webpage fetch engine when deepseek_fetch_enabled is true: "deepseek" (DeepSeek Fetch first, fallback to crawl4ai) or "crawl4ai" (crawl4ai first, fallback to DeepSeek Fetch).
+fetch_priority = "deepseek"
 # zh: 是否在 web_agent 中启用 firecrawl_search。默认关闭；关闭时该工具会隐藏。无需自部署 Firecrawl，启用后可使用官方 keyless。
 # en: Enable firecrawl_search in web_agent. Disabled by default; when disabled, this tool is hidden. Self-hosting is optional; enable this to use official keyless search.
 firecrawl_search_enabled = false
+
+# zh: DeepSeek 搜索与抓取服务配置（只需配置一次 API Key，即可分别开关上方的 deepseek_search_enabled 与 deepseek_fetch_enabled）。
+# en: DeepSeek Search & Fetch service config (configure a single API key to toggle deepseek_search_enabled and deepseek_fetch_enabled independently above).
+[search.deepseek]
+# zh: DeepSeek API Key（用于 Authorization: Bearer 鉴权，Search 与 Fetch 共用）。
+# en: DeepSeek API key (used for Authorization: Bearer authentication, shared by Search and Fetch).
+api_key = ""
+# zh: DeepSeek API 基础地址（默认 https://api.deepseek.com，将自动拼接 /v1/tools/search 与 /v1/tools/fetch）。
+# en: DeepSeek API base URL (defaults to https://api.deepseek.com; /v1/tools/search and /v1/tools/fetch are appended automatically).
+base_url = "https://api.deepseek.com"
+# zh: 可选本地化 IP 地址（用于优先返回对应地区的搜索结果，留空则不指定）。
+# en: Optional localization IP address to prefer localized search results; leave empty to omit.
+localization = ""
 
 # zh: Firecrawl 搜索服务配置。
 # en: Firecrawl search service config.

@@ -95,7 +95,7 @@ The services below support QQ messaging, search, and music features; the same ap
 Impact when each service is not deployed:
 
 - **No OneBot backend**: The Bot cannot log in or send/receive any QQ messages; in strict mode, missing `onebot.ws_url` causes an immediate error and exit.
-- **No SearXNG and no usable instance configured**: `web_search` is unavailable; `ai_search`, `firecrawl_search`, and `crawl_webpage` work according to their own configurations and are unaffected.
+- **No SearXNG and no usable instance configured**: `web_search` is unavailable; `ai_search`, `deepseek_search`, `firecrawl_search`, and `crawl_webpage` work according to their own configurations and are unaffected.
 - **No self-hosted Firecrawl**: `firecrawl_search` can still be used. Set `[search].firecrawl_search_enabled = true`, keep `base_url = "https://api.firecrawl.dev"` and `api_key = ""` to use official keyless access, or fill in your own API key. `firecrawl_search` is only hidden when the tool toggle is turned off. For full examples and quota details, see [Firecrawl Usage](docker-deploy.md#firecrawl-official-keyless-or-self-hosted-search).
 - **No lxmusic2api** (or `[lxmusic2api].api_key` left empty): All `music.*` tools are hidden from the model tool list; all other features are unaffected.
 

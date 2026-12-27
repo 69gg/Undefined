@@ -10,8 +10,15 @@ from .coercers import coerce_str_list
 logger = logging.getLogger(__name__)
 
 SEARCH_TOOL_AI: Final = "ai_search"
+SEARCH_TOOL_DEEPSEEK: Final = "deepseek_search"
 SEARCH_TOOL_FIRECRAWL: Final = "firecrawl_search"
 SEARCH_TOOL_SEARXNG: Final = "web_search"
+
+FETCH_PROVIDER_DEEPSEEK: Final = "deepseek"
+FETCH_PROVIDER_CRAWL4AI: Final = "crawl4ai"
+VALID_FETCH_PRIORITIES: Final[frozenset[str]] = frozenset(
+    {FETCH_PROVIDER_DEEPSEEK, FETCH_PROVIDER_CRAWL4AI}
+)
 
 _LEGACY_SEARCH_TOOL_ALIASES: Final[dict[str, str]] = {
     "grok_search": SEARCH_TOOL_AI,
@@ -19,6 +26,7 @@ _LEGACY_SEARCH_TOOL_ALIASES: Final[dict[str, str]] = {
 
 DEFAULT_SEARCH_PRIORITY: Final[tuple[str, ...]] = (
     SEARCH_TOOL_AI,
+    SEARCH_TOOL_DEEPSEEK,
     SEARCH_TOOL_FIRECRAWL,
     SEARCH_TOOL_SEARXNG,
 )
@@ -54,6 +62,20 @@ def normalize_search_priority(value: Any) -> list[str]:
         if item not in normalized:
             normalized.append(item)
     return normalized
+
+
+def normalize_fetch_priority(value: Any) -> str:
+    """Normalize [search].fetch_priority to 'deepseek' or 'crawl4ai'."""
+    normalized = str(value or "").strip().lower()
+    if normalized in VALID_FETCH_PRIORITIES:
+        return normalized
+    if normalized:
+        logger.warning(
+            "配置项 search.fetch_priority 值无效: %r，已回退为 %s",
+            value,
+            FETCH_PROVIDER_DEEPSEEK,
+        )
+    return FETCH_PROVIDER_DEEPSEEK
 
 
 def order_by_priority(

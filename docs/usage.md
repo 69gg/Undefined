@@ -74,9 +74,9 @@ Agents are highly autonomous task processors driven by independent LLMs. When th
 
 Handles web search and webpage content scraping to obtain real-time, up-to-date information from the internet.
 
-**Sub-tools**: `ai_search` (web-search model), `firecrawl_search` (Firecrawl search), `web_search` (SearXNG search with `time_range`/`categories` filters and structured output), `crawl_webpage` (webpage content extraction)
+**Sub-tools**: `ai_search` (web-search model), `deepseek_search` (DeepSeek web & image search with automatic image attachment UID registration), `firecrawl_search` (Firecrawl search), `web_search` (SearXNG search with `time_range`/`categories` filters and structured output), `crawl_webpage` (webpage content extraction with automatic routing and fallback between DeepSeek Fetch and crawl4ai when DeepSeek Fetch is enabled)
 
-When `ai_search` is enabled, the tool injects search constraints when invoking the web-search model configured in `[models.search]`: use the server-provided current time as reference, invoke search capabilities first, cross-reference with multiple search queries or multiple search tools, prohibit fabrication, and cite sources in the output.
+When `ai_search` is enabled, the tool injects search constraints when invoking the web-search model configured in `[models.search]`: use the server-provided current time as reference, invoke search capabilities first, cross-reference with multiple search queries or multiple search tools, prohibit fabrication, and cite sources in the output. With a single `[search.deepseek].api_key`, you can independently toggle `deepseek_search_enabled` and `deepseek_fetch_enabled` and configure priorities via `[search].priority` and `[search].fetch_priority`.
 
 Search tool priority is configured by `[search].priority` and injected into the `web_agent` prompt; disabled search tools are hidden from the tool list. `firecrawl_search` supports a Firecrawl API Key and falls back to keyless search when no key is configured.
 

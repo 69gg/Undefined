@@ -2,7 +2,7 @@
     "type": "function",
     "function": {
         "name": "crawl_webpage",
-        "description": "获取指定网页的内容，返回结构化的 Markdown 格式文本。支持获取网页的标题、正文、链接等信息。",
+        "description": "获取指定网页的内容，返回结构化的 Markdown 格式文本。支持获取网页的标题、正文、链接等信息；当启用 DeepSeek Fetch 时会自动按配置的 fetch_priority 在 DeepSeek Fetch 与 crawl4ai 之间路由并在失败时自动回退。",
         "parameters": {
             "type": "object",
             "properties": {

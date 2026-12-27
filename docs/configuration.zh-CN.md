@@ -990,11 +990,22 @@ summary = ""
 
 | 字段 | 默认值 | 说明 |
 |---|---:|---|
-| `priority` | `["ai_search", "firecrawl_search", "web_search"]` | `web_agent` 搜索工具优先级；关闭的工具会隐藏，开启后仅通过提示词引导选择 |
+| `priority` | `["ai_search", "deepseek_search", "firecrawl_search", "web_search"]` | `web_agent` 搜索工具优先级；关闭的工具会隐藏，开启后仅通过提示词引导选择 |
 | `searxng_url` | `""` | SearXNG 地址；为空则禁用搜索包装器 |
 | `ai_search_enabled` | `false` | 是否在 `web_agent` 中暴露 `ai_search`（使用 `[models.search]` 配置的联网搜索模型）；关闭时隐藏该工具 |
+| `deepseek_search_enabled` | `false` | 是否在 `web_agent` 中暴露 `deepseek_search`（DeepSeek 文本与图片搜索，共用 `[search.deepseek].api_key`）；开启后可在 `priority` 中调整顺序，关闭时隐藏 |
+| `deepseek_fetch_enabled` | `false` | 是否启用 DeepSeek 网页抓取（Fetch API，共用 `[search.deepseek].api_key`）；开启后由 `crawl_webpage` 按 `fetch_priority` 路由并在失败时自动回退 |
+| `fetch_priority` | `"deepseek"` | 开启 `deepseek_fetch_enabled` 后的网页抓取首选引擎：`deepseek`（优先 DeepSeek Fetch，失败回退 crawl4ai）或 `crawl4ai`（优先 crawl4ai，失败回退 DeepSeek Fetch） |
 | `firecrawl_search_enabled` | `false` | 是否在 `web_agent` 中暴露 `firecrawl_search`；关闭时隐藏该工具 |
 | `use_proxy` | `false` | 搜索相关 HTTP 请求是否使用 `[proxy]` 中的代理地址 |
+
+#### `search.deepseek`
+
+| 字段 | 默认值 | 说明 |
+|---|---:|---|
+| `api_key` | `""` | DeepSeek API Key（Search 与 Fetch 共用，通过 `Authorization: Bearer` 鉴权） |
+| `base_url` | `"https://api.deepseek.com"` | DeepSeek API 基础地址（自动拼接 `/v1/tools/search` 与 `/v1/tools/fetch`） |
+| `localization` | `""` | 可选本地化 IP 地址，用于优先返回对应地区的搜索结果 |
 
 #### `search.firecrawl`
 
@@ -1005,12 +1016,14 @@ summary = ""
 
 补充：
 - `searxng_url` 可热更新，运行时会重建搜索客户端。
-- `ai_search_enabled`、`firecrawl_search_enabled`、`search.firecrawl.*`、`priority` 不需要重建客户端；它们影响 `web_agent` 的工具暴露和提示词优先级。
+- `ai_search_enabled`、`deepseek_search_enabled`、`deepseek_fetch_enabled`、`fetch_priority`、`search.deepseek.*`、`firecrawl_search_enabled`、`search.firecrawl.*`、`priority` 不需要重建客户端；它们实时影响 `web_agent` 的工具暴露、提示词优先级与 `crawl_webpage` 抓取路由。
+- `deepseek_search` 调用 DeepSeek `POST /v1/tools/search`，支持文本搜索（`text`，含 `site:`/`after:`/`before:`/`lang:` 等搜索语法）、以文搜图（`text_to_image`）与以图搜图（`image_to_image`，支持 URL 或会话附件 UID 自动转 Base64），图片搜索会自动将前 5 张匹配图片注册为会话附件 UID（`<attachment uid="..."/>`）。
+- `deepseek_fetch_enabled = true` 时，`crawl_webpage` 按 `fetch_priority`（`deepseek` 或 `crawl4ai`）优先调用对应引擎，并在首选失败时自动回退到另一个引擎；`deepseek_search_enabled` 与 `deepseek_fetch_enabled` 相互独立，共用同一个 `[search.deepseek].api_key`。
 - `firecrawl_search` 调用 Firecrawl `POST /v2/search`；配置 `api_key` 时发送 `Authorization: Bearer`，为空则走 Firecrawl keyless。
 
 搜索服务部署说明（两者都是可选项，不部署时联网检索仍可由其他子工具承担，概览见[需要一并部署的自托管服务](deployment.zh-CN.md#4-需要一并部署的自托管服务概览)）：
 
-- **SearXNG**：`searxng_url` 需要指向一个可用的 SearXNG 实例，可用 `uv run deploy up --with searxng` 一键部署，或按 [SearXNG 官方部署说明](https://docs.searxng.org/) 手工搭建；已有实例时直接填写地址即可。留空时内置 `web_search` 工具不可用（调用会返回“搜索功能未启用”），`ai_search`、`firecrawl_search`、`crawl_webpage` 不受影响。
+- **SearXNG**：`searxng_url` 需要指向一个可用的 SearXNG 实例，可用 `uv run deploy up --with searxng` 一键部署，或按 [SearXNG 官方部署说明](https://docs.searxng.org/) 手工搭建；已有实例时直接填写地址即可。留空时内置 `web_search` 工具不可用（调用会返回“搜索功能未启用”），`ai_search`、`deepseek_search`、`firecrawl_search`、`crawl_webpage` 不受影响。
 - **Firecrawl**：**不自部署 Firecrawl 也能使用 `firecrawl_search`**。开启 `firecrawl_search_enabled = true` 后有三种用法：① 官方 keyless（保留默认 `base_url`，`api_key` 留空，受[官方配额与限流](https://docs.firecrawl.dev/rate-limits#keyless-no-api-key)约束）；② 官方 + 自己的 API Key（填写 `api_key`，保留默认 `base_url`）；③ 自部署实例（把 `base_url` 改为自部署地址，通常可留空 `api_key`，接口契约仍为 `POST /v2/search`）。`uv run deploy up` 未选择 Firecrawl 时会保留已有的工具开关、地址与 Key，不会因此禁用工具。示例见 [Firecrawl 使用方式](docker-deploy.zh-CN.md#firecrawl官方-keyless-或自托管搜索)；自部署请参考 [Firecrawl 自托管说明](https://docs.firecrawl.dev/contributing/self-host)，并注意其搜索后端可能需要另行配置（例如 SearXNG）。
 
 ---
@@ -1663,7 +1676,7 @@ Management 的 WebUI 配置按 [§4.23](#423-webui) 的时机生效：密码和�
 - `skills.tool_search_*`（主 AI 后续新 `ask()` 的按需工具加载配置刷新）
 - `lxmusic2api.base_url` / `lxmusic2api.api_key`（后续音乐请求与 `music.*` 工具可见性刷新）
 - `search.searxng_url`（搜索客户端刷新）
-- `search.priority` / `search.ai_search_enabled` / `search.firecrawl_search_enabled` / `search.firecrawl.*` 会随运行时配置更新，用于后续 `web_agent` 工具暴露和提示词优先级；无需重启。
+- `search.priority` / `search.ai_search_enabled` / `search.deepseek_search_enabled` / `search.deepseek_fetch_enabled` / `search.fetch_priority` / `search.deepseek.*` / `search.firecrawl_search_enabled` / `search.firecrawl.*` 会随运行时配置更新，用于后续 `web_agent` 工具暴露、提示词优先级与 `crawl_webpage` 抓取路由；无需重启。
 - `api.tool_invoke_callback_use_proxy` 会随运行时配置更新，用于后续 Runtime tool invoke 回调。
 - 各功能段与模型段的 `use_proxy` 会随运行时配置更新；模型 requester 会清理 client cache，后续请求按新的开关与 `[proxy]` 地址选择连接方式。
 - `skills.hot_reload*`（技能热重载任务重启）
@@ -2174,6 +2187,12 @@ TOML 语法错误、编码错误或读取失败会中止本次加载，热重载
 | TOML 路径 | 环境变量 |
 |-----------|----------|
 | `search.ai_search_enabled` | `AI_SEARCH_ENABLED` |
+| `search.deepseek_search_enabled` | `DEEPSEEK_SEARCH_ENABLED` |
+| `search.deepseek_fetch_enabled` | `DEEPSEEK_FETCH_ENABLED` |
+| `search.fetch_priority` | `SEARCH_FETCH_PRIORITY` |
+| `search.deepseek.api_key` | `DEEPSEEK_SEARCH_API_KEY` |
+| `search.deepseek.base_url` | `DEEPSEEK_SEARCH_BASE_URL` |
+| `search.deepseek.localization` | `DEEPSEEK_SEARCH_LOCALIZATION` |
 | `search.use_proxy` | `SEARCH_USE_PROXY` |
 | `search.priority` | `SEARCH_PRIORITY` |
 | `search.searxng_url` | `SEARXNG_URL` |

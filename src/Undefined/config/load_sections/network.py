@@ -19,7 +19,7 @@ from ..coercers import (
     _normalize_base_url,
     _warn_env_fallback,
 )
-from ..search import normalize_search_priority
+from ..search import normalize_fetch_priority, normalize_search_priority
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +88,57 @@ def load_network(
             "https://api.firecrawl.dev",
         ),
         "https://api.firecrawl.dev",
+    )
+
+    deepseek_search_enabled = _coerce_bool(
+        _get_value(
+            data,
+            ("search", "deepseek_search_enabled"),
+            "DEEPSEEK_SEARCH_ENABLED",
+        ),
+        False,
+    )
+    deepseek_fetch_enabled = _coerce_bool(
+        _get_value(
+            data,
+            ("search", "deepseek_fetch_enabled"),
+            "DEEPSEEK_FETCH_ENABLED",
+        ),
+        False,
+    )
+    search_fetch_priority = normalize_fetch_priority(
+        _get_value(
+            data,
+            ("search", "fetch_priority"),
+            "SEARCH_FETCH_PRIORITY",
+        )
+    )
+    deepseek_search_api_key = _coerce_str(
+        _get_value(
+            data,
+            ("search", "deepseek", "api_key"),
+            "DEEPSEEK_SEARCH_API_KEY",
+        ),
+        "",
+    )
+    deepseek_search_base_url = _normalize_base_url(
+        _coerce_str(
+            _get_value(
+                data,
+                ("search", "deepseek", "base_url"),
+                "DEEPSEEK_SEARCH_BASE_URL",
+            ),
+            "https://api.deepseek.com",
+        ),
+        "https://api.deepseek.com",
+    )
+    deepseek_search_localization = _coerce_str(
+        _get_value(
+            data,
+            ("search", "deepseek", "localization"),
+            "DEEPSEEK_SEARCH_LOCALIZATION",
+        ),
+        "",
     )
 
     search_use_proxy = _coerce_bool(
@@ -242,6 +293,12 @@ def load_network(
         "firecrawl_search_enabled": firecrawl_search_enabled,
         "firecrawl_api_key": firecrawl_api_key,
         "firecrawl_base_url": firecrawl_base_url,
+        "deepseek_search_enabled": deepseek_search_enabled,
+        "deepseek_fetch_enabled": deepseek_fetch_enabled,
+        "search_fetch_priority": search_fetch_priority,
+        "deepseek_search_api_key": deepseek_search_api_key,
+        "deepseek_search_base_url": deepseek_search_base_url,
+        "deepseek_search_localization": deepseek_search_localization,
         "search_use_proxy": search_use_proxy,
         "http_proxy": http_proxy,
         "https_proxy": https_proxy,

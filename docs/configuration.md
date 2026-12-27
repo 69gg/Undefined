@@ -990,11 +990,22 @@ In source checkouts, naming private files `config/prompts/*.local.*` is recommen
 
 | Field | Default | Description |
 |---|---:|---|
-| `priority` | `["ai_search", "firecrawl_search", "web_search"]` | `web_agent` search tool priority; disabled tools are hidden, while enabled tools are guided via prompts |
+| `priority` | `["ai_search", "deepseek_search", "firecrawl_search", "web_search"]` | `web_agent` search tool priority; disabled tools are hidden, while enabled tools are guided via prompts |
 | `searxng_url` | `""` | SearXNG URL; empty disables the search wrapper |
 | `ai_search_enabled` | `false` | Whether to expose `ai_search` (using the web-search model under `[models.search]`) in `web_agent`; hidden when off |
+| `deepseek_search_enabled` | `false` | Whether to expose `deepseek_search` (DeepSeek web & image search, sharing `[search.deepseek].api_key`) in `web_agent`; editable in `priority` when enabled, hidden when off |
+| `deepseek_fetch_enabled` | `false` | Whether to enable DeepSeek webpage fetching (Fetch API, sharing `[search.deepseek].api_key`); when enabled, `crawl_webpage` routes per `fetch_priority` with automatic fallback |
+| `fetch_priority` | `"deepseek"` | Preferred webpage fetch engine when `deepseek_fetch_enabled` is true: `deepseek` (DeepSeek Fetch first, fallback to crawl4ai) or `crawl4ai` (crawl4ai first, fallback to DeepSeek Fetch) |
 | `firecrawl_search_enabled` | `false` | Whether to expose `firecrawl_search` in `web_agent`; hidden when off |
 | `use_proxy` | `false` | Whether search-related HTTP requests use the proxy configured in `[proxy]` |
+
+#### `search.deepseek`
+
+| Field | Default | Description |
+|---|---:|---|
+| `api_key` | `""` | DeepSeek API key (shared by Search and Fetch via `Authorization: Bearer`) |
+| `base_url` | `"https://api.deepseek.com"` | DeepSeek API base URL (`/v1/tools/search` and `/v1/tools/fetch` are appended automatically) |
+| `localization` | `""` | Optional IP address to prefer localized search results |
 
 #### `search.firecrawl`
 
@@ -1005,12 +1016,14 @@ In source checkouts, naming private files `config/prompts/*.local.*` is recommen
 
 Additional notes:
 - `searxng_url` supports hot reload; runtime rebuilds the search client.
-- `ai_search_enabled`, `firecrawl_search_enabled`, `search.firecrawl.*`, and `priority` do not require client reconstruction; they affect `web_agent` tool exposure and prompt priority.
+- `ai_search_enabled`, `deepseek_search_enabled`, `deepseek_fetch_enabled`, `fetch_priority`, `search.deepseek.*`, `firecrawl_search_enabled`, `search.firecrawl.*`, and `priority` do not require client reconstruction; they update `web_agent` tool exposure, prompt priority, and `crawl_webpage` routing live.
+- `deepseek_search` calls DeepSeek `POST /v1/tools/search`, supporting text search (`text`, with operators such as `site:`, `after:`, `before:`, `lang:`), text-to-image (`text_to_image`), and image-to-image (`image_to_image`, accepting either a URL or a session attachment UID auto-encoded as Base64). Image searches automatically register up to the first 5 matched images as session attachment UIDs (`<attachment uid="..."/>`).
+- When `deepseek_fetch_enabled = true`, `crawl_webpage` routes first to the engine selected by `fetch_priority` (`deepseek` or `crawl4ai`) and falls back automatically to the other engine on failure. `deepseek_search_enabled` and `deepseek_fetch_enabled` can be toggled independently while sharing a single `[search.deepseek].api_key`.
 - `firecrawl_search` calls Firecrawl `POST /v2/search`; sends `Authorization: Bearer` when `api_key` is set, or uses Firecrawl keyless when empty.
 
 Search service deployment notes (both are optional; if not deployed, web search can still be served by other sub-tools—see [Overview of Self-Hosted Services to Deploy Alongside](deployment.md#4-self-hosted-companion-services-overview)):
 
-- **SearXNG**: `searxng_url` must point to a working SearXNG instance—either deployed in one step via `uv run deploy up --with searxng`, or set up manually per [SearXNG Official Docs](https://docs.searxng.org/); if you already have an instance, enter its URL directly. When empty, the built-in `web_search` tool is unavailable (calls return "search feature not enabled"), while `ai_search`, `firecrawl_search`, and `crawl_webpage` are unaffected.
+- **SearXNG**: `searxng_url` must point to a working SearXNG instance—either deployed in one step via `uv run deploy up --with searxng`, or set up manually per [SearXNG Official Docs](https://docs.searxng.org/); if you already have an instance, enter its URL directly. When empty, the built-in `web_search` tool is unavailable (calls return "search feature not enabled"), while `ai_search`, `deepseek_search`, `firecrawl_search`, and `crawl_webpage` are unaffected.
 - **Firecrawl**: **You can use `firecrawl_search` without self-hosting Firecrawl**. With `firecrawl_search_enabled = true`, there are three usage modes: (1) Official keyless (keep default `base_url`, leave `api_key` empty; subject to [official rate limits](https://docs.firecrawl.dev/rate-limits#keyless-no-api-key)); (2) Official + your own API Key (fill `api_key`, keep default `base_url`); (3) Self-hosted instance (point `base_url` to your instance; `api_key` can usually be empty; API contract remains `POST /v2/search`). `uv run deploy up` preserves existing tool switches, URLs, and keys when Firecrawl is not selected, rather than disabling the tool. See [Firecrawl Usage](docker-deploy.md#firecrawl-official-keyless-or-self-hosted-search) for examples; for self-hosting, refer to [Firecrawl Self-Host Docs](https://docs.firecrawl.dev/contributing/self-host) and note that its search backend may require separate setup (e.g., SearXNG).
 
 ---
@@ -1663,7 +1676,7 @@ Therefore: **configuring `[models.summary]` alone affects only slash commands an
 - `skills.tool_search_*` (refreshes on-demand tool loading config for subsequent new `ask()` calls of main AI)
 - `lxmusic2api.base_url` / `lxmusic2api.api_key` (refreshes subsequent music requests and `music.*` tool visibility)
 - `search.searxng_url` (refreshes search client)
-- `search.priority` / `search.ai_search_enabled` / `search.firecrawl_search_enabled` / `search.firecrawl.*` update with runtime config for subsequent `web_agent` tool exposure and prompt priority; no restart needed.
+- `search.priority` / `search.ai_search_enabled` / `search.deepseek_search_enabled` / `search.deepseek_fetch_enabled` / `search.fetch_priority` / `search.deepseek.*` / `search.firecrawl_search_enabled` / `search.firecrawl.*` update with runtime config for subsequent `web_agent` tool exposure, prompt priority, and `crawl_webpage` routing; no restart needed.
 - `api.tool_invoke_callback_use_proxy` updates with runtime config for subsequent Runtime tool invoke callbacks.
 - `use_proxy` in feature and model sections updates with runtime config; model requesters clear their client cache so subsequent requests select connectivity using the new toggle and `[proxy]` addresses.
 - `skills.hot_reload*` (restarts the skills hot-reload task)
@@ -2174,6 +2187,12 @@ See `src/Undefined/config/env_registry.py` for the full registry.
 | TOML Path | Environment Variable |
 |-----------|----------|
 | `search.ai_search_enabled` | `AI_SEARCH_ENABLED` |
+| `search.deepseek_search_enabled` | `DEEPSEEK_SEARCH_ENABLED` |
+| `search.deepseek_fetch_enabled` | `DEEPSEEK_FETCH_ENABLED` |
+| `search.fetch_priority` | `SEARCH_FETCH_PRIORITY` |
+| `search.deepseek.api_key` | `DEEPSEEK_SEARCH_API_KEY` |
+| `search.deepseek.base_url` | `DEEPSEEK_SEARCH_BASE_URL` |
+| `search.deepseek.localization` | `DEEPSEEK_SEARCH_LOCALIZATION` |
 | `search.use_proxy` | `SEARCH_USE_PROXY` |
 | `search.priority` | `SEARCH_PRIORITY` |
 | `search.searxng_url` | `SEARXNG_URL` |

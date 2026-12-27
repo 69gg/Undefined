@@ -522,6 +522,8 @@ const FIELD_SELECT_OPTIONS = {
     ],
     // path -> options key mapping (underscore-separated segments)
     image_gen_provider: ["xingzhige", "models"],
+    search_fetch_priority: ["deepseek", "crawl4ai"],
+    fetch_priority: ["deepseek", "crawl4ai"],
 };
 
 function normalizeSelectOption(option) {

@@ -38,6 +38,21 @@ def test_registry_has_search_firecrawl_entries() -> None:
     assert ENV_REGISTRY[("search", "priority")] == "SEARCH_PRIORITY"
     assert ENV_REGISTRY[("search", "ai_search_enabled")] == "AI_SEARCH_ENABLED"
     assert (
+        ENV_REGISTRY[("search", "deepseek_search_enabled")] == "DEEPSEEK_SEARCH_ENABLED"
+    )
+    assert (
+        ENV_REGISTRY[("search", "deepseek_fetch_enabled")] == "DEEPSEEK_FETCH_ENABLED"
+    )
+    assert ENV_REGISTRY[("search", "fetch_priority")] == "SEARCH_FETCH_PRIORITY"
+    assert ENV_REGISTRY[("search", "deepseek", "api_key")] == "DEEPSEEK_SEARCH_API_KEY"
+    assert (
+        ENV_REGISTRY[("search", "deepseek", "base_url")] == "DEEPSEEK_SEARCH_BASE_URL"
+    )
+    assert (
+        ENV_REGISTRY[("search", "deepseek", "localization")]
+        == "DEEPSEEK_SEARCH_LOCALIZATION"
+    )
+    assert (
         ENV_REGISTRY[("search", "firecrawl_search_enabled")]
         == "FIRECRAWL_SEARCH_ENABLED"
     )

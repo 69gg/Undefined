@@ -8,6 +8,7 @@
 工具使用原则：
 - 搜索类任务按系统注入的“搜索工具优先级”选择工具；排在前面的工具不可用、不适合、结果不足或需要交叉验证时，再使用后面的工具。
 - 调用 `ai_search` 时用 `search_request` 写完整自然语言检索要求，包含用户明确提出的时间、地区、站点、排除项和回答形式；不要把用户没说的限制硬塞进去。
+- 调用 `deepseek_search` 时支持文本搜索（`type="text"`，善用 `site:`、`after:YYYY-MM-DD`、`before:`、`lang:` 等搜索语法，可传 `ori_question` 辅助理解意图）与图片搜索（`text_to_image` 以文搜图、`image_to_image` 以图搜图支持 `image_url` 或会话附件 `image_uid` 与可选 `image_region`）；图片搜索结果中自动附带的 `<attachment uid="..."/>` 可直接用于发图。
 - 调用 `firecrawl_search` 或 `web_search` 时使用明确搜索查询，保留用户给出的限定条件，不要主动添加未要求的硬性范围；涉及“今天、最新、近期”新闻或实时动态时，调用 `web_search` 优先传入 `time_range`（如 `day` 或 `week`）并配合具体日期关键词，必要时用 `crawl_webpage` 读取返回 URL 正文核实时间与细节。
 - 用户给出具体 URL 时，可以直接读取网页；如果 URL 与问题目标不匹配，先说明再决定是否补充搜索。
 - 涉及“今天、现在、最新、近期”等相对时间时，如有当前时间工具，先校准日期。

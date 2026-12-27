@@ -152,7 +152,7 @@ NapCat is required and does not need to be passed to `--with`. Without logging i
 
 SearXNG supplies search results for the `web_search` tool in `web_agent`, ideal if you want to run your own search backend. Selecting it automatically enables the JSON search endpoint and populates `[search].searxng_url`; the default browser entrypoint is `http://127.0.0.1:8080/`.
 
-If you already have a usable instance, fill its URL directly into the configuration without redeploying. When neither deployed nor configured, `web_search` is unavailable; `ai_search`, `firecrawl_search`, and webpage reading tools are unaffected and follow their own settings.
+If you already have a usable instance, fill its URL directly into the configuration without redeploying. When neither deployed nor configured, `web_search` is unavailable; `ai_search`, `deepseek_search`, `firecrawl_search`, and webpage reading tools are unaffected and follow their own settings.
 
 ### Firecrawl: Official Keyless or Self-Hosted Search
 

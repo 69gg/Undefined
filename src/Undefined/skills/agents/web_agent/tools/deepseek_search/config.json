@@ -1,0 +1,52 @@
+{
+    "type": "function",
+    "function": {
+        "name": "deepseek_search",
+        "description": "使用 DeepSeek Search API 进行网页文本搜索与图片搜索（支持 text 文本搜索、text_to_image 以文搜图、image_to_image 以图搜图）。是否优先使用取决于当前 search.priority 配置。文本搜索返回标题、URL、站点名、东八区发布时间、排序评分、权威性与长摘要（适合模型阅读），支持 site:、-site:、-、-\"...\"、\"...\"、lang:、after:、before: 等搜索语法（查最新/近期新闻时善用 after:YYYY-MM-DD）；图片搜索会自动把前几张匹配图片注册为会话附件 UID（<attachment uid=\"...\"/>）方便直接发图。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "type": {
+                    "type": "string",
+                    "enum": ["text", "text_to_image", "image_to_image"],
+                    "description": "搜索类型：text（默认，网页文本搜索）、text_to_image（以文搜图）、image_to_image（以图搜图）。"
+                },
+                "query": {
+                    "type": "string",
+                    "description": "搜索词（1～10000 字符）。text 与 text_to_image 必填，image_to_image 可选作为辅助检索词。支持 site:、-site:、-、\"...\"、lang:、after:、before: 等语法。"
+                },
+                "count": {
+                    "type": "integer",
+                    "description": "返回结果条数（默认 10，范围 1～50）。"
+                },
+                "ori_question": {
+                    "type": "string",
+                    "description": "可选，触发搜索的用户原始问题（1～10000 字符），有助于搜索引擎更好理解检索意图。"
+                },
+                "need_content": {
+                    "type": "boolean",
+                    "description": "是否在结果中包含网页正文/图文分段（默认 false；普通检索用默认摘要 summary 即可，仅在确需原文细节时传 true）。"
+                },
+                "image_url": {
+                    "type": "string",
+                    "description": "仅 type=image_to_image 时使用：查询图片的 HTTP/HTTPS URL（不含用户名密码，长度 <= 8192），与 image_uid 二选一。"
+                },
+                "image_uid": {
+                    "type": "string",
+                    "description": "仅 type=image_to_image 时使用：当前会话中的图片附件 UID（如 pic_xxxxxxxx），自动读取并编码为 Base64，与 image_url 二选一。"
+                },
+                "image_region": {
+                    "type": "object",
+                    "description": "仅 type=image_to_image 时可选：查询图片中参与搜索的相对坐标区域 [0, 1]，要求 x_max > x_min 且 y_max > y_min。",
+                    "properties": {
+                        "x_min": {"type": "number"},
+                        "y_min": {"type": "number"},
+                        "x_max": {"type": "number"},
+                        "y_max": {"type": "number"}
+                    }
+                }
+            },
+            "required": []
+        }
+    }
+}

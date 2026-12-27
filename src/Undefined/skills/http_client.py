@@ -16,7 +16,12 @@ from Undefined.skills.http_config import (
 logger = logging.getLogger(__name__)
 
 
-def _should_retry_http_status(status_code: int) -> bool:
+def _should_retry_http_status(
+    status_code: int,
+    extra_retry_statuses: frozenset[int] | None = None,
+) -> bool:
+    if extra_retry_statuses and status_code in extra_retry_statuses:
+        return True
     return status_code == 429 or 500 <= status_code < 600
 
 
@@ -39,6 +44,7 @@ async def request_with_retry(
     context: dict[str, Any] | None = None,
     retries: int | None = None,
     proxy_scope: str = "search",
+    retry_status_codes: frozenset[int] | None = None,
 ) -> httpx.Response:
     request_timeout = (
         timeout if timeout is not None else get_request_timeout(default_timeout)
@@ -76,7 +82,7 @@ async def request_with_retry(
                     headers=headers,
                 )
                 if (
-                    _should_retry_http_status(response.status_code)
+                    _should_retry_http_status(response.status_code, retry_status_codes)
                     and attempt < request_retries
                 ):
                     delay = _retry_delay(attempt)
@@ -99,7 +105,9 @@ async def request_with_retry(
                 last_exception = exc
                 if attempt >= request_retries:
                     break
-                if not _should_retry_http_status(exc.response.status_code):
+                if not _should_retry_http_status(
+                    exc.response.status_code, retry_status_codes
+                ):
                     break
                 delay = _retry_delay(attempt)
                 logger.warning(

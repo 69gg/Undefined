@@ -7,6 +7,7 @@ from typing import Any
 from Undefined.config.search import (
     DEFAULT_SEARCH_PRIORITY,
     SEARCH_TOOL_AI,
+    SEARCH_TOOL_DEEPSEEK,
     SEARCH_TOOL_FIRECRAWL,
     SEARCH_TOOL_SEARXNG,
     order_by_priority,
@@ -178,6 +179,8 @@ def build_model_config_info(
     enabled_search_tools: list[str] = []
     if bool(getattr(runtime_config, "ai_search_enabled", False)):
         enabled_search_tools.append(SEARCH_TOOL_AI)
+    if bool(getattr(runtime_config, "deepseek_search_enabled", False)):
+        enabled_search_tools.append(SEARCH_TOOL_DEEPSEEK)
     if bool(getattr(runtime_config, "firecrawl_search_enabled", False)):
         enabled_search_tools.append(SEARCH_TOOL_FIRECRAWL)
     if str(getattr(runtime_config, "searxng_url", "") or "").strip():

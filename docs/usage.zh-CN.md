@@ -74,9 +74,9 @@ Undefined 搭载了基于 ChromaDB 向量数据库的后台认知系统，无需
 
 负责网页搜索和网页内容爬取，能够获取互联网上的实时最新信息。
 
-**子工具**：`ai_search`（联网搜索模型）、`firecrawl_search`（Firecrawl 搜索）、`web_search`（SearXNG 搜索，支持 `time_range` / `categories` 过滤与结构化输出）、`crawl_webpage`（网页内容提取）
+**子工具**：`ai_search`（联网搜索模型）、`deepseek_search`（DeepSeek 文本与图片搜索，支持自动注册图片附件 UID）、`firecrawl_search`（Firecrawl 搜索）、`web_search`（SearXNG 搜索，支持 `time_range` / `categories` 过滤与结构化输出）、`crawl_webpage`（网页内容提取，开启 DeepSeek Fetch 后按 `fetch_priority` 在 DeepSeek Fetch 与 crawl4ai 间自动路由并失败回退）
 
-启用 `ai_search` 后，工具会在调用 `[models.search]` 配置的联网搜索模型时注入检索约束：以服务端提供的当前时间为准，先调用搜索能力，使用多组搜索查询或多个搜索工具进行交叉检索，禁止编造，并在输出中给出来源。
+启用 `ai_search` 后，工具会在调用 `[models.search]` 配置的联网搜索模型时注入检索约束：以服务端提供的当前时间为准，先调用搜索能力，使用多组搜索查询或多个搜索工具进行交叉检索，禁止编造，并在输出中给出来源。配置单个 `[search.deepseek].api_key` 后可分别启用 `deepseek_search_enabled` 与 `deepseek_fetch_enabled`，并在 `[search].priority` 与 `[search].fetch_priority` 中自定义优先级。
 
 搜索工具优先级由 `[search].priority` 配置并注入 `web_agent` 提示词；关闭的搜索工具会从工具列表中隐藏。`firecrawl_search` 支持 Firecrawl API Key，未配置 Key 时使用 keyless 搜索。
 

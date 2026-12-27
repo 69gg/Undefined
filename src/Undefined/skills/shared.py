@@ -8,8 +8,12 @@
 from __future__ import annotations
 
 from collections.abc import Coroutine
+import asyncio
+import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from jmcpy import Genre, SearchTarget, SortBy, SubGenre, TimeRange
@@ -199,6 +203,110 @@ async def jm_send_book(
     )
 
 
+def resolve_attachment_scope_key(context: dict[str, Any]) -> str:
+    """解析当前会话的附件作用域键。"""
+    scope_key = str(context.get("scope_key") or "").strip()
+    if scope_key:
+        return scope_key
+    from Undefined.attachments import scope_from_context
+
+    return str(scope_from_context(context) or "").strip()
+
+
+async def resolve_attachment_local_bytes(
+    context: dict[str, Any],
+    uid: str,
+    *,
+    max_bytes: int,
+) -> tuple[bytes | None, str | None]:
+    """按附件 UID 读取本地文件字节，并执行大小校验。"""
+    cleaned_uid = str(uid or "").strip()
+    if not cleaned_uid:
+        return None, "附件 UID 不能为空"
+
+    registry = context.get("attachment_registry")
+    if registry is None:
+        return None, f"无法解析附件 {cleaned_uid}：缺少 attachment_registry"
+
+    scope_key = resolve_attachment_scope_key(context)
+    if not scope_key:
+        return None, f"无法解析附件 {cleaned_uid}：缺少会话作用域"
+
+    try:
+        load_fn = getattr(registry, "load", None)
+        if callable(load_fn):
+            await load_fn()
+        resolve_async = getattr(registry, "resolve_async", None)
+        if callable(resolve_async):
+            record = await resolve_async(cleaned_uid, scope_key)
+        else:
+            record = registry.resolve(cleaned_uid, scope_key)
+        if record is None:
+            return None, f"当前会话中未找到附件：{cleaned_uid}"
+
+        ensure_local_file = getattr(registry, "ensure_local_file", None)
+        if callable(ensure_local_file):
+            local_path = await ensure_local_file(record)
+        else:
+            raw_path = getattr(record, "local_path", None)
+            local_path = Path(raw_path) if raw_path else None
+        if local_path is None or not Path(local_path).is_file():
+            return None, f"附件本地文件不可用：{cleaned_uid}"
+
+        path_obj = Path(local_path)
+        size = await asyncio.to_thread(lambda: path_obj.stat().st_size)
+        if size <= 0:
+            return None, f"附件文件为空：{cleaned_uid}"
+        if size > max_bytes:
+            max_mb = max_bytes // (1024 * 1024)
+            return None, f"附件 {cleaned_uid} 大小超过限制（上限 {max_mb} MiB）"
+        data = await asyncio.to_thread(path_obj.read_bytes)
+        return data, None
+    except Exception as exc:
+        logger.warning("读取附件失败: uid=%s err=%s", cleaned_uid, exc)
+        return None, f"读取附件 {cleaned_uid} 失败：{exc}"
+
+
+async def register_remote_image_attachment(
+    context: dict[str, Any],
+    url: str,
+    *,
+    display_name: str,
+    source_kind: str = "deepseek_image_search",
+) -> str | None:
+    """将远程图片 URL 注册为当前会话的附件，成功返回 uid，失败返回 None。"""
+    cleaned_url = str(url or "").strip()
+    if not cleaned_url:
+        return None
+
+    registry = context.get("attachment_registry")
+    if registry is None:
+        return None
+
+    scope_key = resolve_attachment_scope_key(context)
+    if not scope_key:
+        return None
+
+    register_fn = getattr(registry, "register_remote_url", None)
+    if not callable(register_fn):
+        return None
+
+    try:
+        record = await register_fn(
+            scope_key,
+            cleaned_url,
+            kind="image",
+            display_name=display_name or "search_image.jpg",
+            source_kind=source_kind,
+            source_ref=cleaned_url,
+        )
+        uid = str(getattr(record, "uid", "") or "").strip()
+        return uid or None
+    except Exception as exc:
+        logger.warning("注册搜索图片附件失败: url=%s err=%s", cleaned_url, exc)
+        return None
+
+
 __all__ = [
     "delete_download_cache_directory",
     "download_cache_root",
@@ -210,5 +318,8 @@ __all__ = [
     "jm_send_book",
     "parse_positive_int",
     "private_access_error",
+    "register_remote_image_attachment",
+    "resolve_attachment_local_bytes",
+    "resolve_attachment_scope_key",
     "resolve_download_cache_path",
 ]

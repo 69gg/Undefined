@@ -274,8 +274,8 @@ mv skills/tools/my_tool skills/agents/my_agent/tools/
 - **功能**：联网搜索、网页阅读、来源核验和最新信息获取。
 - **适用场景**：新闻/公告/资料搜索、指定 URL 摘要、多来源对比、时效性问题核验。
 - **不适用**：天气、金价、热搜、Whois、B 站、arXiv 检索等结构化查询；用户附件或文件解析。
-- **子工具**：`ai_search`, `firecrawl_search`, `web_search`, `crawl_webpage`。
-- **搜索优先级**：由 `[search].priority` 注入提示词引导，关闭的搜索工具会从 `web_agent` 工具列表中隐藏。
+- **子工具**：`ai_search`, `deepseek_search`, `firecrawl_search`, `web_search`, `crawl_webpage`。
+- **搜索优先级**：由 `[search].priority` 注入提示词引导，关闭的搜索工具会从 `web_agent` 工具列表中隐藏；网页抓取在开启 `[search].deepseek_fetch_enabled` 后由 `crawl_webpage` 按 `[search].fetch_priority` 在 DeepSeek Fetch 与 crawl4ai 间自动路由与回退。
 - **ai_search 参数**：使用 `search_request`，用自然语言完整叙述搜索要求，不要只传关键词。
 
 ### file_analysis_agent（文件分析助手）
