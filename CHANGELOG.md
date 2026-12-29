@@ -1,3 +1,12 @@
+## v3.27.3 适度放宽群聊双评与主提示词的同话题追问判定
+
+本版本针对 `bot_trigger="none"` 时无 `@` 但明显承接上下文的明确追问与任务指令易被误判静默的问题，分层调整群聊双评与主提示词的收件人闸门规则，不设机械时间间隔限制，仅依据话题连续性与对话流判定，同时保留强负向边界与纯提示词改动范围。
+
+- 群聊双评提示词放宽（`res/prompts/reply_judge.xml`）：在无明显负向证据（未 `@`/回复他人、非两人来回对话、非纯闲聊/表情/纯图无问题、非第三人称提及、未被新话题打断）前提下，允许将紧随相关讨论且高度可能指向 Undefined 的同话题明确追问或任务指令（查询、统计、核实、总结、操作等）按 `confidence="medium"` 放行交由主模型二次把关；明确不设固定分钟数限制，中间夹杂不改变话题走向的短吐槽或情绪补充不自动打断线程；微调 `forbidden_triggers` `id="7"` / `id="8"` 消除规则冲突，并新增 3 个回归案例（`implicit_task_followup_after_bot_reply`、`other_member_followup_task_same_topic`、`implicit_followup_interrupted_or_casual`），保留全部原有 12 个回归案例与 `ghost_task_and_memory_boundary`。
+- 主提示词同步中等放宽（`res/prompts/undefined.xml`、`res/prompts/undefined_nagaagent.xml`）：对称更新 `<core_principle>`、`<context_review>`、`<optional_triggers id="6">` 与 `<forbidden_triggers id="8">`，允许同一发送者及其他群友紧跟 Undefined 回复后围绕同一话题发出明确追问或任务指令（对话流未被新话题打断、允许不改变走向的短吐槽），仍排除纯感叹、评价、附和、闲聊及指向他人的对话。
+
+---
+
 ## v3.27.2 联网搜索工具结构化升级、`[models.search]` 通用化重构与 DeepSeek Search / Fetch 适配
 
 本版本升级 `web_agent` 内置的 SearXNG 搜索工具 `web_search`，返回含标题、URL、发布时间与摘要的结构化结果并支持时间范围与分类过滤；将原先绑定特定品牌命名的 `[models.grok]` 与 `grok_search` 通用化重构为 `[models.search]` 与 `ai_search`（需配置支持联网搜索的模型），并在配置解析层保留旧字段兼容与弃用告警；同时新增 DeepSeek Search API 与 Fetch API 完整适配，共用单个 API Key 独立开关搜索与抓取并支持优先级编排与自动回退。
